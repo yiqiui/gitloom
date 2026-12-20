@@ -19,6 +19,8 @@ pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 #[derive(Clone, Debug)]
 pub struct GitCliService {
     pub git: String,
+    /// Whether to allow git to prompt for HTTPS credentials (off by default for automation).
+    pub credential_prompt: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -83,6 +85,10 @@ pub enum RebaseAction {
     Squash,
     Fixup,
     Drop,
+    Edit,
+    Exec,
+    Break,
+    Label,
 }
 
 impl RebaseAction {
@@ -93,6 +99,10 @@ impl RebaseAction {
             RebaseAction::Squash => "squash",
             RebaseAction::Fixup => "fixup",
             RebaseAction::Drop => "drop",
+            RebaseAction::Edit => "edit",
+            RebaseAction::Exec => "exec",
+            RebaseAction::Break => "break",
+            RebaseAction::Label => "label",
         }
     }
 }
@@ -227,7 +237,12 @@ pub trait RepoService: Send + Sync {
 
 impl GitCliService {
     pub fn new(git: impl Into<String>) -> Self {
-        GitCliService { git: git.into() }
+        GitCliService { git: git.into(), credential_prompt: false }
+    }
+
+    pub fn with_credential_prompt(mut self, enabled: bool) -> Self {
+        self.credential_prompt = enabled;
+        self
     }
 
     fn raw(&self, dir: &Path, args: &[String]) -> Result<Raw> {
@@ -241,9 +256,11 @@ impl GitCliService {
             .args(args)
             .current_dir(dir)
             .stdin(Stdio::null())
-            .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_EDITOR", "true")
             .env("GIT_OPTIONAL_LOCKS", "0");
+        if !self.credential_prompt {
+            cmd.env("GIT_TERMINAL_PROMPT", "0");
+        }
         for (k, v) in envs {
             cmd.env(k, v);
         }
@@ -701,6 +718,20 @@ impl GitCliService {
         self.ok(&repo.root, &args!["stash", "clear"])
     }
 
+    /// Creates a patch-like shelveset without touching the working tree (`git stash create/store`).
+    pub fn shelve(&self, repo: &Repo, message: &str) -> Result<Option<String>> {
+        let out = self.out(&repo.root, &args!["stash", "create", message])?;
+        let hash = out.trim().to_string();
+        if hash.is_empty() { return Ok(None); }
+        self.ok(&repo.root, &args!["stash", "store", "-m", message, &hash])?;
+        Ok(Some(hash))
+    }
+
+    /// Applies a shelveset by its stash index.
+    pub fn unshelve(&self, repo: &Repo, index: usize) -> Result<CommandOutput> {
+        self.stash_apply(repo, index, false)
+    }
+
     pub fn stash_branch(&self, repo: &Repo, index: usize, name: &str) -> Result<CommandOutput> {
         self.ok(
             &repo.root,
@@ -903,6 +934,20 @@ impl GitCliService {
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             code: out.status.code().unwrap_or(-1),
         })
+    }
+
+    /// Shows pull request details via the GitHub CLI (`gh pr view`).
+    pub fn pr_view(&self, repo: &Repo, number: &str) -> Result<String> {
+        let out = Command::new("gh")
+            .args(["pr", "view", number, "--json", "number,title,author,state,body,url,headRefName,baseRefName"])
+            .current_dir(&repo.root)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
+        if !out.status.success() {
+            return Err(Error::Invalid(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
     /// Checks out a pull request via the GitHub CLI (`gh pr checkout`).
@@ -1315,8 +1360,7 @@ pub fn parse_merge(text: &str) -> Vec<MergeSegment> {
                 ours: std::mem::take(&mut ours),
                 base: std::mem::take(&mut base),
                 theirs: std::mem::take(&mut theirs),
-                resolved: None,
-            });
+                resolved: None, custom: None, });
             part = Part::None;
             continue;
         }
@@ -1379,7 +1423,7 @@ impl GitCliService {
     }
 
     /// Commits from `full` to `HEAD`, oldest first, for a rebase that rewrites `full` or later.
-    fn rebase_list(&self, repo: &Repo, full: &str) -> Result<(Vec<String>, bool)> {
+    pub fn rebase_list(&self, repo: &Repo, full: &str) -> Result<(Vec<String>, bool)> {
         let is_root = self
             .out(&repo.root, &args!["rev-list", "--parents", "-n", "1", full])?
             .split_whitespace()
@@ -1465,7 +1509,12 @@ impl GitCliService {
         let mut todo = String::new();
         let mut editors = 0;
         for s in steps {
-            todo.push_str(&format!("{} {}\n", s.action.verb(), s.hash));
+            match s.action {
+                RebaseAction::Break => todo.push_str("break\n"),
+                RebaseAction::Exec => todo.push_str(&format!("exec {}\n", s.hash)),
+                RebaseAction::Label => todo.push_str(&format!("label {}\n", s.hash)),
+                _ => todo.push_str(&format!("{} {}\n", s.action.verb(), s.hash)),
+            }
             if matches!(s.action, RebaseAction::Reword | RebaseAction::Squash) {
                 editors += 1;
                 if let Some(m) = s.message.as_deref().filter(|m| !m.trim().is_empty()) {
@@ -1884,6 +1933,7 @@ mod tests {
                 base,
                 theirs,
                 resolved,
+                ..
             } => {
                 assert_eq!(
                     (ours.as_str(), base.as_str(), theirs.as_str()),
