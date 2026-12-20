@@ -313,6 +313,9 @@ fn message_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
     c.horizontal(|ui| {
         widgets::dim_label(ui, &tr("Commit Message"));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if widgets::button(ui, &tr("Reanalyze")) {
+                app.reanalyze_commit();
+            }
             let recent: Vec<String> = app.log.commits.iter().take(15).map(|k| k.subject.clone()).collect();
             widgets::icon_menu(ui, Icon::History, &tr("Recent commit messages"), |ui| {
                 widgets::menu_start(ui);
@@ -327,6 +330,17 @@ fn message_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
             });
         });
     });
+    if app.commit.checks_run {
+        let failed = app.commit.checks.iter().filter(|c| !c.ok).count();
+        let summary = if failed == 0 { tr("Commit checks passed") } else { trf("{n} commit check(s) failed", &[("n", &failed.to_string())]) };
+        widgets::dim_label(ui, &summary);
+        for check in app.commit.checks.iter() {
+            let color = if check.ok { p.success } else { p.error };
+            let icon = if check.ok { "✓" } else { "✗" };
+            widgets::dim_label(ui, &format!("{} {}", icon, check.message));
+            let _ = color;
+        }
+    }
     let reserved = if app.commit.author.is_some() { 132.0 } else { 96.0 };
     let h = (c.available_rect_before_wrap().height() - reserved).max(48.0);
     let resp = c.add_sized(

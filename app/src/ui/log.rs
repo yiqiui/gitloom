@@ -301,6 +301,13 @@ fn commit_menu(app: &mut GitLoomApp, ui: &mut Ui, c: &Commit) {
     if widgets::menu_item(ui, &tr("Revert Commit"), "", !busy) {
         app.revert(&c.hash);
     }
+    widgets::menu_sep(ui);
+    if widgets::menu_item(ui, &tr("Interactive Rebase from Here..."), "", !busy) {
+        app.open_rebase_todo(&c.hash);
+    }
+    if widgets::menu_item(ui, &tr("Optimize commits"), "", !busy) {
+        app.optimize_commits(&c.hash, &c.subject);
+    }
     let is_head = app.status.oid.as_deref() == Some(c.hash.as_str());
     widgets::menu_sep(ui);
     if widgets::menu_item(ui, &tr("Undo Commit..."), "", is_head && !busy) {

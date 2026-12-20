@@ -199,6 +199,15 @@ pub struct CommitState {
     pub changelists: Vec<String>,
     pub active_cl: Option<String>,
     pub file_cl: HashMap<String, String>,
+    /// Results of the local pre-commit checks shown in the Commit window.
+    pub checks: Vec<CommitCheck>,
+    pub checks_run: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitCheck {
+    pub ok: bool,
+    pub message: String,
 }
 
 impl Default for CommitState {
@@ -224,6 +233,8 @@ impl Default for CommitState {
             changelists: vec!["Default".to_string()],
             active_cl: None,
             file_cl: HashMap::new(),
+            checks: Vec::new(),
+            checks_run: false,
         }
     }
 }
@@ -296,6 +307,8 @@ pub struct DiffWindowState {
 #[derive(Default)]
 pub struct MergeState {
     pub path: String,
+    /// Show the line-level editor instead of block-side picking.
+    pub line_edit: bool,
     pub segments: Vec<MergeSegment>,
     pub conflicts: usize,
     pub loading: bool,
@@ -416,6 +429,9 @@ pub enum Dialog {
     },
     PullRequests { list: Option<String>, number: String, error: Option<String> },
     PullRequestCreate { title: String, base: String, body: String, error: Option<String> },
+    PullRequestDetail { number: String, detail: Option<String>, error: Option<String> },
+    /// Full interactive rebase todo editor: reorder, insert, change actions.
+    RebaseTodo { steps: Vec<gitloom_core::service::RebaseStep>, base: String, error: Option<String> },
     Submodules { list: Vec<gitloom_core::service::Submodule>, error: Option<String> },
     /// Annotate a file starting from a chosen revision instead of HEAD.
     BlameRevision { path: String, value: String },
@@ -459,6 +475,7 @@ pub fn merge_rows(segments: &[MergeSegment]) -> Vec<MergeRow> {
         match seg {
             MergeSegment::Text(t) => rows.extend(plain(t, 0)),
             MergeSegment::Conflict {
+                custom: _,
                 ours,
                 base: _,
                 theirs,
@@ -519,9 +536,12 @@ pub enum Msg {
     RepoOpened(PathBuf, Box<Result<Repo, String>>, bool),
     Cloned(Box<Result<Repo, String>>),
     Version(Result<String, String>),
+    /// Interactive rebase todo loaded for the dialog.
+    RebaseTodoLoaded(Box<gitloom_core::Result<(Vec<gitloom_core::service::RebaseStep>, Option<String>)>>),
     /// Pull request list text from `gh pr list`.
     PrList(Result<String, String>),
     Submodules(Result<Vec<gitloom_core::service::Submodule>, String>),
+    PrDetail(Result<String, String>),
     Op(Op, Box<Result<CommandOutput, String>>),
 }
 
@@ -721,7 +741,7 @@ impl GitLoomApp {
         let (sign_off, side_by_side, syntax_highlight) = (settings.sign_off, settings.side_by_side, settings.syntax_highlight);
         let mut app = GitLoomApp {
             ctx: cc.egui_ctx.clone(),
-            service: GitCliService::new(settings.git()),
+            service: GitCliService::new(settings.git()).with_credential_prompt(settings.credential_prompt),
             settings,
             executor,
             rx,
@@ -1274,6 +1294,62 @@ impl GitLoomApp {
     }
 
     /// The first refresh of a repository: watch it and load everything.
+    /// Opens the full interactive rebase todo editor for commits from `hash` (oldest) to HEAD.
+    pub fn open_rebase_todo(&mut self, hash: &str) {
+        let Some(repo) = self.repo.clone() else { return; };
+        let h = hash.to_string();
+        let svc = self.service.clone();
+        let ctx = self.ctx.clone();
+        self.task(0, move |s| {
+            // Use a synthetic first step only to obtain the list; the real todo is built below.
+            let (list, is_root) = s.rebase_list(&repo, &h)?;
+            let steps: Vec<gitloom_core::service::RebaseStep> = list.into_iter().map(|x| {
+                gitloom_core::service::RebaseStep { hash: x, action: gitloom_core::service::RebaseAction::Pick, message: None }
+            }).collect();
+            let base = if is_root { None } else { Some(format!("{h}^")) };
+            Ok((steps, base))
+        }, |r| Msg::RebaseTodoLoaded(Box::new(r)));
+        let _ = (svc, ctx);
+    }
+
+    /// Executes an edited interactive rebase todo. `base` is the revision before the first step.
+    pub fn run_rebase_todo(&mut self, base: String, steps: &[gitloom_core::service::RebaseStep]) -> Result<(), String> {
+        if steps.is_empty() { return Err(tr("Nothing to rebase")); }
+        let Some(repo) = self.repo.clone() else { return Err(tr("No repository is open")); };
+        let steps = steps.to_vec();
+        self.task(0, move |s| {
+            let b = if base.trim().is_empty() { None } else { Some(base.as_str()) };
+            s.rebase_todo(&repo, b, &steps)
+        }, |r| Msg::Op(Op::Rebase, Box::new(r.map_err(err))));
+        Ok(())
+    }
+
+    /// Optimize commits: squash every commit from `hash` to HEAD into one with the given message.
+    pub fn optimize_commits(&mut self, hash: &str, message: &str) {
+        let Some(repo) = self.repo.clone() else { return; };
+        let h = hash.to_string();
+        let m = message.to_string();
+        self.task(0, move |s| {
+            let (list, is_root) = s.rebase_list(&repo, &h)?;
+            let steps: Vec<gitloom_core::service::RebaseStep> = list.into_iter().enumerate().map(|(i, x)| {
+                gitloom_core::service::RebaseStep {
+                    hash: x,
+                    action: if i == 0 { gitloom_core::service::RebaseAction::Pick } else { gitloom_core::service::RebaseAction::Fixup },
+                    message: if i == 0 { Some(m.clone()) } else { None },
+                }
+            }).collect();
+            let base = if is_root { None } else { Some(format!("{h}^")) };
+            s.rebase_todo(&repo, base.as_deref(), &steps)
+        }, |r| Msg::Op(Op::Rebase, Box::new(r.map_err(err))));
+    }
+
+    pub fn open_pr_detail(&mut self, number: &str) {
+        let n = number.to_string();
+        self.dialogs.push(Dialog::PullRequestDetail { number: n.clone(), detail: None, error: None });
+        let Some(repo) = self.repo.clone() else { return; };
+        self.task(0, move |s| s.pr_view(&repo, &n), |r| Msg::PrDetail(r.map_err(err)));
+    }
+
     /// Loads `commit.template` into an empty commit message box (IDEA-style template prefill).
     pub fn request_commit_template(&mut self) {
         let Some(repo) = self.repo.clone() else { return; };
@@ -1674,6 +1750,7 @@ impl GitLoomApp {
         };
         self.merge = Some(MergeState {
             path: path.to_string(),
+            line_edit: false,
             loading: true,
             ..MergeState::default()
         });
@@ -1928,6 +2005,7 @@ impl GitLoomApp {
                 Ok((segments, conflicts)) => {
                     self.merge = Some(MergeState {
                         path,
+                        line_edit: false,
                         segments,
                         conflicts: conflicts.max(0) as usize,
                         loading: false,
@@ -1964,6 +2042,22 @@ impl GitLoomApp {
                     if let Dialog::Submodules { list, error } = d {
                         match &r {
                             Ok(v) => { *list = v.clone(); *error = None; }
+                            Err(e) => *error = Some(e.clone()),
+                        }
+                    }
+                }
+            }
+            Msg::RebaseTodoLoaded(r) => match *r {
+                Ok((steps, base)) => {
+                    self.dialogs.push(Dialog::RebaseTodo { steps, base: base.unwrap_or_default(), error: None });
+                }
+                Err(e) => self.notify(Notice::Error, err(e), None),
+            },
+            Msg::PrDetail(r) => {
+                for d in self.dialogs.iter_mut() {
+                    if let Dialog::PullRequestDetail { detail, error, .. } = d {
+                        match &r {
+                            Ok(t) => { *detail = Some(t.clone()); *error = None; }
                             Err(e) => *error = Some(e.clone()),
                         }
                     }

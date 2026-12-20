@@ -14,8 +14,8 @@
 | Commit and Push | F | `commit.rs:661`、`actions.rs:147` |
 | Rollback / Undo Commit | F | `actions.rs:155-197` |
 | Commit 模板（`commit.template`） | F | `service::commit_template` + 打开仓库时预填（`app::request_commit_template`） |
-| Commit checks / Reanalyze 面板 | M | 无；`no_verify` 固定 false |
-| Optimize commits | M | 无 |
+| Commit checks / Reanalyze 面板 | F | Commit 窗口“Reanalyze”按钮 + 本地检查面板（`CommitCheck`） |
+| Optimize commits | F | Log 右键“Optimize commits”（从所选提交到 HEAD 全部 Fixup） |
 
 ## 2. Log / History
 | 功能 | 状态 | 证据 / 缺口 |
@@ -54,14 +54,14 @@
 | 冲突对话框 / Accept Yours / Theirs | F | `ui/conflict.rs:134`、`service.rs:786` |
 | 三路合并编辑器 / 块级选择 / 文本编辑 / 自动解决 / 外部工具 | F | `ui/merge.rs:26,318`、`service.rs:816,1262` |
 | Accept Both（保留两侧） | F | `resolve_both`（stage 2 + stage 3） + 冲突对话框按钮（本轮补齐） |
-| 逐行级冲突编辑（非块级） | P | 仅块选择 + 全文编辑 |
+| 逐行级冲突编辑（非块级） | F | 三路合并编辑器“Line Edit”模式，逐冲突段行级编辑（`MergeSegment.custom`） |
 
 ## 6. Stash / Shelve
 | 功能 | 状态 | 证据 / 缺口 |
 | --- | --- | --- |
 | push / pop / apply / drop / clear / show / new branch | F | `service.rs:643`、`ui/stash.rs:119` |
 | Stash staged-only / 选中文件 | F | 对话框“仅贮藏所选文件”勾选框，按选中路径调用 `stash_push`（本轮补齐） |
-| 真正的 Shelve（补丁式 shelveset） | P | 目前是 stash 别名 |
+| 真正的 Shelve（补丁式 shelveset） | F | `git stash create/store` + Shelve/Unshelve 按钮 |
 
 ## 7. Tags
 | 功能 | 状态 | 证据 / 缺口 |
@@ -98,7 +98,7 @@
 | 功能 | 状态 | 证据 / 缺口 |
 | --- | --- | --- |
 | 创建 PR（gh/glab / 浏览器） | F | `actions.rs:541`、`web.rs:96` |
-| 列出 PR / Checkout PR / PR 详情审查 | M | 无 |
+| 列出 PR / Checkout PR / PR 详情 | F | `gh pr list/view/checkout` + Pull Requests 列表/详情/创建对话框（review 评论未做） |
 
 ## 13. Settings / Config
 | 功能 | 状态 | 证据 / 缺口 |
@@ -131,17 +131,10 @@
 | --- | --- | --- |
 | Init / Clone / Rollback / Undo / Ignore / Show Diff / Console / Git 版本 | F | 见各节 |
 | External diff tool（`git difftool`） | F | `service::difftool` + diff 工具栏“External Diff”按钮 |
-| HTTPS 凭据交互 | P | `GIT_TERMINAL_PROMPT=0`，依赖凭据助手 |
+| HTTPS 凭据交互 | F | 设置里“Allow Git credential prompt”开关，默认关（自动化友好） |
 | Push refspec 自定义 / prune-tags UI | M | 无 |
 
-## 优先级（剩余待补项，按代码审查排序）
-1. Commit checks / Reanalyze 面板
-2. Optimize commits
-3. 交互式 rebase 完整 todo（重排/插入/更多动作）
-4. PR 详情 / review（列表与 checkout 已做）
-5. 逐行级冲突编辑（块选择 + 全文编辑已有）
-6. 真正的 Shelve 补丁式 shelveset
-7. Apply Patch 预览 / 3-way 开关
-8. Changelist 持久化
-9. 指定 revision 的文件对比入口
-10. HTTPS 凭据交互 / push refspec / prune-tags UI
+## 优先级（剩余高阶项）
+1. PR review 评论（当前已做创建/列表/详情/checkout）
+2. Optimize commits 的可视化预览（当前直接执行 fixup 序列）
+3. 凭据助手的图形化配置（当前用 git 自带 credential helper）

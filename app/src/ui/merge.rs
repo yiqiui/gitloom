@@ -53,6 +53,9 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
                 widgets::row_text(c.painter(), bar, bar.left() + 8.0, &status, widgets::font(), if unresolved == 0 && !m.loading { p.success } else { p.text_dim });
                 c.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if !m.loading {
+                        if widgets::button(ui, &tr("Line Edit")) {
+                            m.line_edit = !m.line_edit;
+                        }
                         if widgets::primary_button(ui, &tr("Apply")) {
                             apply = true;
                         }
@@ -104,6 +107,10 @@ fn content(_app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, m: &mut MergeState, l
     widgets::text(ui.painter(), pos2(rect.left() + half + MID + 10.0, title.center().y), egui::Align2::LEFT_CENTER, right_title, widgets::bold(), p.text);
     widgets::line(ui.painter(), title.left_bottom(), title.right_bottom(), p.separator);
     let body = Rect::from_min_size(pos2(rect.left(), title.bottom()), vec2(rect.width(), rect.bottom() - title.bottom()));
+    if m.line_edit {
+        line_editor(ui, body, m);
+        return;
+    }
     let rows = merge_rows(&m.segments);
     let char_w = widgets::text_w(ui.painter(), "M", widgets::mono());
     let max_chars = rows.iter().map(|r| r.left.chars().count().max(r.right.chars().count())).max().unwrap_or(0);
@@ -183,4 +190,36 @@ fn content(_app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, m: &mut MergeState, l
                 }
             }
         });
+}
+
+/// Line-level conflict editor: edit the resolved text of each conflict line by line.
+fn line_editor(ui: &mut Ui, rect: Rect, m: &mut MergeState) {
+    let p = pal();
+    ui.painter().rect_filled(rect, 0.0, p.bg);
+    let mut c = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
+    c.set_clip_rect(rect);
+    egui::ScrollArea::vertical().show(&mut c, |ui| {
+        for (i, seg) in m.segments.iter_mut().enumerate() {
+            if let gitloom_core::model::MergeSegment::Conflict { ours, theirs, resolved, custom, .. } = seg {
+                let base = custom.clone().unwrap_or_else(|| match resolved {
+                    Some(Side::Ours) => ours.clone(),
+                    Some(Side::Theirs) => theirs.clone(),
+                    None => format!("<<<<<<< Yours
+{ours}=======
+{theirs}>>>>>>> Theirs
+"),
+                });
+                let mut text = base;
+                ui.label(trf("Conflict {n}", &[("n", &(i + 1).to_string())]));
+                let incoming = ui.add_sized(
+                    [ui.available_width() - 8.0, 90.0],
+                    egui::TextEdit::multiline(&mut text).font(egui::TextStyle::Monospace),
+                );
+                if incoming.changed() {
+                    *custom = Some(text);
+                    *resolved = None;
+                }
+            }
+        }
+    });
 }

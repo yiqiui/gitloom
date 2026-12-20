@@ -102,6 +102,15 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 app.settings.update_policy = policy;
                 app.save_settings();
             }
+            let mut prompt = app.settings.credential_prompt;
+            row(ui, &tr("Credentials:"), |ui| {
+                ui.checkbox(&mut prompt, tr("Allow Git credential prompt"));
+            });
+            if prompt != app.settings.credential_prompt {
+                app.settings.credential_prompt = prompt;
+                app.service = gitloom_core::service::GitCliService::new(app.settings.git()).with_credential_prompt(prompt);
+                app.save_settings();
+            }
             let mut signoff = app.commit.signoff;
             row(ui, &tr("Commits:"), |ui| {
                 ui.checkbox(&mut signoff, tr("Sign off by default"));

@@ -118,6 +118,9 @@ fn action_panel(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, sel: Option<usize
     if act(&mut c, &tr("Pop"), has) {
         app.stash_apply(sel.unwrap_or(0), true);
     }
+    if act(&mut c, &tr("Unshelve"), has) {
+        app.unshelve(sel.unwrap_or(0));
+    }
     if act(&mut c, &tr("New Branch..."), has) {
         app.dialogs.push(Dialog::StashBranch { index: sel.unwrap_or(0), name: String::new() });
     }
