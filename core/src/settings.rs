@@ -1,0 +1,155 @@
+//! User settings persisted to `~/.gitloom/settings.toml`.
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lang {
+    #[default]
+    En,
+    Zh,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdatePolicy {
+    #[default]
+    Merge,
+    Rebase,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct Settings {
+    pub theme: Theme,
+    pub lang: Lang,
+    pub git_path: Option<String>,
+    pub default_clone_dir: Option<String>,
+    pub recent_repos: Vec<String>,
+    /// The repositories to open again at the next start, in the order they were shown.
+    pub open_repos: Vec<String>,
+    pub update_policy: UpdatePolicy,
+    pub sign_off: bool,
+    /// Sign commits with the configured GPG or SSH key.
+    pub sign_commits: bool,
+    /// IDEA's staging area: show staged and unstaged changes as separate groups.
+    pub staging_area: bool,
+    /// Branches pinned to the top of the Branches popup.
+    pub favorite_branches: Vec<String>,
+    pub side_by_side: bool,
+    /// Diff viewer: color source code tokens.
+    pub syntax_highlight: bool,
+    /// Tool window dock side: "left" or "bottom".
+    pub tool_dock: String,
+    /// Tool window floating (undocked) mode.
+    pub tool_float: bool,
+    pub window_size: Option<[f32; 2]>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: Theme::System,
+            lang: Lang::En,
+            git_path: None,
+            default_clone_dir: None,
+            recent_repos: Vec::new(),
+            open_repos: Vec::new(),
+            update_policy: UpdatePolicy::Merge,
+            sign_off: false,
+            sign_commits: false,
+            staging_area: true,
+            favorite_branches: Vec::new(),
+            side_by_side: true,
+            syntax_highlight: true,
+            tool_dock: "left".to_string(),
+            tool_float: false,
+            window_size: None,
+        }
+    }
+}
+
+impl Settings {
+    pub fn dir() -> PathBuf {
+        dirs::home_dir()
+            .map(|h| h.join(".gitloom"))
+            .unwrap_or_else(|| PathBuf::from(".gitloom"))
+    }
+
+    pub fn path() -> PathBuf {
+        Self::dir().join("settings.toml")
+    }
+
+    /// A corrupt file is moved aside instead of failing the start-up.
+    pub fn load() -> Settings {
+        let path = Self::path();
+        let Ok(text) = fs::read_to_string(&path) else {
+            return Settings::default();
+        };
+        match toml::from_str(&text) {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = fs::rename(&path, path.with_extension("toml.bak"));
+                Settings::default()
+            }
+        }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        fs::create_dir_all(Self::dir())?;
+        let tmp = Self::dir().join("settings.toml.tmp");
+        fs::write(&tmp, toml::to_string_pretty(self).unwrap_or_default())?;
+        fs::rename(&tmp, Self::path())
+    }
+
+    pub fn git(&self) -> String {
+        self.git_path
+            .clone()
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or_else(|| "git".to_string())
+    }
+
+    pub fn push_recent(&mut self, repo: &str) {
+        self.recent_repos.retain(|r| r != repo);
+        self.recent_repos.insert(0, repo.to_string());
+        self.recent_repos.truncate(10);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_roundtrip_and_tolerate_unknown_fields() {
+        let s = Settings {
+            theme: Theme::Light,
+            sign_off: true,
+            ..Settings::default()
+        };
+        let text = toml::to_string(&s).unwrap();
+        let back: Settings = toml::from_str(&format!("{text}\nfuture_option = 1\n")).unwrap();
+        assert_eq!((back.theme, back.sign_off), (Theme::Light, true));
+    }
+
+    #[test]
+    fn recent_repos_are_unique_and_newest_first() {
+        let mut s = Settings::default();
+        s.push_recent("a");
+        s.push_recent("b");
+        s.push_recent("a");
+        assert_eq!(s.recent_repos, vec!["a", "b"]);
+    }
+}

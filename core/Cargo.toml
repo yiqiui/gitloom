@@ -1,0 +1,14 @@
+[package]
+name = "gitloom-core"
+description = "Git plumbing for GitLoom: wraps the git CLI, parses its output and builds log graphs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+dirs = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }

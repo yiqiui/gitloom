@@ -1,0 +1,669 @@
+//! Modal dialogs: confirmations, small forms, the conflicts dialog, settings and about.
+
+use egui::{Rect, pos2, vec2, Align, Align2, Color32, Layout, Order, Sense, Ui};
+use gitloom_core::i18n::{tr, trf};
+use gitloom_core::model::{replace_separator, Side};
+
+use crate::app::{Dialog, GitLoomApp, Notice, PushBranch};
+use crate::ui::{conflict, icons::{self, Icon}, settings_ui, widgets::{self, pal}};
+
+pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
+    if app.dialogs.is_empty() {
+        return;
+    }
+    egui::Area::new(egui::Id::new("dialog_backdrop"))
+        .order(Order::Middle)
+        .fixed_pos(ctx.screen_rect().min)
+        .sense(Sense::click())
+        .show(ctx, |ui| {
+            ui.painter().rect_filled(ui.max_rect(), 0.0, Color32::from_black_alpha(46));
+        });
+    // Only the top dialog takes part in the layout.
+    let Some(d) = app.dialogs.pop() else {
+        return;
+    };
+    match d {
+        Dialog::Confirm { title, message, ok, danger, action } => {
+            let p = pal();
+            let mut confirmed = false;
+            let still_open = form(ctx, "dlg_confirm", title, 470.0, |ui| {
+                ui.add_space(2.0);
+                widgets::wrap_label(ui, &message, p.text);
+                ui.add_space(14.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if danger {
+                        if widgets::danger_button(ui, &ok) {
+                            confirmed = true;
+                        }
+                    } else if widgets::primary_button(ui, &ok) {
+                        confirmed = true;
+                    }
+                    widgets::button(ui, &tr("Cancel"));
+                });
+            });
+            if confirmed {
+                action(app);
+            } else if !still_open {
+                // Closed with the X: nothing to do.
+            }
+        }
+        Dialog::NewBranch { from, name, checkout, error } => {
+            let (mut from, mut name, mut checkout, mut error) = (from, name, checkout, error);
+            let mut create = false;
+            let still_open = form(ctx, "dlg_new_branch", tr("New Branch"), 480.0, |ui| {
+                field(ui, &tr("Name:"), &mut name, &tr("Branch name"));
+                field(ui, &tr("From:"), &mut from, "HEAD");
+                ui.add_space(4.0);
+                ui.checkbox(&mut checkout, tr("Checkout branch"));
+                error_label(ui, &error);
+                if ok_cancel(ui, &tr("Create"), true).0 {
+                    create = true;
+                }
+            });
+            if create {
+                if let Err(e) = app.create_branch(&name, &from, checkout) {
+                    error = Some(e);
+                    app.dialogs.push(Dialog::NewBranch { from, name, checkout, error });
+                }
+            } else if still_open {
+                app.dialogs.push(Dialog::NewBranch { from, name, checkout, error });
+            }
+        }
+        Dialog::RenameBranch { old, name } => {
+            let (old, mut name) = (old, name);
+            let mut rename = false;
+            let still_open = form(ctx, "dlg_rename_branch", tr("Rename Branch"), 480.0, |ui| {
+                field(ui, &tr("Name:"), &mut name, &tr("Branch name"));
+                ui.add_space(8.0);
+                if ok_cancel(ui, &tr("Rename"), true).0 {
+                    rename = true;
+                }
+            });
+            if rename {
+                if let Err(e) = app.rename_branch(&old, &name) {
+                    app.show_error(tr("Rename Branch"), e);
+                }
+            } else if still_open {
+                app.dialogs.push(Dialog::RenameBranch { old, name });
+            }
+        }
+        Dialog::Tag { target, name, message, force, error } => {
+            let (mut target, mut name, mut message, mut force, mut error) = (target, name, message, force, error);
+            let mut create = false;
+            let still_open = form(ctx, "dlg_tag", tr("New Tag"), 480.0, |ui| {
+                field(ui, &tr("Name:"), &mut name, &tr("Tag name"));
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(tr("Message (leave empty for a lightweight tag):")).font(widgets::font()).color(pal().text_dim));
+                ui.add(egui::TextEdit::multiline(&mut message).desired_rows(3).desired_width(ui.available_width()).font(egui::TextStyle::Monospace));
+                field(ui, &tr("Commit:"), &mut target, "HEAD");
+                ui.checkbox(&mut force, tr("Overwrite existing tag"));
+                error_label(ui, &error);
+                if ok_cancel(ui, &tr("Create Tag"), true).0 {
+                    create = true;
+                }
+            });
+            if create {
+                if let Err(e) = app.create_tag(&name, &target, &message, force) {
+                    error = Some(e);
+                    app.dialogs.push(Dialog::Tag { target, name, message, force, error });
+                }
+            } else if still_open {
+                app.dialogs.push(Dialog::Tag { target, name, message, force, error });
+            }
+        }
+        Dialog::Stash { message, untracked, keep_index, selected_only } => {
+            let (mut message, mut untracked, mut keep_index, mut selected_only) = (message, untracked, keep_index, selected_only);
+            let mut create = false;
+            let still_open = form(ctx, "dlg_stash", tr("Stash Changes"), 480.0, |ui| {
+                field(ui, &tr("Message:"), &mut message, &tr("Stash message"));
+                ui.add_space(4.0);
+                ui.checkbox(&mut untracked, tr("Include untracked files"));
+                ui.checkbox(&mut keep_index, tr("Keep index"));
+                ui.checkbox(&mut selected_only, tr("Stash only selected files"));
+                ui.add_space(8.0);
+                if ok_cancel(ui, &tr("Create Stash"), true).0 {
+                    create = true;
+                }
+            });
+            if create {
+                app.stash_push(&message, untracked, keep_index, selected_only);
+            } else if still_open {
+                app.dialogs.push(Dialog::Stash { message, untracked, keep_index, selected_only });
+            }
+        }
+        Dialog::StashBranch { index, name } => {
+            let mut name = name;
+            let mut create = false;
+            let still_open = form(ctx, "dlg_stash_branch", tr("New Branch from Stash"), 480.0, |ui| {
+                ui.add_space(2.0);
+                widgets::wrap_label(ui, &trf("A new branch is created from the commit stash@{{{index}}} was made on, the stash is applied to it, and the stash is dropped.", &[("index", &index.to_string())]), pal().text_dim);
+                ui.add_space(8.0);
+                field(ui, &tr("Name:"), &mut name, &tr("Branch name"));
+                ui.add_space(8.0);
+                if ok_cancel(ui, &tr("Create Branch"), true).0 {
+                    create = true;
+                }
+            });
+            if create {
+                if let Err(e) = app.stash_branch(index, &name) {
+                    app.dialogs.push(Dialog::StashBranch { index, name: String::new() });
+                    app.show_error(tr("New Branch from Stash"), e);
+                }
+            } else if still_open {
+                app.dialogs.push(Dialog::StashBranch { index, name });
+            }
+        }
+        Dialog::Reset { hash, subject, mode } => {
+            let mut mode = mode;
+            let mut go = false;
+            let p = pal();
+            let still_open = form(ctx, "dlg_reset", tr("Reset Current Branch to Here"), 520.0, |ui| {
+                ui.add_space(2.0);
+                widgets::wrap_label(ui, &trf("The current branch will be reset to the selected commit: {msg}", &[("msg", &subject)]), p.text);
+                ui.add_space(10.0);
+                ui.radio_value(&mut mode, 0, tr("Soft: keep all changes staged"));
+                ui.radio_value(&mut mode, 1, tr("Mixed: keep changes in the working tree"));
+                ui.radio_value(&mut mode, 2, tr("Hard: discard all changes"));
+                ui.add_space(12.0);
+                if ok_cancel(ui, &tr("Reset"), true).0 {
+                    go = true;
+                }
+            });
+            if go {
+                app.reset(&hash, mode);
+            } else if still_open {
+                app.dialogs.push(Dialog::Reset { hash, subject, mode });
+            }
+        }
+        Dialog::Remote { original, name, url, push_url, separate_push, error } => {
+            let (original, mut name, mut url, mut push_url, mut separate_push, mut error) =
+                (original, name, url, push_url, separate_push, error);
+            let mut save = false;
+            let still_open = form(ctx, "dlg_remote", if original.is_some() { tr("Edit Remote") } else { tr("Add Remote") }, 520.0, |ui| {
+                field(ui, &tr("Name:"), &mut name, "origin");
+                field(ui, &tr("URL:"), &mut url, "https://");
+                ui.add_space(4.0);
+                ui.checkbox(&mut separate_push, tr("Use a different URL for pushing"));
+                if separate_push {
+                    field(ui, &tr("Push URL:"), &mut push_url, "https://");
+                }
+                error_label(ui, &error);
+                if ok_cancel(ui, &tr("Save"), true).0 {
+                    save = true;
+                }
+            });
+            if save {
+                if let Err(e) = app.remote_saved(original.as_deref(), &name, &url, &push_url, separate_push) {
+                    error = Some(e);
+                    app.dialogs.push(Dialog::Remote { original, name, url, push_url, separate_push, error });
+                }
+            } else if still_open {
+                app.dialogs.push(Dialog::Remote { original, name, url, push_url, separate_push, error });
+            }
+        }
+        Dialog::WorktreeMove { old, new_path, error } => {
+            let p = pal();
+            let mut new_path = new_path;
+            let mut error = error;
+            let mut go = false;
+            let still_open = form(ctx, "dlg_worktree_move", tr("Move Worktree"), 480.0, |ui| {
+                field(ui, &tr("New path:"), &mut new_path, &tr("New worktree directory"));
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
+                if ok_cancel(ui, &tr("Move"), !new_path.trim().is_empty()).0 { go = true; }
+            });
+            if go {
+                app.worktree_move(&old, new_path);
+            } else if still_open {
+                app.dialogs.push(Dialog::WorktreeMove { old, new_path, error });
+            }
+        }
+        Dialog::Worktree { dir, branch, new_branch, base, error } => {
+            let (mut dir, mut branch, mut new_branch, mut base, mut error) = (dir, branch, new_branch, base, error);
+            let mut go = false;
+            let still_open = form(ctx, "dlg_worktree", tr("Add Worktree"), 520.0, |ui| {
+                browse_row(app, ui, &tr("Directory:"), &mut dir);
+                ui.add_space(4.0);
+                ui.radio_value(&mut new_branch, true, tr("Create a new branch"));
+                ui.radio_value(&mut new_branch, false, tr("Check out an existing branch"));
+                field(ui, &tr("Branch:"), &mut branch, &tr("Branch name"));
+                field(ui, &tr("Start point:"), &mut base, "HEAD");
+                error_label(ui, &error);
+                if ok_cancel(ui, &tr("Create"), true).0 {
+                    go = true;
+                }
+            });
+            if go {
+                if let Err(e) = app.worktree_add(&dir, &branch, new_branch, &base) {
+                    error = Some(e);
+                    app.dialogs.push(Dialog::Worktree { dir, branch, new_branch, base, error });
+                }
+            } else if still_open {
+                app.dialogs.push(Dialog::Worktree { dir, branch, new_branch, base, error });
+            }
+        }
+        Dialog::Clone { url, dir, running, error } => {
+            let (mut url, mut dir, mut running, mut error) = (url, dir, running, error);
+            let mut go = false;
+            let still_open = form(ctx, "dlg_clone", tr("Clone Repository"), 540.0, |ui| {
+                field(ui, &tr("URL:"), &mut url, "https://github.com/user/repository.git");
+                browse_row(app, ui, &tr("Directory:"), &mut dir);
+                error_label(ui, &error);
+                if running {
+                    ui.add_space(8.0);
+                    widgets::dim_label(ui, &tr("Cloning..."));
+                } else {
+                    ui.add_space(8.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::primary_button(ui, &tr("Clone")) {
+                            go = true;
+                        }
+                        widgets::button(ui, &tr("Cancel"));
+                    });
+                }
+            });
+            if go {
+                let target = dir.trim().to_string();
+                if url.trim().is_empty() || target.is_empty() {
+                    error = Some(tr("URL and directory are required"));
+                    app.dialogs.push(Dialog::Clone { url, dir, running: false, error });
+                } else {
+                    running = true;
+                    app.dialogs.push(Dialog::Clone { url: url.clone(), dir: dir.clone(), running, error: None });
+                    app.settings.default_clone_dir = Some(dir.clone());
+                    app.save_settings();
+                    app.start_clone(url.trim().to_string(), std::path::PathBuf::from(target));
+                }
+            } else if running {
+                // Keep showing progress until the result arrives.
+                app.dialogs.push(Dialog::Clone { url, dir, running, error });
+            } else if still_open && error.is_none() {
+                app.dialogs.push(Dialog::Clone { url, dir, running, error });
+            } else if still_open {
+                app.dialogs.push(Dialog::Clone { url, dir, running, error });
+            }
+        }
+        Dialog::Push { mut branches, force } => {
+            let mut force = force;
+            let p = pal();
+            let mut go = false;
+            let still_open = form(ctx, "dlg_push", tr("Push Commits"), 560.0, |ui| {
+                let header = vec![widgets::Col { title: "Branch", width: widgets::FLEX }, widgets::Col { title: "Commits", width: 150.0 }];
+                ui.add_space(2.0);
+                let cells = widgets::table_header(ui, &header);
+                let _ = cells;
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    ui.set_width(540.0);
+                    for b in branches.iter_mut() {
+                        let (r, _) = widgets::select_row(ui, widgets::ROW, b.include);
+                        let cells = widgets::col_rects(&header, r);
+                        let cb = Rect::from_center_size(pos2(r.left() + 14.0, r.center().y), vec2(16.0, 16.0));
+                        if widgets::checkbox(ui, ui.id().with(("push", b.name.clone())), cb, b.include) {
+                            b.include = !b.include;
+                        }
+                        widgets::row_text(ui.painter(), cells[0], r.left() + 28.0, &format!("{} \u{2192} {}/{}", b.name, b.remote, b.name), widgets::font(), p.text);
+                        let commits = if b.upstream.is_none() || b.gone {
+                            tr("New branch")
+                        } else {
+                            format!("\u{2191}{}", b.ahead)
+                        };
+                        widgets::row_text(ui.painter(), cells[1], cells[1].left() + 8.0, &commits, widgets::font(), if b.behind > 0 && !force { p.error } else { p.success });
+                        if b.behind > 0 && !force {
+                            ui.painter().rect_filled(r, 0.0, Color32::TRANSPARENT);
+                        }
+                    }
+                });
+                if branches.iter().any(|b| b.include && b.behind > 0) && !force {
+                    widgets::wrap_label(ui, &tr("Some selected branches are behind their remotes. The push will be rejected unless it is forced."), p.error);
+                }
+                ui.add_space(4.0);
+                ui.checkbox(&mut force, tr("Force push (rewrite remote history)"));
+                ui.add_space(8.0);
+                if ok_cancel(ui, &tr("Push"), true).0 {
+                    go = true;
+                }
+            });
+            if go {
+                app.push(branches, force);
+            } else if still_open {
+                app.dialogs.push(Dialog::Push { branches, force });
+            }
+        }
+        Dialog::MergeChoice { upstream } => {
+            let p = pal();
+            let mut choice: Option<bool> = None;
+            let still_open = form(ctx, "dlg_merge_choice", tr("Update Project"), 520.0, |ui| {
+                ui.add_space(2.0);
+                widgets::wrap_label(ui, &trf("The current branch and {name} have diverged, and the local commits cannot be fast-forwarded.\nChoose how to integrate the remote changes:", &[("name", &upstream)]), p.text);
+                ui.add_space(14.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button(ui, &tr("Rebase")) {
+                        choice = Some(true);
+                    }
+                    if widgets::primary_button(ui, &tr("Merge")) {
+                        choice = Some(false);
+                    }
+                    widgets::button(ui, &tr("Cancel"));
+                });
+            });
+            if let Some(rebase) = choice {
+                app.merge_choice(&upstream, rebase);
+            } else if still_open {
+                app.dialogs.push(Dialog::MergeChoice { upstream });
+            }
+        }
+        Dialog::Conflicts { mut files, mut selected, mut error } => {
+            let mut close = false;
+            egui::Window::new(tr("Conflicts"))
+                .id(egui::Id::new("dlg_conflicts"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.add_space(6.0);
+                    if conflict::dialog(app, ui, &mut files, &mut selected, &mut error) {
+                        close = true;
+                    }
+                });
+            if !close {
+                app.dialogs.push(Dialog::Conflicts { files, selected, error });
+            }
+        }
+        Dialog::Prompt { title, label, value, ok, action } => {
+            let mut value = value;
+            let mut go = false;
+            let still_open = form(ctx, "dlg_prompt", title.clone(), 460.0, |ui| {
+                field(ui, &label, &mut value, "");
+                if ok_cancel(ui, &ok, true).0 { go = true; }
+            });
+            if go {
+                let a = action;
+                a(app, value);
+            } else if still_open {
+                app.dialogs.push(Dialog::Prompt { title: title.clone(), label, value, ok, action });
+            }
+        }
+        Dialog::BlameRevision { path, value } => {
+            let mut value = value;
+            let mut go = false;
+            let still_open = form(ctx, "dlg_blame_revision", tr("Annotate Revision"), 480.0, |ui| {
+                field(ui, &tr("Revision:"), &mut value, &tr("Branch, tag or commit hash"));
+                if ok_cancel(ui, &tr("Annotate"), !value.trim().is_empty()).0 { go = true; }
+            });
+            if go {
+                let rev = value.trim().to_string();
+                app.open_blame_at(&path, Some(&rev));
+            } else if still_open {
+                app.dialogs.push(Dialog::BlameRevision { path, value });
+            }
+        }
+        Dialog::PullRequestCreate { title, base, body, error } => {
+            let mut title = title;
+            let mut base = base;
+            let mut body = body;
+            let mut error = error;
+            let mut go = false;
+            let mut browser = false;
+            let still_open = form(ctx, "dlg_pr_create", tr("Create Pull Request"), 560.0, |ui| {
+                let p = pal();
+                field(ui, &tr("Title:"), &mut title, "");
+                field(ui, &tr("Target branch:"), &mut base, "");
+                widgets::dim_label(ui, &tr("Description:"));
+                ui.add(egui::TextEdit::multiline(&mut body).desired_rows(4).desired_width(f32::INFINITY));
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &tr("Open in Browser")) { browser = true; }
+                    if ok_cancel(ui, &tr("Create Pull Request"), !title.trim().is_empty()).0 { go = true; }
+                });
+            });
+            if browser {
+                app.open_pr_compare(&base);
+            } else if go {
+                match app.create_pull_request(&title, &base, &body) {
+                    Ok(()) => {}
+                    Err(e) => {
+                        error = Some(e);
+                        app.dialogs.push(Dialog::PullRequestCreate { title, base, body, error });
+                    }
+                }
+            } else if still_open {
+                app.dialogs.push(Dialog::PullRequestCreate { title, base, body, error });
+            }
+        }
+        Dialog::PullRequests { list, number, error } => {
+            let mut number = number;
+            let mut error = error;
+            let mut go = false;
+            let mut refresh = false;
+            let still_open = form(ctx, "dlg_pr", tr("Pull Requests"), 620.0, |ui| {
+                let p = pal();
+                if let Some(t) = &list {
+                    if t.trim().is_empty() {
+                        widgets::dim_label(ui, &tr("No pull requests found"));
+                    } else {
+                        for line in t.lines() {
+                            let parts: Vec<&str> = line.split('\t').collect();
+                            if parts.len() >= 4 {
+                                widgets::wrap_label(ui, &format!("#{} {} [{}] ({})", parts[0], parts[1], parts[2], parts[3]), p.text);
+                            } else {
+                                widgets::wrap_label(ui, line, p.text);
+                            }
+                        }
+                    }
+                } else {
+                    widgets::dim_label(ui, &tr("Loading..."));
+                }
+                ui.add_space(6.0);
+                field(ui, &tr("PR number:"), &mut number, &tr("Pull request number"));
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &tr("Refresh")) { refresh = true; }
+                    if ok_cancel(ui, &tr("Checkout"), !number.trim().is_empty()).0 { go = true; }
+                });
+            });
+            if refresh {
+                app.dialogs.push(Dialog::PullRequests { list: None, number, error });
+                app.open_pull_requests();
+            } else if go {
+                app.pr_checkout(&number);
+            } else if still_open {
+                app.dialogs.push(Dialog::PullRequests { list, number, error });
+            }
+        }
+        Dialog::Submodules { list, error } => {
+            let mut error = error;
+            let mut close = false;
+            let mut refresh = false;
+            let mut act: Option<(u8, String)> = None;
+            let still_open = form(ctx, "dlg_submodules", tr("Submodules"), 620.0, |ui| {
+                let p = pal();
+                if list.is_empty() {
+                    widgets::dim_label(ui, &tr("This repository has no submodules"));
+                }
+                for sm in list.iter() {
+                    ui.horizontal(|ui| {
+                        let state = match sm.state { '+' => "changed", '-' => "not initialized", 'U' => "conflict", _ => "in sync" };
+                        widgets::wrap_label(ui, &format!("{}  [{}]  {}", sm.path, state, sm.describe), p.text);
+                        if widgets::button(ui, &tr("Update")) { act = Some((0, sm.path.clone())); }
+                        if widgets::button(ui, &tr("Latest")) { act = Some((1, sm.path.clone())); }
+                        if widgets::button(ui, &tr("Init")) { act = Some((2, sm.path.clone())); }
+                        if widgets::button(ui, &tr("Deinit")) { act = Some((3, sm.path.clone())); }
+                        if widgets::button(ui, &tr("Remove")) { act = Some((4, sm.path.clone())); }
+                    });
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &tr("Sync")) { act = Some((5, String::new())); }
+                    if widgets::button(ui, &tr("Refresh")) { refresh = true; }
+                    if widgets::button(ui, &tr("Close")) { close = true; }
+                });
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
+            });
+            if let Some((k, path)) = act {
+                match k {
+                    0 => app.submodule_update(&path),
+                    1 => app.submodule_update_remote(&path),
+                    2 => app.submodule_init(&path),
+                    3 => app.submodule_deinit(&path),
+                    4 => app.submodule_remove(&path),
+                    _ => app.submodule_sync(),
+                }
+                refresh = true;
+            }
+            if refresh {
+                app.dialogs.push(Dialog::Submodules { list, error });
+                app.open_submodules();
+            } else if close {
+                // closed
+            } else if still_open {
+                app.dialogs.push(Dialog::Submodules { list, error });
+            }
+        }
+        Dialog::GoToHash { value } => {
+            let mut value = value;
+            let mut go = false;
+            let still_open = form(ctx, "dlg_goto_hash", tr("Go to Hash"), 480.0, |ui| {
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut value).desired_width(ui.available_width() - 80.0).hint_text(tr("Commit hash or its prefix")).margin(egui::Margin::symmetric(8, 4)));
+                    if widgets::button(ui, &tr("Go")) {
+                        go = true;
+                    }
+                });
+            });
+            let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
+            if go || (enter && !value.trim().is_empty()) {
+                app.select_tool(ctx, crate::app::ToolTab::Log);
+                app.go_to_hash(&value);
+            } else if still_open {
+                app.dialogs.push(Dialog::GoToHash { value });
+            }
+        }
+        Dialog::Error { title, message } => {
+            let p = pal();
+            let mut close = false;
+            let still_open = form(ctx, "dlg_error", title.clone(), 560.0, |ui| {
+                ui.add_space(2.0);
+                let text = egui::RichText::new(message.as_str()).font(widgets::mono()).color(if message.contains('\n') { p.text } else { p.text });
+                ui.add(egui::TextEdit::multiline(&mut { message.clone() }).desired_rows(3.min(message.lines().count().max(1)) as usize).desired_width(ui.available_width()).font(egui::TextStyle::Monospace).frame(false).interactive(false));
+                let _ = text;
+                ui.add_space(12.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::primary_button(ui, &tr("OK")) {
+                        close = true;
+                    }
+                });
+            });
+            if !close && still_open {
+                app.dialogs.push(Dialog::Error { title: title.clone(), message });
+            }
+        }
+        Dialog::Settings => {
+            let mut open = true;
+            settings_ui::dialog(app, ctx, &mut open);
+            if open {
+                app.dialogs.push(Dialog::Settings);
+            }
+        }
+        Dialog::About => {
+            let p = pal();
+            let mut close = false;
+            let still_open = form(ctx, "dlg_about", tr("About GitLoom"), 420.0, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(6.0);
+                    let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
+                    icons::draw(ui.painter(), Icon::Logo, rect, p.accent);
+                    ui.add_space(4.0);
+                    widgets::text(ui.painter(), pos2(rect.center().x, rect.bottom() + 18.0), Align2::CENTER_CENTER, "GitLoom", widgets::heading(), p.text);
+                    ui.add_space(24.0);
+                    widgets::dim_label(ui, &tr("A Git client with the feel of IntelliJ IDEA"));
+                    ui.add_space(4.0);
+                    let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+                    widgets::dim_label(ui, version);
+                    widgets::dim_label(ui, "Rust + egui  \u{b7}  Licensed under the Apache License 2.0");
+                });
+                ui.add_space(14.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::primary_button(ui, &tr("OK")) {
+                        close = true;
+                    }
+                });
+            });
+            if !close && still_open {
+                app.dialogs.push(Dialog::About);
+            }
+        }
+    }
+}
+
+/// A centered modal window with a single column of controls. Returns whether it is still open.
+fn form(ctx: &egui::Context, id: &str, title: String, width: f32, body: impl FnOnce(&mut Ui)) -> bool {
+    let mut open = true;
+    egui::Window::new(title)
+        .id(egui::Id::new(id))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.add_space(4.0);
+            body(ui);
+        });
+    open
+}
+
+fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
+    ui.horizontal(|ui| {
+        ui.add_sized([100.0, 26.0], egui::Label::new(egui::RichText::new(label).font(widgets::font()).color(pal().text_dim)));
+        ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width()).hint_text(hint.to_string()).margin(egui::Margin::symmetric(8, 4)));
+    });
+}
+
+fn browse_row(app: &GitLoomApp, ui: &mut Ui, label: &str, value: &mut String) {
+    ui.horizontal(|ui| {
+        ui.add_sized([100.0, 26.0], egui::Label::new(egui::RichText::new(label).font(widgets::font()).color(pal().text_dim)));
+        let resp = ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width() - 86.0).margin(egui::Margin::symmetric(8, 4)));
+        if ui.add_sized([80.0, 26.0], egui::Button::new(tr("Browse..."))).clicked() {
+            if let Some(dir) = app.pick_folder() {
+                *value = dir.display().to_string();
+            }
+            resp.request_focus();
+        }
+    });
+}
+
+fn error_label(ui: &mut Ui, error: &Option<String>) {
+    if let Some(e) = error {
+        ui.add_space(6.0);
+        widgets::wrap_label(ui, e, pal().error);
+    }
+}
+
+/// Right aligned OK / Cancel buttons. Returns `(ok, cancel)`.
+fn ok_cancel(ui: &mut Ui, ok: &str, enabled: bool) -> (bool, bool) {
+    let mut result = (false, false);
+    ui.add_space(12.0);
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if enabled {
+            if widgets::primary_button(ui, ok) {
+                result.0 = true;
+            }
+        } else {
+            ui.add_enabled(false, egui::Button::new(ok));
+        }
+        if widgets::button(ui, &tr("Cancel")) {
+            result.1 = true;
+        }
+    });
+    result
+}
+
+#[allow(dead_code)]
+fn _unused(_: Notice, _: Side, _: PushBranch) -> String {
+    replace_separator("")
+}
+
+#[allow(dead_code)]
+fn _unused2() -> bool {
+    false
+}

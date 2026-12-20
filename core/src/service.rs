@@ -1,0 +1,1905 @@
+//! The single place that knows which git command implements which feature.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::diff::{self, FileDiff};
+use crate::error::{Error, Result};
+use crate::model::*;
+use crate::parser;
+
+macro_rules! args {
+    ($($x:expr),* $(,)?) => { vec![$($x.to_string()),*] };
+}
+
+/// Hash of git's empty tree, used to diff the root commit.
+pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+#[derive(Clone, Debug)]
+pub struct GitCliService {
+    pub git: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LogQuery {
+    /// Revisions to start from, e.g. `HEAD` or `LogQuery::ALL`.
+    pub revs: Vec<String>,
+    pub author: Option<String>,
+    pub grep: Option<String>,
+    /// `--since` / `--until`: a date or git's relative forms ("2 weeks ago").
+    pub since: Option<String>,
+    pub until: Option<String>,
+    /// Only commits touching this path.
+    pub path: Option<String>,
+    pub limit: usize,
+    pub skip: usize,
+}
+
+impl LogQuery {
+    pub const ALL: [&'static str; 3] = ["--branches", "--remotes", "--tags"];
+
+    pub fn new(revs: &[&str], limit: usize) -> Self {
+        LogQuery {
+            revs: revs.iter().map(|s| s.to_string()).collect(),
+            limit,
+            ..LogQuery::default()
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CommitOptions {
+    pub message: String,
+    pub amend: bool,
+    pub signoff: bool,
+    pub no_verify: bool,
+    /// `(name, email)` to override the author.
+    pub author: Option<(String, String)>,
+    /// Selected paths.
+    pub paths: Vec<String>,
+    /// Stage the selected paths first and commit only them, instead of committing the index.
+    pub stage_and_only: bool,
+    /// Sign the commit with the configured GPG/SSH key (`-S`).
+    pub gpg_sign: bool,
+}
+
+/// Options of IDEA's merge dialog.
+#[derive(Clone, Debug, Default)]
+pub struct MergeOptions {
+    /// Only allow a fast-forward; reject when a merge commit would be needed.
+    pub ff_only: bool,
+    pub no_ff: bool,
+    pub squash: bool,
+    pub no_commit: bool,
+    pub message: Option<String>,
+}
+
+/// One line of an interactive rebase todo list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RebaseAction {
+    Pick,
+    Reword,
+    Squash,
+    Fixup,
+    Drop,
+}
+
+impl RebaseAction {
+    pub fn verb(self) -> &'static str {
+        match self {
+            RebaseAction::Pick => "pick",
+            RebaseAction::Reword => "reword",
+            RebaseAction::Squash => "squash",
+            RebaseAction::Fixup => "fixup",
+            RebaseAction::Drop => "drop",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RebaseStep {
+    pub hash: String,
+    pub action: RebaseAction,
+    /// Replacement or combined message; `None` keeps what git would use.
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReflogEntry {
+    pub hash: String,
+    pub selector: String,
+    pub subject: String,
+    pub time: i64,
+}
+
+impl ReflogEntry {
+    pub fn short(&self) -> &str {
+        self.hash.get(..9).unwrap_or(&self.hash)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Submodule {
+    pub path: String,
+    pub sha: String,
+    /// ' ' in sync, '+' at another commit, '-' not initialized, 'U' conflicts.
+    pub state: char,
+    pub describe: String,
+}
+
+/// Parses `git reflog --format=%H%x1f%gd%x1f%ct%x1f%gs`.
+pub fn parse_reflog(text: &str) -> Vec<ReflogEntry> {
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.splitn(4, '\u{1f}');
+            let hash = it.next()?.trim().to_string();
+            let selector = it.next()?.to_string();
+            let time = it.next()?.parse().unwrap_or(0);
+            let subject = it.next().unwrap_or("").to_string();
+            (!hash.is_empty()).then_some(ReflogEntry {
+                hash,
+                selector,
+                subject,
+                time,
+            })
+        })
+        .collect()
+}
+
+/// Parses `git submodule status`.
+pub fn parse_submodules(text: &str) -> Vec<Submodule> {
+    text.lines()
+        .filter_map(|l| {
+            let state = l.chars().next()?;
+            if !matches!(state, ' ' | '+' | '-' | 'U') {
+                return None;
+            }
+            let rest = &l[1..];
+            let mut parts = rest.splitn(2, ' ');
+            let sha = parts.next()?.trim().to_string();
+            let rest = parts.next().unwrap_or("").trim_end();
+            let (path, describe) = match rest.rfind(" (") {
+                Some(i) if rest.ends_with(')') => {
+                    (rest[..i].to_string(), rest[i + 2..rest.len() - 1].to_string())
+                }
+                _ => (rest.to_string(), String::new()),
+            };
+            (!path.is_empty()).then_some(Submodule {
+                path,
+                sha,
+                state,
+                describe,
+            })
+        })
+        .collect()
+}
+
+/// The three index stages of a conflicted file.
+#[derive(Clone, Debug)]
+pub struct ThreeWay {
+    pub ours: Vec<u8>,
+    pub base: Option<Vec<u8>>,
+    pub theirs: Vec<u8>,
+    pub binary: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    Continue,
+    Skip,
+    Abort,
+}
+
+struct Raw {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    code: i32,
+}
+
+fn decode(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Reads git commands. Split from the write operations so the read side can be replaced later.
+pub trait RepoService: Send + Sync {
+    fn status(&self, repo: &Repo) -> Result<RepoStatus>;
+    fn branches(&self, repo: &Repo) -> Result<BranchInfo>;
+    fn remotes(&self, repo: &Repo) -> Result<Vec<Remote>>;
+    fn tags(&self, repo: &Repo) -> Result<Vec<Tag>>;
+    fn stashes(&self, repo: &Repo) -> Result<Vec<Stash>>;
+    fn log(&self, repo: &Repo, q: &LogQuery) -> Result<Vec<Commit>>;
+    fn head_commit(&self, repo: &Repo) -> Result<Option<Commit>>;
+    fn commit_files(&self, repo: &Repo, hash: &str) -> Result<Vec<FileChange>>;
+    /// Files that differ between two revisions (`--name-status`).
+    fn diff_names(&self, repo: &Repo, a: &str, b: &str) -> Result<Vec<FileChange>>;
+    fn file_diff(&self, repo: &Repo, req: &DiffRequest) -> Result<FileDiff>;
+    /// Opens the configured git difftool for one diff target.
+    fn difftool(&self, repo: &Repo, spec: &DiffSpec) -> Result<CommandOutput>;
+    fn blame(&self, repo: &Repo, path: &str, rev: Option<&str>) -> Result<Vec<BlameLine>>;
+    fn history(&self, repo: &Repo, path: &str) -> Result<Vec<HistoryEntry>>;
+    fn rev_parse(&self, repo: &Repo, rev: &str) -> Result<String>;
+    fn three_way(&self, repo: &Repo, path: &str) -> Result<ThreeWay>;
+    fn merge_segments(&self, tw: &ThreeWay) -> Result<(Vec<MergeSegment>, i32)>;
+    fn stash_files(&self, repo: &Repo, stash: &Stash) -> Result<Vec<FileChange>>;
+    fn run(&self, repo: &Repo, args: &[String]) -> Result<CommandOutput>;
+}
+
+impl GitCliService {
+    pub fn new(git: impl Into<String>) -> Self {
+        GitCliService { git: git.into() }
+    }
+
+    fn raw(&self, dir: &Path, args: &[String]) -> Result<Raw> {
+        self.raw_with_env(dir, args, &[])
+    }
+
+    /// Runs git with extra environment variables (editors for interactive rebase, for one).
+    fn raw_with_env(&self, dir: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Raw> {
+        let mut cmd = Command::new(&self.git);
+        cmd.args(["--literal-pathspecs", "-c", "core.quotepath=false"])
+            .args(args)
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_EDITOR", "true")
+            .env("GIT_OPTIONAL_LOCKS", "0");
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let out = cmd
+            .output()
+            .map_err(|e| Error::Invalid(format!("Cannot start \"{}\": {}", self.git, e)))?;
+        Ok(Raw {
+            stdout: out.stdout,
+            stderr: out.stderr,
+            code: out.status.code().unwrap_or(-1),
+        })
+    }
+
+    /// Runs a command in `dir` without checking its exit code.
+    pub fn run_in(&self, dir: &Path, args: &[String]) -> Result<CommandOutput> {
+        let r = self.raw(dir, args)?;
+        Ok(CommandOutput {
+            cmd: format!("{} - git {}", dir.display(), args.join(" ")),
+            stdout: decode(&r.stdout),
+            stderr: decode(&r.stderr),
+            code: r.code,
+        })
+    }
+
+    fn ok(&self, dir: &Path, args: &[String]) -> Result<CommandOutput> {
+        let o = self.run_in(dir, args)?;
+        if o.code != 0 {
+            return Err(Error::Git {
+                args: args.join(" "),
+                code: o.code,
+                stderr: o.stderr,
+            });
+        }
+        Ok(o)
+    }
+
+    fn out(&self, dir: &Path, args: &[String]) -> Result<String> {
+        Ok(self.ok(dir, args)?.stdout)
+    }
+
+    pub fn version(&self) -> Result<String> {
+        Ok(self
+            .out(Path::new("."), &args!["--version"])?
+            .trim()
+            .to_string())
+    }
+
+    /// Finds the repository containing `dir`.
+    pub fn discover(&self, dir: &Path) -> Result<Option<Repo>> {
+        if !dir.exists() {
+            return Err(Error::NotARepo(dir.display().to_string()));
+        }
+        let Ok(git_dir) = self.out(dir, &args!["rev-parse", "--absolute-git-dir"]) else {
+            return Ok(None);
+        };
+        let root = self
+            .out(dir, &args!["rev-parse", "--show-toplevel"])
+            .unwrap_or_else(|_| dir.display().to_string());
+        Ok(Some(Repo {
+            root: PathBuf::from(root.trim()),
+            git_dir: PathBuf::from(git_dir.trim()),
+        }))
+    }
+
+    pub fn open(&self, dir: &Path) -> Result<Repo> {
+        self.discover(dir)?
+            .ok_or_else(|| Error::NotARepo(dir.display().to_string()))
+    }
+
+    pub fn clone_repo(&self, url: &str, parent: &Path) -> Result<Repo> {
+        fs::create_dir_all(parent)?;
+        let out = self.run_in(parent, &args!["clone", "--", url])?;
+        if out.code != 0 {
+            return Err(Error::Git {
+                args: format!("clone {url}"),
+                code: out.code,
+                stderr: out.stderr,
+            });
+        }
+        // git announces the target directory on stderr; fall back to the URL otherwise.
+        let name = out
+            .stderr
+            .lines()
+            .find_map(|l| l.strip_prefix("Cloning into '"))
+            .and_then(|r| r.split('\'').next())
+            .map(str::to_string)
+            .or_else(|| {
+                url.trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .map(|n| n.trim_end_matches(".git").to_string())
+            });
+        let dir = name
+            .as_deref()
+            .map(|n| parent.join(n))
+            .unwrap_or_else(|| parent.to_path_buf());
+        self.open(&dir)
+    }
+
+    fn log_args(q: &LogQuery) -> Vec<String> {
+        let mut a = args![
+            "log",
+            "-z",
+            "--date-order",
+            "--no-color",
+            format!("--format={}", parser::LOG_FORMAT),
+            format!("--max-count={}", q.limit.max(1)),
+        ];
+        if q.skip > 0 {
+            a.push(format!("--skip={}", q.skip));
+        }
+        for (flag, value) in [("--author=", &q.author), ("--grep=", &q.grep)] {
+            if let Some(v) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                a.push("--regexp-ignore-case".into());
+                a.push("--fixed-strings".into());
+                a.push(format!("{flag}{v}"));
+            }
+        }
+        for (flag, value) in [("--since=", &q.since), ("--until=", &q.until)] {
+            if let Some(v) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                a.push(format!("{flag}{v}"));
+            }
+        }
+        if q.revs.is_empty() {
+            a.push("HEAD".into());
+        } else {
+            a.extend(q.revs.iter().cloned());
+        }
+        if let Some(p) = q.path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            a.push("--".into());
+            a.push(p.to_string());
+        }
+        a
+    }
+
+    // ---- write operations -------------------------------------------------
+
+    pub fn commit(&self, repo: &Repo, o: &CommitOptions) -> Result<CommandOutput> {
+        let mut a = args!["commit"];
+        if o.amend {
+            a.push("--amend".into());
+        }
+        if o.signoff {
+            a.push("--signoff".into());
+        }
+        if o.no_verify {
+            a.push("--no-verify".into());
+        }
+        if o.gpg_sign {
+            a.push("-S".into());
+        }
+        if let Some((name, email)) = &o.author {
+            a.push(format!("--author={} <{}>", name.trim(), email.trim()));
+        }
+        a.push("--message".into());
+        a.push(o.message.clone());
+        if o.stage_and_only {
+            if !o.paths.is_empty() {
+                let mut add = args!["add", "-A", "--"];
+                add.extend(o.paths.iter().cloned());
+                self.ok(&repo.root, &add)?;
+            }
+            a.push("--only".into());
+            a.push("--".into());
+            a.extend(o.paths.iter().cloned());
+        }
+        self.ok(&repo.root, &a)
+    }
+
+    /// Discards local changes. Unversioned files are deleted, tracked files restored from HEAD.
+    pub fn rollback(
+        &self,
+        repo: &Repo,
+        tracked: &[String],
+        untracked: &[String],
+    ) -> Result<CommandOutput> {
+        let root = &repo.root;
+        let mut last = CommandOutput::default();
+        if !untracked.is_empty() {
+            let mut a = args!["clean", "-f", "--"];
+            a.extend(untracked.iter().cloned());
+            last = self.ok(root, &a)?;
+        }
+        if !tracked.is_empty() {
+            let in_head: Vec<String> = if self
+                .out(root, &args!["rev-parse", "--verify", "--quiet", "HEAD"])
+                .is_ok()
+            {
+                let mut a = args!["ls-tree", "-r", "--name-only", "-z", "HEAD", "--"];
+                a.extend(tracked.iter().cloned());
+                self.out(root, &a)?
+                    .split('\0')
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let rest: Vec<String> = tracked
+                .iter()
+                .filter(|p| !in_head.contains(p))
+                .cloned()
+                .collect();
+            if !in_head.is_empty() {
+                let mut a = args!["checkout", "HEAD", "--"];
+                a.extend(in_head);
+                last = self.ok(root, &a)?;
+            }
+            if !rest.is_empty() {
+                let mut a = args!["reset", "-q", "--"];
+                a.extend(rest);
+                last = self.ok(root, &a)?;
+            }
+        }
+        Ok(last)
+    }
+
+    pub fn add(&self, repo: &Repo, paths: &[String]) -> Result<CommandOutput> {
+        let mut a = args!["add", "-A", "--"];
+        a.extend(paths.iter().cloned());
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn unstage(&self, repo: &Repo, paths: &[String]) -> Result<CommandOutput> {
+        let mut a = args!["reset", "-q", "--"];
+        a.extend(paths.iter().cloned());
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn checkout(&self, repo: &Repo, target: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["switch", target])
+    }
+
+    pub fn checkout_detached(&self, repo: &Repo, rev: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["switch", "--detach", rev])
+    }
+
+    /// Checks out a tag at its tagged commit, leaving HEAD detached.
+    pub fn checkout_tag(&self, repo: &Repo, name: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["switch", "--detach", &format!("refs/tags/{name}")])
+    }
+
+    pub fn new_branch(
+        &self,
+        repo: &Repo,
+        name: &str,
+        from: Option<&str>,
+        switch: bool,
+    ) -> Result<CommandOutput> {
+        let from = from.filter(|f| !f.trim().is_empty());
+        let a = match (switch, from) {
+            (true, Some(f)) => args!["switch", "-c", name, f],
+            (true, None) => args!["switch", "-c", name],
+            (false, Some(f)) => args!["branch", name, f],
+            (false, None) => args!["branch", name],
+        };
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn delete_branch(
+        &self,
+        repo: &Repo,
+        branch: &Branch,
+        force: bool,
+    ) -> Result<CommandOutput> {
+        let a = if branch.is_remote {
+            args![
+                "push",
+                branch.remote.clone().unwrap_or_default(),
+                "--delete",
+                branch.local_name()
+            ]
+        } else if force {
+            args!["branch", "-D", branch.name]
+        } else {
+            args!["branch", "-d", branch.name]
+        };
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn rename_branch(&self, repo: &Repo, old: &str, new: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["branch", "-m", old, new])
+    }
+
+    pub fn merge(&self, repo: &Repo, branch: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["merge", "--no-edit", branch])
+    }
+
+    pub fn rebase(&self, repo: &Repo, onto: Option<&str>) -> Result<CommandOutput> {
+        let a = match onto {
+            Some(o) => args!["rebase", o],
+            None => args!["rebase"],
+        };
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn cherry_pick(&self, repo: &Repo, hash: &str, no_commit: bool) -> Result<CommandOutput> {
+        let mut a = args!["cherry-pick"];
+        if no_commit {
+            a.push("--no-commit".into());
+        }
+        a.push(hash.to_string());
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn revert(&self, repo: &Repo, hash: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["revert", "--no-edit", hash])
+    }
+
+    /// `mode`: 0 soft, 1 mixed, 2 hard.
+    pub fn reset(&self, repo: &Repo, rev: &str, mode: u8) -> Result<CommandOutput> {
+        let flag = ["--soft", "--mixed", "--hard"][mode as usize % 3];
+        self.ok(&repo.root, &args!["reset", flag, rev])
+    }
+
+    pub fn fetch(&self, repo: &Repo, all: bool, prune: bool) -> Result<CommandOutput> {
+        let mut a = args!["fetch"];
+        if all {
+            a.push("--all".into());
+        }
+        if prune {
+            a.push("--prune".into());
+        }
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn pull(&self, repo: &Repo, rebase: bool) -> Result<CommandOutput> {
+        let flag = if rebase { "--rebase" } else { "--no-rebase" };
+        self.ok(&repo.root, &args!["pull", flag])
+    }
+
+    pub fn fast_forward(&self, repo: &Repo, upstream: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["merge", "--ff-only", upstream])
+    }
+
+    pub fn push(
+        &self,
+        repo: &Repo,
+        remote: &str,
+        branches: &[String],
+        set_upstream: bool,
+        force: bool,
+    ) -> Result<CommandOutput> {
+        let mut a = args!["push"];
+        if force {
+            a.push("--force-with-lease".into());
+        }
+        if set_upstream {
+            a.push("--set-upstream".into());
+        }
+        a.push(remote.to_string());
+        a.extend(branches.iter().cloned());
+        self.ok(&repo.root, &a)
+    }
+
+    /// `git push` with no arguments: pushes the current branch to its upstream.
+    pub fn push_upstream(&self, repo: &Repo, force: bool) -> Result<CommandOutput> {
+        let mut a = args!["push"];
+        if force {
+            a.push("--force-with-lease".into());
+        }
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn push_tag(&self, repo: &Repo, name: &str, remote: &str) -> Result<CommandOutput> {
+        self.ok(
+            &repo.root,
+            &args!["push", remote, format!("refs/tags/{name}")],
+        )
+    }
+
+    pub fn create_tag(
+        &self,
+        repo: &Repo,
+        name: &str,
+        target: Option<&str>,
+        message: Option<&str>,
+        force: bool,
+    ) -> Result<CommandOutput> {
+        let mut a = args!["tag"];
+        if force {
+            a.push("--force".into());
+        }
+        if let Some(m) = message.filter(|m| !m.trim().is_empty()) {
+            a.push("--annotate".into());
+            a.push("--message".into());
+            a.push(m.to_string());
+        }
+        a.push(name.to_string());
+        if let Some(t) = target {
+            a.push(t.to_string());
+        }
+        self.ok(&repo.root, &a)
+    }
+
+    /// Reads the configured commit template (`git config commit.template`).
+    pub fn commit_template(&self, repo: &Repo) -> Option<String> {
+        let out = self.out(&repo.root, &args!["config", "--get", "commit.template"]).ok()?;
+        let path = PathBuf::from(out.trim());
+        let path = if path.is_absolute() { path } else { repo.root.join(path) };
+        fs::read_to_string(path).ok()
+    }
+
+    pub fn delete_tag(&self, repo: &Repo, name: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["tag", "--delete", name])
+    }
+
+    pub fn stash_push(
+        &self,
+        repo: &Repo,
+        message: Option<&str>,
+        untracked: bool,
+        keep_index: bool,
+        paths: &[String],
+    ) -> Result<CommandOutput> {
+        let mut a = args!["stash", "push"];
+        if let Some(m) = message.filter(|m| !m.trim().is_empty()) {
+            a.push("--message".into());
+            a.push(m.to_string());
+        }
+        if untracked {
+            a.push("--include-untracked".into());
+        }
+        if keep_index {
+            a.push("--keep-index".into());
+        }
+        if !paths.is_empty() {
+            a.push("--".into());
+            a.extend(paths.iter().cloned());
+        }
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn stash_apply(&self, repo: &Repo, index: usize, pop: bool) -> Result<CommandOutput> {
+        let cmd = if pop { "pop" } else { "apply" };
+        self.ok(
+            &repo.root,
+            &args!["stash", cmd, format!("stash@{{{index}}}")],
+        )
+    }
+
+    pub fn stash_drop(&self, repo: &Repo, index: usize) -> Result<CommandOutput> {
+        self.ok(
+            &repo.root,
+            &args!["stash", "drop", format!("stash@{{{index}}}")],
+        )
+    }
+
+    pub fn stash_clear(&self, repo: &Repo) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["stash", "clear"])
+    }
+
+    pub fn stash_branch(&self, repo: &Repo, index: usize, name: &str) -> Result<CommandOutput> {
+        self.ok(
+            &repo.root,
+            &args!["stash", "branch", name, format!("stash@{{{index}}}")],
+        )
+    }
+
+    pub fn remote_add(&self, repo: &Repo, name: &str, url: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["remote", "add", name, url])
+    }
+
+    pub fn remote_set_url(
+        &self,
+        repo: &Repo,
+        name: &str,
+        fetch_url: &str,
+        push_url: Option<&str>,
+    ) -> Result<CommandOutput> {
+        let out = self.ok(&repo.root, &args!["remote", "set-url", name, fetch_url])?;
+        match push_url
+            .map(str::trim)
+            .filter(|u| !u.is_empty() && *u != fetch_url.trim())
+        {
+            Some(p) => self.ok(&repo.root, &args!["remote", "set-url", "--push", name, p]),
+            None => Ok(out),
+        }
+    }
+
+    pub fn remote_rename(&self, repo: &Repo, old: &str, new: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["remote", "rename", old, new])
+    }
+
+    pub fn remote_remove(&self, repo: &Repo, name: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["remote", "remove", name])
+    }
+
+    pub fn remote_fetch(&self, repo: &Repo, name: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["fetch", name, "--prune"])
+    }
+
+    /// `new_branch` creates the branch, otherwise `branch` (an existing one) is checked out.
+    pub fn worktree_add(
+        &self,
+        repo: &Repo,
+        path: &str,
+        new_branch: Option<&str>,
+        branch: Option<&str>,
+        base: Option<&str>,
+    ) -> Result<CommandOutput> {
+        let mut a = args!["worktree", "add"];
+        if let Some(nb) = new_branch.filter(|b| !b.trim().is_empty()) {
+            a.push("-b".into());
+            a.push(nb.to_string());
+        }
+        a.push(path.to_string());
+        if let Some(b) = base.filter(|b| !b.trim().is_empty()).or(branch) {
+            a.push(b.to_string());
+        }
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn worktree_remove(&self, repo: &Repo, path: &str, force: bool) -> Result<CommandOutput> {
+        let mut a = args!["worktree", "remove"];
+        if force {
+            a.push("--force".into());
+        }
+        a.push(path.to_string());
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn worktree_prune(&self, repo: &Repo) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["worktree", "prune"])
+    }
+
+    pub fn worktree_lock(&self, repo: &Repo, path: &str, reason: Option<&str>) -> Result<CommandOutput> {
+        let mut a = args!["worktree", "lock"];
+        if let Some(r) = reason.filter(|r| !r.trim().is_empty()) {
+            a.push("--reason".into());
+            a.push(r.to_string());
+        }
+        a.push(path.to_string());
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn worktree_unlock(&self, repo: &Repo, path: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["worktree", "unlock", path])
+    }
+
+    pub fn worktree_move(&self, repo: &Repo, path: &str, new_path: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["worktree", "move", path, new_path])
+    }
+
+    /// Repairs administrative files of a worktree whose directory was moved externally.
+    pub fn worktree_repair(&self, repo: &Repo, path: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["worktree", "repair", path])
+    }
+
+    pub fn progress(
+        &self,
+        repo: &Repo,
+        kind: InProgress,
+        action: Progress,
+    ) -> Result<CommandOutput> {
+        let (cmd, flag) = match (kind, action) {
+            (InProgress::Merge, Progress::Continue) => {
+                return self.ok(&repo.root, &args!["commit", "--no-edit"])
+            }
+            (InProgress::Merge, Progress::Skip) => {
+                return Err(Error::Invalid("A merge cannot be skipped".into()))
+            }
+            (InProgress::Merge, Progress::Abort) => ("merge", "--abort"),
+            (InProgress::Rebase, Progress::Continue) => ("rebase", "--continue"),
+            (InProgress::Rebase, Progress::Skip) => ("rebase", "--skip"),
+            (InProgress::Rebase, Progress::Abort) => ("rebase", "--abort"),
+            (InProgress::CherryPick, Progress::Continue) => ("cherry-pick", "--continue"),
+            (InProgress::CherryPick, Progress::Skip) => ("cherry-pick", "--skip"),
+            (InProgress::CherryPick, Progress::Abort) => ("cherry-pick", "--abort"),
+            (InProgress::Revert, Progress::Continue) => ("revert", "--continue"),
+            (InProgress::Revert, Progress::Skip) => ("revert", "--skip"),
+            (InProgress::Revert, Progress::Abort) => ("revert", "--abort"),
+        };
+        self.ok(&repo.root, &args![cmd, flag])
+    }
+
+    /// Takes one side of a conflicted file and marks it resolved.
+    pub fn resolve(&self, repo: &Repo, path: &str, side: Side) -> Result<CommandOutput> {
+        let flag = match side {
+            Side::Ours => "--ours",
+            Side::Theirs => "--theirs",
+        };
+        self.ok(&repo.root, &args!["checkout", flag, "--", path])?;
+        self.ok(&repo.root, &args!["add", "--", path])
+    }
+
+    /// Concatenates both sides of a conflicted file and marks it resolved.
+    pub fn resolve_both(&self, repo: &Repo, path: &str) -> Result<CommandOutput> {
+        let ours = self.stage(repo, 2, path)?.unwrap_or_default();
+        let theirs = self.stage(repo, 3, path)?.unwrap_or_default();
+        let mut both = Vec::with_capacity(ours.len() + theirs.len() + 1);
+        both.extend_from_slice(&ours);
+        if !ours.ends_with(b"\n") && !theirs.is_empty() { both.push(0x0Au8); }
+        both.extend_from_slice(&theirs);
+        self.resolve_with(repo, path, &both)
+    }
+
+    pub fn resolve_with(&self, repo: &Repo, path: &str, content: &[u8]) -> Result<CommandOutput> {
+        let file = repo.root.join(path);
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&file, content)?;
+        self.ok(&repo.root, &args!["add", "--", path])
+    }
+
+    /// The message git prepared for an interrupted merge, cherry-pick or revert.
+    pub fn pending_message(&self, repo: &Repo) -> Option<String> {
+        let text = fs::read_to_string(repo.git_dir.join("MERGE_MSG")).ok()?;
+        let body = text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let body = body.trim().to_string();
+        (!body.is_empty()).then_some(body)
+    }
+
+    fn stage(&self, repo: &Repo, n: u8, path: &str) -> Result<Option<Vec<u8>>> {
+        match self.raw(&repo.root, &args!["show", format!(":{n}:{path}")]) {
+            Ok(r) if r.code == 0 => Ok(Some(r.stdout)),
+            Ok(_) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Lists pull requests via the GitHub CLI (`gh pr list`).
+    pub fn pr_list(&self, repo: &Repo) -> Result<String> {
+        let out = Command::new("gh")
+            .args(["pr", "list", "--json", "number,title,headRefName,state", "--jq", ".[] | [.number,.title,.headRefName,.state] | @tsv"])
+            .current_dir(&repo.root)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
+        if !out.status.success() {
+            return Err(Error::Invalid(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Creates a pull request via the GitHub CLI (`gh pr create`).
+    pub fn pr_create(&self, repo: &Repo, title: &str, body: &str, base: &str) -> Result<CommandOutput> {
+        let out = Command::new("gh")
+            .args(["pr", "create", "--title", title, "--body", body, "--base", base])
+            .current_dir(&repo.root)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
+        Ok(CommandOutput {
+            cmd: format!("gh pr create --base {base} --title {title}"),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: out.status.code().unwrap_or(-1),
+        })
+    }
+
+    /// Checks out a pull request via the GitHub CLI (`gh pr checkout`).
+    pub fn pr_checkout(&self, repo: &Repo, number: &str) -> Result<CommandOutput> {
+        let out = Command::new("gh")
+            .args(["pr", "checkout", number])
+            .current_dir(&repo.root)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
+        Ok(CommandOutput {
+            cmd: format!("gh pr checkout {number}"),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: out.status.code().unwrap_or(-1),
+        })
+    }
+
+}
+
+impl RepoService for GitCliService {
+    fn status(&self, repo: &Repo) -> Result<RepoStatus> {
+        let out = self.out(
+            &repo.root,
+            &args![
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                "--untracked-files=all",
+            ],
+        )?;
+        let mut st = parser::parse_status(out.as_bytes())?;
+        let gd = &repo.git_dir;
+        st.in_progress = if gd.join("MERGE_HEAD").exists() {
+            Some(InProgress::Merge)
+        } else if gd.join("rebase-merge").exists() || gd.join("rebase-apply").exists() {
+            // Git keeps REBASE_HEAD after a *successful* rebase, so only the state
+            // directories mean "interrupted".
+            Some(InProgress::Rebase)
+        } else if gd.join("CHERRY_PICK_HEAD").exists() {
+            Some(InProgress::CherryPick)
+        } else if gd.join("REVERT_HEAD").exists() {
+            Some(InProgress::Revert)
+        } else {
+            None
+        };
+        Ok(st)
+    }
+
+    fn branches(&self, repo: &Repo) -> Result<BranchInfo> {
+        let fmt = format!("--format={}", parser::BRANCH_FORMAT);
+        let mut branches = parser::parse_branches(&self.out(
+            &repo.root,
+            &args!["for-each-ref", fmt, "refs/heads", "refs/remotes",],
+        )?)?;
+        let worktrees = parser::parse_worktrees(
+            &self.out(&repo.root, &args!["worktree", "list", "--porcelain"])?,
+        );
+        let here = |p: &str| same_path(p, &repo.root.display().to_string());
+        for b in branches.iter_mut() {
+            b.worktree = worktrees
+                .iter()
+                .any(|w| !here(&w.path) && w.branch.as_deref() == Some(b.name.as_str()));
+        }
+        Ok(BranchInfo {
+            branches,
+            worktrees,
+        })
+    }
+
+    fn remotes(&self, repo: &Repo) -> Result<Vec<Remote>> {
+        Ok(parser::parse_remotes(
+            &self.out(&repo.root, &args!["remote", "--verbose"])?,
+        ))
+    }
+
+    fn tags(&self, repo: &Repo) -> Result<Vec<Tag>> {
+        let fmt = format!("--format={}", parser::TAG_FORMAT);
+        parser::parse_tags(&self.out(&repo.root, &args!["for-each-ref", fmt, "refs/tags"])?)
+    }
+
+    fn stashes(&self, repo: &Repo) -> Result<Vec<Stash>> {
+        let fmt = format!("--format={}", parser::STASH_FORMAT);
+        parser::parse_stashes(&self.out(&repo.root, &args!["stash", "list", fmt])?)
+    }
+
+    fn log(&self, repo: &Repo, q: &LogQuery) -> Result<Vec<Commit>> {
+        match self.out(&repo.root, &Self::log_args(q)) {
+            Ok(text) => parser::parse_log(&text),
+            // A repository without commits is not an error, it simply has an empty log.
+            Err(Error::Git { stderr, .. }) if stderr.contains("does not have any commits yet") => {
+                Ok(Vec::new())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn head_commit(&self, repo: &Repo) -> Result<Option<Commit>> {
+        let fmt = format!("--format={}", parser::LOG_FORMAT);
+        match self.out(
+            &repo.root,
+            &args!["log", "-z", "--max-count=1", fmt, "HEAD"],
+        ) {
+            Ok(text) => Ok(parser::parse_log(&text)?.into_iter().next()),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn commit_files(&self, repo: &Repo, hash: &str) -> Result<Vec<FileChange>> {
+        let hash = self.out(
+            &repo.root,
+            &args!["rev-parse", "--verify", format!("{hash}^0")],
+        )?;
+        let hash = hash.trim();
+        let parents = self.out(&repo.root, &args!["rev-list", "--parents", "-n", "1", hash])?;
+        let first = parents.trim().split_whitespace().nth(1).map(str::to_string);
+        let mut a = args![
+            "diff-tree",
+            "--no-commit-id",
+            "--name-status",
+            "-r",
+            "--find-renames"
+        ];
+        match &first {
+            Some(p) => {
+                a.push(p.clone());
+                a.push(hash.to_string());
+            }
+            None => {
+                a.push("--root".into());
+                a.push(hash.to_string());
+            }
+        }
+        parser::parse_name_status(&self.out(&repo.root, &a)?)
+    }
+
+    fn file_diff(&self, repo: &Repo, req: &DiffRequest) -> Result<FileDiff> {
+        let root = &repo.root;
+        let mut a = args![
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--find-renames",
+            "--unified=3",
+        ];
+        match req.ws {
+            1 => a.push("--ignore-space-at-eol".into()),
+            2 => a.push("--ignore-all-space".into()),
+            _ => {}
+        }
+        match &req.spec {
+            DiffSpec::None => return Err(Error::Invalid("Empty diff request".into())),
+            DiffSpec::Untracked { path } => {
+                return Ok(diff::from_bytes(&fs::read(root.join(path))?, &req.spec))
+            }
+            DiffSpec::Work { path, staged } => {
+                if *staged {
+                    a.push("--cached".into());
+                }
+                a.push("--".into());
+                a.push(path.clone());
+            }
+            DiffSpec::Revisions {
+                a: x,
+                b: y,
+                path,
+                old_path,
+                ..
+            } => {
+                a.push(x.clone());
+                a.push(y.clone());
+                a.push("--".into());
+                if let Some(o) = old_path {
+                    if o != path {
+                        a.push(o.clone());
+                    }
+                }
+                a.push(path.clone());
+            }
+        }
+        Ok(diff::parse_unified(&self.out(root, &a)?, &req.spec))
+    }
+
+    fn diff_names(&self, repo: &Repo, a: &str, b: &str) -> Result<Vec<FileChange>> {
+        parser::parse_name_status(&self.out(
+            &repo.root,
+            &args!["diff", "--name-status", "--find-renames", a, b, "--"],
+        )?)
+    }
+
+    /// Opens the configured git difftool for one diff target (IDEA's "External Diff").
+    fn difftool(&self, repo: &Repo, spec: &DiffSpec) -> Result<CommandOutput> {
+        let mut a = vec!["difftool".to_string(), "--no-prompt".to_string()];
+        match spec {
+            DiffSpec::Work { path, staged } => {
+                if *staged { a.push("--cached".into()); }
+                a.push("--".into());
+                a.push(path.clone());
+            }
+            DiffSpec::Revisions { a: x, b: y, path, old_path, .. } => {
+                a.push(x.clone()); a.push(y.clone()); a.push("--".into());
+                if let Some(o) = old_path { if o != path { a.push(o.clone()); } }
+                a.push(path.clone());
+            }
+            DiffSpec::Untracked { path } => {
+                a.push("--no-index".into()); a.push("/dev/null".into()); a.push(path.clone());
+            }
+            DiffSpec::None => return Err(Error::Invalid("No diff target selected".into())),
+        }
+        // difftool exits non-zero when the user closes it with differences left.
+        self.run_in(&repo.root, &a)
+    }
+
+    fn blame(&self, repo: &Repo, path: &str, rev: Option<&str>) -> Result<Vec<BlameLine>> {
+        let mut a = args!["blame", "--porcelain"];
+        if let Some(r) = rev {
+            a.push(r.to_string());
+        }
+        a.push("--".into());
+        a.push(path.to_string());
+        parser::parse_blame(&self.out(&repo.root, &a)?)
+    }
+
+    fn history(&self, repo: &Repo, path: &str) -> Result<Vec<HistoryEntry>> {
+        let fmt = format!("--format={}%x02", parser::LOG_FORMAT);
+        parser::parse_history(&self.out(
+            &repo.root,
+            &args!["log", "-z", "--follow", "--name-status", fmt, "--", path],
+        )?)
+    }
+
+    fn rev_parse(&self, repo: &Repo, rev: &str) -> Result<String> {
+        let out = self.run_in(
+            &repo.root,
+            &args![
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                format!("{rev}^{{commit}}")
+            ],
+        )?;
+        if out.code != 0 {
+            return Err(Error::Invalid(format!("Revision not found: {rev}")));
+        }
+        Ok(out.stdout.trim().to_string())
+    }
+
+    fn three_way(&self, repo: &Repo, path: &str) -> Result<ThreeWay> {
+        let ours = self.stage(repo, 2, path)?;
+        let theirs = self.stage(repo, 3, path)?;
+        let base = self.stage(repo, 1, path)?;
+        let binary = |b: &Option<Vec<u8>>| {
+            b.as_ref()
+                .is_some_and(|v| v[..v.len().min(8000)].contains(&0))
+        };
+        let is_binary = binary(&ours) || binary(&theirs);
+        Ok(ThreeWay {
+            ours: ours.unwrap_or_default(),
+            base,
+            theirs: theirs.unwrap_or_default(),
+            binary: is_binary,
+        })
+    }
+
+    fn merge_segments(&self, tw: &ThreeWay) -> Result<(Vec<MergeSegment>, i32)> {
+        if tw.binary {
+            return Err(Error::Invalid(
+                "Binary files cannot be merged as text. Choose Yours or Theirs instead.".into(),
+            ));
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "gitloom-merge-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir)?;
+        let _ = fs::write(dir.join("ours"), &tw.ours);
+        let _ = fs::write(dir.join("base"), tw.base.as_deref().unwrap_or(&[]));
+        let _ = fs::write(dir.join("theirs"), &tw.theirs);
+        let a = args![
+            "merge-file",
+            "-p",
+            "--diff3",
+            "-L",
+            "Yours",
+            "-L",
+            "Base",
+            "-L",
+            "Theirs",
+            "ours",
+            "base",
+            "theirs",
+        ];
+        let r = self.raw(&dir, &a);
+        let _ = fs::remove_dir_all(&dir);
+        let r = r?;
+        if r.code < 0 || r.code > 127 {
+            return Err(Error::Git {
+                args: a.join(" "),
+                code: r.code,
+                stderr: decode(&r.stderr),
+            });
+        }
+        Ok((parse_merge(&decode(&r.stdout)), r.code))
+    }
+
+    fn stash_files(&self, repo: &Repo, stash: &Stash) -> Result<Vec<FileChange>> {
+        let spec = stash.spec();
+        let mut files = parser::parse_name_status(&self.out(
+            &repo.root,
+            &args![
+                "diff",
+                "--name-status",
+                "--find-renames",
+                format!("{spec}^1"),
+                spec.clone()
+            ],
+        )?)?;
+        if stash.parents.len() >= 3 {
+            for p in self
+                .out(
+                    &repo.root,
+                    &args!["ls-tree", "-r", "--name-only", "-z", format!("{spec}^3")],
+                )?
+                .split('\0')
+                .filter(|s| !s.is_empty())
+            {
+                files.push(FileChange {
+                    status: 'A',
+                    path: p.to_string(),
+                    old_path: None,
+                });
+            }
+        }
+        Ok(files)
+    }
+
+    fn run(&self, repo: &Repo, args: &[String]) -> Result<CommandOutput> {
+        let out = self.run_in(&repo.root, args)?;
+        if out.code != 0 {
+            return Err(Error::Git {
+                args: args.join(" "),
+                code: out.code,
+                stderr: out.stderr,
+            });
+        }
+        Ok(out)
+    }
+}
+
+fn same_path(a: &str, b: &str) -> bool {
+    let norm = |p: &str| {
+        #[cfg(windows)]
+        let p = &p
+            .to_string()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase();
+        #[cfg(not(windows))]
+        let p = &p.replace('\\', "/").trim_end_matches('/').to_string();
+        p.clone()
+    };
+    norm(a) == norm(b)
+}
+
+/// Splits the output of `git merge-file --diff3` into text and conflict segments.
+pub fn parse_merge(text: &str) -> Vec<MergeSegment> {
+    #[derive(PartialEq)]
+    enum Part {
+        None,
+        Ours,
+        Base,
+        Theirs,
+    }
+    let mut segs = Vec::new();
+    let mut text_buf = String::new();
+    let mut part = Part::None;
+    let (mut ours, mut base, mut theirs) = (String::new(), String::new(), String::new());
+    let push_line = |buf: &mut String, line: &str| {
+        buf.push_str(line);
+        buf.push('\n');
+    };
+    // Lines are stored with their newline, so the final one after the last break is not a line.
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    for raw in body.split('\n') {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if line.starts_with("<<<<<<<") {
+            if !text_buf.is_empty() {
+                segs.push(MergeSegment::Text(std::mem::take(&mut text_buf)));
+            }
+            (ours, base, theirs) = (String::new(), String::new(), String::new());
+            part = Part::Ours;
+            continue;
+        }
+        if line.starts_with("|||||||") && part == Part::Ours {
+            part = Part::Base;
+            continue;
+        }
+        if line.starts_with("=======") && part != Part::None {
+            part = Part::Theirs;
+            continue;
+        }
+        if line.starts_with(">>>>>>>") && part != Part::None {
+            segs.push(MergeSegment::Conflict {
+                ours: std::mem::take(&mut ours),
+                base: std::mem::take(&mut base),
+                theirs: std::mem::take(&mut theirs),
+                resolved: None,
+            });
+            part = Part::None;
+            continue;
+        }
+        match part {
+            Part::None => push_line(&mut text_buf, line),
+            Part::Ours => push_line(&mut ours, line),
+            Part::Base => push_line(&mut base, line),
+            Part::Theirs => push_line(&mut theirs, line),
+        }
+    }
+    if !text_buf.is_empty() {
+        segs.push(MergeSegment::Text(text_buf));
+    }
+    segs
+}
+
+// ---- the rest of IDEA's Git features, on the same command line -------------
+
+/// A path as git's shell (sh) wants it: forward slashes, double quoted.
+fn sh_path(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    format!("\"{}\"", s.replace('"', "\\\""))
+}
+
+impl GitCliService {
+    pub fn merge_with(&self, repo: &Repo, branch: &str, o: &MergeOptions) -> Result<CommandOutput> {
+        let mut a = args!["merge"];
+        if o.ff_only { a.push("--ff-only".into()); }
+        if o.no_ff {
+            a.push("--no-ff".into());
+        }
+        if o.no_commit {
+            a.push("--no-commit".into());
+        }
+        if o.squash {
+            a.push("--squash".into());
+        }
+        match o.message.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+            Some(m) => {
+                a.push("--message".into());
+                a.push(m.to_string());
+            }
+            None => a.push("--no-edit".into()),
+        }
+        a.push(branch.to_string());
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn revert_with(&self, repo: &Repo, hash: &str, no_commit: bool) -> Result<CommandOutput> {
+        let mut a = args!["revert", "--no-edit"];
+        if no_commit {
+            a.push("--no-commit".into());
+        }
+        a.push(hash.to_string());
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn push_tags(&self, repo: &Repo, remote: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["push", remote, "--tags"])
+    }
+
+    /// Commits from `full` to `HEAD`, oldest first, for a rebase that rewrites `full` or later.
+    fn rebase_list(&self, repo: &Repo, full: &str) -> Result<(Vec<String>, bool)> {
+        let is_root = self
+            .out(&repo.root, &args!["rev-list", "--parents", "-n", "1", full])?
+            .split_whitespace()
+            .count()
+            <= 1;
+        let range = if is_root {
+            "HEAD".to_string()
+        } else {
+            format!("{full}^..HEAD")
+        };
+        let merges = self.out(&repo.root, &args!["rev-list", "--merges", &range])?;
+        if !merges.trim().is_empty() {
+            return Err(Error::Invalid(
+                "The commits include a merge commit; rebasing them is not supported".into(),
+            ));
+        }
+        let list = self
+            .out(&repo.root, &args!["rev-list", "--reverse", &range])?
+            .lines()
+            .map(str::to_string)
+            .collect();
+        Ok((list, is_root))
+    }
+
+    /// Runs an interactive rebase with the todo `steps` (oldest first) in place of the current
+    /// branch. Refuses when the branch moved since the steps were picked.
+    pub fn rebase_steps(&self, repo: &Repo, steps: &[RebaseStep]) -> Result<CommandOutput> {
+        let Some(first) = steps.first() else {
+            return Err(Error::Invalid("Nothing to rebase".into()));
+        };
+        let first_full = self.full_hash(repo, &first.hash)?;
+        let parents = self.out(
+            &repo.root,
+            &args!["rev-list", "--parents", "-n", "1", &first_full],
+        )?;
+        let count = parents.split_whitespace().count();
+        if count > 2 {
+            return Err(Error::Invalid(
+                "Cannot rebase starting at a merge commit".into(),
+            ));
+        }
+        let base = if count <= 1 {
+            None
+        } else {
+            Some(format!("{first_full}^"))
+        };
+        let (list, _) = self.rebase_list(repo, &first_full)?;
+        let expected: Vec<String> = steps
+            .iter()
+            .map(|s| self.full_hash(repo, &s.hash))
+            .collect::<Result<_>>()?;
+        if expected != list {
+            return Err(Error::Invalid(
+                "The branch changed since the editor was opened; open it again".into(),
+            ));
+        }
+        self.rebase_todo(repo, base.as_deref(), steps)
+    }
+
+    /// Rewrites the commits `full` to `HEAD` with the given todo list. `base` is the commit just
+    /// before the oldest step; `None` rebases from the root commit.
+    ///
+    /// The steps are carried out without any editor window: the sequence editor gets the todo
+    /// written here and the editor gets one prepared message file per reword or squash step.
+    pub fn rebase_todo(
+        &self,
+        repo: &Repo,
+        base: Option<&str>,
+        steps: &[RebaseStep],
+    ) -> Result<CommandOutput> {
+        if steps.is_empty() {
+            return Err(Error::Invalid("Nothing to rebase".into()));
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "gitloom-rebase-{}-{:x}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir)?;
+        let mut todo = String::new();
+        let mut editors = 0;
+        for s in steps {
+            todo.push_str(&format!("{} {}\n", s.action.verb(), s.hash));
+            if matches!(s.action, RebaseAction::Reword | RebaseAction::Squash) {
+                editors += 1;
+                if let Some(m) = s.message.as_deref().filter(|m| !m.trim().is_empty()) {
+                    let text = if m.ends_with('\n') { m.to_string() } else { format!("{m}\n") };
+                    fs::write(dir.join(format!("msg-{editors}")), text)?;
+                }
+            }
+        }
+        fs::write(dir.join("todo"), &todo)?;
+        let script = dir.join("editor.sh");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n\
+                 d={}\n\
+                 n=$(cat \"$d/count\" 2>/dev/null || echo 0)\n\
+                 n=$((n+1))\n\
+                 echo \"$n\" > \"$d/count\"\n\
+                 if [ -f \"$d/msg-$n\" ]; then cp \"$d/msg-$n\" \"$1\"; fi\n",
+                sh_path(&dir)
+            ),
+        )?;
+        let seq = format!("cp {}", sh_path(&dir.join("todo")));
+        let ed = format!("sh {}", sh_path(&script));
+        let mut a = args!["rebase", "-i"];
+        match base {
+            Some(b) => a.push(b.to_string()),
+            None => a.push("--root".into()),
+        }
+        let r = self.raw_with_env(
+            &repo.root,
+            &a,
+            &[("GIT_SEQUENCE_EDITOR", &seq), ("GIT_EDITOR", &ed)],
+        )?;
+        let _ = fs::remove_dir_all(&dir);
+        let out = CommandOutput {
+            cmd: format!("git {}", a.join(" ")),
+            stdout: decode(&r.stdout),
+            stderr: decode(&r.stderr),
+            code: r.code,
+        };
+        if out.code != 0 {
+            return Err(Error::Git {
+                args: a.join(" "),
+                code: out.code,
+                stderr: out.stderr,
+            });
+        }
+        Ok(out)
+    }
+
+    fn full_hash(&self, repo: &Repo, rev: &str) -> Result<String> {
+        Ok(self
+            .out(
+                &repo.root,
+                &args!["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
+            )?
+            .trim()
+            .to_string())
+    }
+
+    /// IDEA's "Edit Commit Message": HEAD is amended, older commits are reworded in a rebase.
+    pub fn reword_commit(&self, repo: &Repo, hash: &str, message: &str) -> Result<CommandOutput> {
+        let full = self.full_hash(repo, hash)?;
+        let head = self.full_hash(repo, "HEAD")?;
+        if full == head {
+            return self.ok(
+                &repo.root,
+                &args!["commit", "--amend", "--message", message],
+            );
+        }
+        let (list, is_root) = self.rebase_list(repo, &full)?;
+        if !list.iter().any(|h| h == &full) {
+            return Err(Error::Invalid(
+                "The commit is not on the current branch".into(),
+            ));
+        }
+        let steps: Vec<RebaseStep> = list
+            .into_iter()
+            .map(|h| {
+                let target = h == full;
+                RebaseStep {
+                    message: if target { Some(message.to_string()) } else { None },
+                    action: if target {
+                        RebaseAction::Reword
+                    } else {
+                        RebaseAction::Pick
+                    },
+                    hash: h,
+                }
+            })
+            .collect();
+        let base = if is_root {
+            None
+        } else {
+            Some(format!("{full}^"))
+        };
+        self.rebase_todo(repo, base.as_deref(), &steps)
+    }
+
+    /// IDEA's "Drop Commit": leaves the rest of the branch in place.
+    pub fn drop_commit(&self, repo: &Repo, hash: &str) -> Result<CommandOutput> {
+        let full = self.full_hash(repo, hash)?;
+        let head = self.full_hash(repo, "HEAD")?;
+        if full == head {
+            // Dropping HEAD is a reset to its first parent.
+            let parents = self.out(&repo.root, &args!["rev-list", "--parents", "-n", "1", &full])?;
+            let mut it = parents.split_whitespace().skip(1);
+            return match it.next() {
+                Some(p) => self.ok(&repo.root, &args!["reset", "--hard", p]),
+                None => Err(Error::Invalid("The only commit cannot be dropped".into())),
+            };
+        }
+        let (list, is_root) = self.rebase_list(repo, &full)?;
+        if !list.iter().any(|h| h == &full) {
+            return Err(Error::Invalid(
+                "The commit is not on the current branch".into(),
+            ));
+        }
+        if is_root && list.len() < 2 {
+            return Err(Error::Invalid("The only commit cannot be dropped".into()));
+        }
+        let steps: Vec<RebaseStep> = list
+            .into_iter()
+            .map(|h| RebaseStep {
+                action: if h == full {
+                    RebaseAction::Drop
+                } else {
+                    RebaseAction::Pick
+                },
+                hash: h,
+                message: None,
+            })
+            .collect();
+        let base = if is_root {
+            None
+        } else {
+            Some(format!("{full}^"))
+        };
+        self.rebase_todo(repo, base.as_deref(), &steps)
+    }
+
+    pub fn reflog(&self, repo: &Repo, limit: usize) -> Result<Vec<ReflogEntry>> {
+        let out = self.out(
+            &repo.root,
+            &args![
+                "reflog",
+                format!("--max-count={limit}"),
+                "--format=%H%x1f%gd%x1f%ct%x1f%gs"
+            ],
+        )?;
+        Ok(parse_reflog(&out))
+    }
+
+    pub fn submodules(&self, repo: &Repo) -> Result<Vec<Submodule>> {
+        let out = self.run_in(&repo.root, &args!["submodule", "status"])?;
+        if out.code != 0 {
+            return Err(Error::Git {
+                args: "submodule status".into(),
+                code: out.code,
+                stderr: out.stderr,
+            });
+        }
+        Ok(parse_submodules(&out.stdout))
+    }
+
+    pub fn submodule_update(&self, repo: &Repo, path: Option<&str>) -> Result<CommandOutput> {
+        let mut a = args!["submodule", "update", "--init"];
+        if let Some(p) = path.filter(|p| !p.trim().is_empty()) {
+            a.push("--".into());
+            a.push(p.to_string());
+        }
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn submodule_add(&self, repo: &Repo, url: &str, path: &str) -> Result<CommandOutput> {
+        let mut a = args!["submodule", "add", url];
+        if !path.trim().is_empty() {
+            a.push(path.trim().to_string());
+        }
+        self.ok(&repo.root, &a)
+    }
+
+    pub fn submodule_sync(&self, repo: &Repo) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["submodule", "sync"])
+    }
+
+    /// Initializes a submodule already present in the index without updating it.
+    pub fn submodule_init(&self, repo: &Repo, path: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["submodule", "init", "--", path])
+    }
+
+    /// Deinitializes a submodule, removing its working tree.
+    pub fn submodule_deinit(&self, repo: &Repo, path: &str, force: bool) -> Result<CommandOutput> {
+        let mut a = args!["submodule", "deinit"];
+        if force { a.push("--force".into()); }
+        a.push("--".into());
+        a.push(path.to_string());
+        self.ok(&repo.root, &a)
+    }
+
+    /// Removes a submodule from the index and its configuration.
+    pub fn submodule_remove(&self, repo: &Repo, path: &str, force: bool) -> Result<CommandOutput> {
+        let mut a = args!["submodule", "deinit", "-f"];
+        if force { a.push("--force".into()); }
+        a.push("--".into());
+        a.push(path.to_string());
+        self.ok(&repo.root, &a)?;
+        self.ok(&repo.root, &args!["rm", "-f", path])
+    }
+
+    /// Updates a submodule to the latest commit on its default branch.
+    pub fn submodule_update_remote(&self, repo: &Repo, path: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["submodule", "update", "--init", "--remote", "--", path])
+    }
+
+    /// Creates a repository in `dir` (and the directory itself when needed) and opens it.
+    pub fn init_repo(&self, dir: &Path) -> Result<Repo> {
+        fs::create_dir_all(dir)?;
+        let out = self.run_in(dir, &args!["init"])?;
+        if out.code != 0 {
+            return Err(Error::Git {
+                args: "init".into(),
+                code: out.code,
+                stderr: out.stderr,
+            });
+        }
+        self.open(dir)
+    }
+
+    /// Reads a git config value, `None` when it is not set.
+    pub fn config_get(&self, repo: Option<&Repo>, key: &str) -> Result<Option<String>> {
+        let dir = repo.map(|r| r.root.as_path()).unwrap_or_else(|| Path::new("."));
+        let r = self.raw(dir, &args!["config", "--get", key])?;
+        if r.code == 0 {
+            let v = decode(&r.stdout).trim().to_string();
+            Ok((!v.is_empty()).then_some(v))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn config_set(
+        &self,
+        repo: Option<&Repo>,
+        key: &str,
+        value: &str,
+        global: bool,
+    ) -> Result<CommandOutput> {
+        let dir = repo.map(|r| r.root.as_path()).unwrap_or_else(|| Path::new("."));
+        let mut a = args!["config"];
+        if global {
+            a.push("--global".into());
+        }
+        a.push(key.to_string());
+        a.push(value.to_string());
+        self.ok(dir, &a)
+    }
+
+    /// Writes a patch file: of a commit (`commit = Some(hash)`) or of the working tree changes
+    /// against HEAD, limited to `paths` when given. Binary changes are included.
+    pub fn create_patch(
+        &self,
+        repo: &Repo,
+        paths: &[String],
+        commit: Option<&str>,
+        output: &Path,
+    ) -> Result<CommandOutput> {
+        let mut a = args!["diff", "--binary", "--full-index", "--no-color", "-M"];
+        match commit {
+            Some(h) => {
+                let full = self.full_hash(repo, h)?;
+                let parents = self.out(&repo.root, &args!["rev-list", "--parents", "-n", "1", &full])?;
+                let parent = parents.split_whitespace().nth(1);
+                match parent {
+                    Some(p) => {
+                        a.push(p.to_string());
+                        a.push(full.clone());
+                    }
+                    None => {
+                        a.push(EMPTY_TREE.to_string());
+                        a.push(full.clone());
+                    }
+                }
+            }
+            None => a.push("HEAD".into()),
+        }
+        if !paths.is_empty() {
+            a.push("--".into());
+            a.extend(paths.iter().cloned());
+        }
+        let r = self.raw(&repo.root, &a)?;
+        if r.code != 0 {
+            return Err(Error::Git {
+                args: a.join(" "),
+                code: r.code,
+                stderr: decode(&r.stderr),
+            });
+        }
+        if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(output, &r.stdout)?;
+        Ok(CommandOutput {
+            cmd: format!("git {} > {}", a.join(" "), output.display()),
+            stdout: format!("{} ({} bytes)", output.display(), r.stdout.len()),
+            stderr: String::new(),
+            code: 0,
+        })
+    }
+
+    /// Applies a patch file to the working tree (`git apply`, optionally three-way).
+    pub fn apply_patch(&self, repo: &Repo, file: &Path, three_way: bool) -> Result<CommandOutput> {
+        let mut a = args!["apply"];
+        if three_way {
+            a.push("--3way".into());
+        }
+        let full = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+        // Windows canonical paths start with \\?\ which git's shell cannot open.
+        let text = full.to_string_lossy().to_string();
+        a.push(text.strip_prefix(r"\\?\").unwrap_or(&text).to_string());
+        self.ok(&repo.root, &a)
+    }
+
+    /// Adds paths to `.gitignore` in the repository root or to `.git/info/exclude`.
+    pub fn ignore_paths(
+        &self,
+        repo: &Repo,
+        paths: &[String],
+        exclude: bool,
+    ) -> Result<CommandOutput> {
+        let (file, label) = if exclude {
+            (repo.git_dir.join("info").join("exclude"), "info/exclude")
+        } else {
+            (repo.root.join(".gitignore"), ".gitignore")
+        };
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut content = fs::read_to_string(&file).unwrap_or_default();
+        if !content.is_empty() && !content.ends_with('\n') {
+            content.push('\n');
+        }
+        let mut added = Vec::new();
+        for p in paths {
+            let cleaned = p.trim().trim_start_matches("./").replace('\\', "/");
+            if cleaned.is_empty() {
+                continue;
+            }
+            let mut line = format!("/{cleaned}");
+            if line.starts_with('#') || line.starts_with('!') {
+                line = format!("\\{line}");
+            }
+            if !content.lines().any(|l| l == line) {
+                content.push_str(&line);
+                content.push('\n');
+                added.push(line);
+            }
+        }
+        fs::write(&file, content)?;
+        Ok(CommandOutput {
+            cmd: format!("add to {label}"),
+            stdout: added.join("\n"),
+            stderr: String::new(),
+            code: 0,
+        })
+    }
+
+    /// URL of a remote, as configured.
+    pub fn remote_url(&self, repo: &Repo, remote: &str) -> Option<String> {
+        self.out(&repo.root, &args!["remote", "get-url", remote])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_log_args() {
+        let q = LogQuery {
+            revs: LogQuery::ALL.iter().map(|s| s.to_string()).collect(),
+            author: Some("Al".into()),
+            grep: Some("fix".into()),
+            since: Some("2024-01-01".into()),
+            until: None,
+            path: Some("src/main.rs".into()),
+            limit: 50,
+            skip: 10,
+        };
+        let a = GitCliService::log_args(&q);
+        assert_eq!(a[0], "log");
+        assert!(a.contains(&"--skip=10".to_string()));
+        assert!(a.contains(&"--author=Al".to_string()));
+        assert!(a.contains(&"--grep=fix".to_string()));
+        assert!(a.contains(&"--branches".to_string()));
+        assert!(a.contains(&"--since=2024-01-01".to_string()));
+        let dash = a.iter().position(|x| x == "--").unwrap();
+        assert_eq!(a[dash + 1], "src/main.rs");
+        // Paths come after the revision arguments.
+        assert!(a[..dash].contains(&"--branches".to_string()));
+    }
+
+    #[test]
+    fn parses_merge_output() {
+        let raw = "a\n<<<<<<< Yours\nmine\n||||||| Base\nold\n=======\ntheirs\n>>>>>>> Theirs\nb\n";
+        let segs = parse_merge(raw);
+        assert_eq!(segs.len(), 3);
+        assert!(matches!(&segs[0], MergeSegment::Text(t) if t == "a\n"));
+        match &segs[1] {
+            MergeSegment::Conflict {
+                ours,
+                base,
+                theirs,
+                resolved,
+            } => {
+                assert_eq!(
+                    (ours.as_str(), base.as_str(), theirs.as_str()),
+                    ("mine\n", "old\n", "theirs\n")
+                );
+                assert!(resolved.is_none());
+            }
+            other => panic!("expected a conflict, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn paths_compare_case_insensitively_on_windows() {
+        if cfg!(windows) {
+            assert!(same_path("D:\\Repo\\", "d:/repo"));
+        }
+        assert!(!same_path("D:/Repo", "D:/Other"));
+    }
+}
