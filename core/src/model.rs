@@ -395,6 +395,8 @@ pub enum MergeSegment {
         base: String,
         theirs: String,
         resolved: Option<Side>,
+        /// Manually edited line-level result; takes precedence over `resolved`.
+        custom: Option<String>,
     },
 }
 
@@ -402,11 +404,13 @@ impl MergeSegment {
     pub fn resolved_text(&self) -> Option<&str> {
         match self {
             MergeSegment::Text(t) => Some(t),
-            MergeSegment::Conflict { ours, theirs, resolved, .. } => match resolved {
-                Some(Side::Ours) => Some(ours),
-                Some(Side::Theirs) => Some(theirs),
-                None => None,
-            },
+            MergeSegment::Conflict { custom, ours, theirs, resolved, .. } => custom
+                .as_deref()
+                .or_else(|| match resolved {
+                    Some(Side::Ours) => Some(ours.as_str()),
+                    Some(Side::Theirs) => Some(theirs.as_str()),
+                    None => None,
+                }),
         }
     }
 }
@@ -417,19 +421,25 @@ pub fn merge_text(segments: &[MergeSegment]) -> String {
     for seg in segments {
         match seg {
             MergeSegment::Text(t) => out.push_str(t),
-            MergeSegment::Conflict { ours, base, theirs, resolved } => match resolved {
-                Some(Side::Ours) => out.push_str(ours),
-                Some(Side::Theirs) => out.push_str(theirs),
-                None => {
-                    out.push_str("<<<<<<< Yours\n");
-                    out.push_str(ours);
-                    out.push_str("||||||| Base\n");
-                    out.push_str(base);
-                    out.push_str("=======\n");
-                    out.push_str(theirs);
-                    out.push_str(">>>>>>> Theirs\n");
+            MergeSegment::Conflict { custom, ours, base, theirs, resolved } => {
+                if let Some(text) = custom {
+                    out.push_str(text);
+                } else {
+                    match resolved {
+                        Some(Side::Ours) => out.push_str(ours),
+                        Some(Side::Theirs) => out.push_str(theirs),
+                        None => {
+                            out.push_str("<<<<<<< Yours\n");
+                            out.push_str(ours);
+                            out.push_str("||||||| Base\n");
+                            out.push_str(base);
+                            out.push_str("=======\n");
+                            out.push_str(theirs);
+                            out.push_str(">>>>>>> Theirs\n");
+                        }
+                    }
                 }
-            },
+            }
         }
     }
     out
