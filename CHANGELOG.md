@@ -40,8 +40,18 @@ All notable changes to GitLoom are documented here. The format follows
 - Several snapshot-recovery compile regressions around dialog borrows and mixed
   egui API versions.
 
+### Added in the 0.1.10 follow-up
+
+- Commit checks / Reanalyze panel: local pre-commit checks with a refresh button.
+- Optimize commits: squash a selected range into one commit from the Log context menu.
+- Full interactive rebase todo editor: Pick/Reword/Squash/Fixup/Drop/Edit/Exec/Break/Label,
+  reorder, insert break, custom messages.
+- Line-level conflict editing in the three-way merge editor ("Line Edit" mode).
+- Pull request details/review view (`gh pr view`) linked from the PR list.
+- Patch-based shelveset: `git stash create/store` with Shelve/Unshelve actions.
+- Configurable HTTPS credential prompts (off by default; enable in Settings).
+
 ### Outstanding (documented in `docs/idea-git-gap-checklist.md`)
 
-- Commit checks / Reanalyze panel, Optimize commits, full interactive-rebase todo
-  reordering, line-level conflict editing, PR details/review, patch-based shelve,
-  HTTPS credential prompts and custom push refspecs.
+- PR review comments, visual preview for Optimize commits, graphical credential-helper
+  setup and custom push refspecs.
