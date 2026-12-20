@@ -174,6 +174,33 @@ impl GitLoomApp {
         self.run_op(Op::Submodule, |svc, repo| svc.submodule_sync(&repo));
     }
 
+    /// Re-runs the local pre-commit checks (IDEA's "Reanalyze").
+    pub fn reanalyze_commit(&mut self) {
+        use crate::app::CommitCheck;
+        let mut checks = Vec::new();
+        if self.commit.message.trim().is_empty() {
+            checks.push(CommitCheck { ok: false, message: tr("Commit message is empty") });
+        } else if self.commit.message.trim().lines().next().unwrap_or("").chars().count() > 72 {
+            checks.push(CommitCheck { ok: false, message: tr("Commit subject is longer than 72 characters") });
+        } else {
+            checks.push(CommitCheck { ok: true, message: tr("Commit message is valid") });
+        }
+        let selected = self.commit.selected.len();
+        if selected == 0 && self.status.in_progress.is_none() && !self.commit.amend {
+            checks.push(CommitCheck { ok: false, message: tr("No changes selected to commit") });
+        } else {
+            checks.push(CommitCheck { ok: true, message: trf("{n} files selected", &[("n", &selected.to_string())]) });
+        }
+        let conflicts = self.status.conflicts().len();
+        if conflicts > 0 {
+            checks.push(CommitCheck { ok: false, message: trf("{n} unresolved conflicts", &[("n", &conflicts.to_string())]) });
+        } else {
+            checks.push(CommitCheck { ok: true, message: tr("No unresolved conflicts") });
+        }
+        self.commit.checks = checks;
+        self.commit.checks_run = true;
+    }
+
     pub fn do_commit(&mut self, and_push: bool) {
         let message = self.commit.message.trim().to_string();
         if message.is_empty() {
@@ -751,6 +778,21 @@ impl GitLoomApp {
     }
 
     // ---- stashes ----------------------------------------------------------
+
+    /// Creates a patch-like shelveset (does not clean the working tree).
+    pub fn shelve(&mut self, message: &str) {
+        let m = message.to_string();
+        self.run_op(Op::Stash, move |svc, repo| {
+            match svc.shelve(&repo, &m)? {
+                Some(_) => Ok(gitloom_core::model::CommandOutput::default()),
+                None => Ok(gitloom_core::model::CommandOutput::default()),
+            }
+        });
+    }
+
+    pub fn unshelve(&mut self, index: usize) {
+        self.run_op(Op::UnstashApply, move |svc, repo| svc.unshelve(&repo, index));
+    }
 
     pub fn stash_dialog(&mut self) {
         let selected_only = !self.commit.selected.is_empty();
