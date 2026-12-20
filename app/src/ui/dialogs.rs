@@ -114,12 +114,17 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         Dialog::Stash { message, untracked, keep_index, selected_only } => {
             let (mut message, mut untracked, mut keep_index, mut selected_only) = (message, untracked, keep_index, selected_only);
             let mut create = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_stash", tr("Stash Changes"), 480.0, |ui| {
                 field(ui, &tr("Message:"), &mut message, &tr("Stash message"));
                 ui.add_space(4.0);
                 ui.checkbox(&mut untracked, tr("Include untracked files"));
                 ui.checkbox(&mut keep_index, tr("Keep index"));
                 ui.checkbox(&mut selected_only, tr("Stash only selected files"));
+                if widgets::button(ui, &tr("Shelve Changes")) {
+                    app.shelve(&message);
+                    close = true;
+                }
                 ui.add_space(8.0);
                 if ok_cancel(ui, &tr("Create Stash"), true).0 {
                     create = true;
@@ -127,6 +132,8 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             });
             if create {
                 app.stash_push(&message, untracked, keep_index, selected_only);
+            } else if close {
+                // shelved
             } else if still_open {
                 app.dialogs.push(Dialog::Stash { message, untracked, keep_index, selected_only });
             }
@@ -396,6 +403,94 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 app.dialogs.push(Dialog::BlameRevision { path, value });
             }
         }
+        Dialog::RebaseTodo { mut steps, base, error } => {
+            use gitloom_core::service::{RebaseAction, RebaseStep};
+            let p = pal();
+            let mut close = false;
+            let mut go = false;
+            let mut error = error;
+            let still_open = form(ctx, "dlg_rebase_todo", tr("Interactive Rebase"), 760.0, |ui| {
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
+                ui.label(tr("Commits from the chosen one to HEAD, oldest first. Click an action to change it."));
+                let mut remove = None;
+                let mut move_up = None;
+                let mut move_down = None;
+                for (i, step) in steps.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        let label = format!("{} {}", step.action.verb(), if step.hash.len() > 9 { &step.hash[..9] } else { &step.hash });
+                        if widgets::button(ui, &label) {
+                            step.action = match step.action {
+                                RebaseAction::Pick => RebaseAction::Reword,
+                                RebaseAction::Reword => RebaseAction::Squash,
+                                RebaseAction::Squash => RebaseAction::Fixup,
+                                RebaseAction::Fixup => RebaseAction::Drop,
+                                RebaseAction::Drop => RebaseAction::Edit,
+                                RebaseAction::Edit => RebaseAction::Exec,
+                                RebaseAction::Exec => RebaseAction::Break,
+                                RebaseAction::Break => RebaseAction::Label,
+                                RebaseAction::Label => RebaseAction::Pick,
+                            };
+                        }
+                        if step.action == RebaseAction::Reword || step.action == RebaseAction::Squash {
+                            let msg = step.message.get_or_insert_with(String::new);
+                            ui.add(egui::TextEdit::singleline(msg).hint_text(tr("Commit message")).desired_width(300.0));
+                        }
+                        if step.action == RebaseAction::Exec || step.action == RebaseAction::Label {
+                            let val = step.message.get_or_insert_with(String::new);
+                            ui.add(egui::TextEdit::singleline(val).hint_text(tr("Command or label")).desired_width(300.0));
+                        }
+                        if widgets::button(ui, "↑") { move_up = Some(i); }
+                        if widgets::button(ui, "↓") { move_down = Some(i); }
+                        if widgets::button(ui, "✕") { remove = Some(i); }
+                    });
+                }
+                if let Some(i) = remove { steps.remove(i); }
+                if let Some(i) = move_up { if i > 0 { steps.swap(i, i - 1); } }
+                if let Some(i) = move_down { if i + 1 < steps.len() { steps.swap(i, i + 1); } }
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &tr("Insert Break")) {
+                        steps.push(RebaseStep { hash: "break".into(), action: RebaseAction::Break, message: None });
+                    }
+                    if widgets::button(ui, &tr("Optimize commits")) {
+                        if let Some(first) = steps.first() {
+                            let hash = first.hash.clone();
+                            let msg = steps.first().and_then(|s| s.message.clone()).unwrap_or_else(|| tr("Optimized commit"));
+                            app.optimize_commits(&hash, &msg);
+                            close = true;
+                        }
+                    }
+                    if widgets::button(ui, &tr("Start Rebase")) { go = true; }
+                    if widgets::button(ui, &tr("Close")) { close = true; }
+                });
+            });
+            if go {
+                match app.run_rebase_todo(base.clone(), &steps) {
+                    Ok(()) => close = true,
+                    Err(e) => { error = Some(e); app.dialogs.push(Dialog::RebaseTodo { steps, base, error }); }
+                }
+            } else if close {
+                // closed
+            } else if still_open {
+                app.dialogs.push(Dialog::RebaseTodo { steps, base, error });
+            }
+        }
+        Dialog::PullRequestDetail { number, detail, error } => {
+            let p = pal();
+            let mut close = false;
+            let mut go = false;
+            let still_open = form(ctx, "dlg_pr_detail", trf("Pull Request #{n}", &[("n", &number)]), 620.0, |ui| {
+                if let Some(d) = &detail { widgets::wrap_label(ui, d, p.text); }
+                else { widgets::dim_label(ui, &tr("Loading...")); }
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
+                if widgets::button(ui, &tr("Open in Browser")) { go = true; }
+                if widgets::button(ui, &tr("Close")) { close = true; }
+            });
+            if go {
+                app.open_url(&format!("https://github.com/yiqiui/gitloom/pull/{number}"));
+            }
+            if close || !still_open { /* closed */ }
+            else { app.dialogs.push(Dialog::PullRequestDetail { number, detail, error }); }
+        }
         Dialog::PullRequestCreate { title, base, body, error } => {
             let mut title = title;
             let mut base = base;
@@ -443,7 +538,8 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                         for line in t.lines() {
                             let parts: Vec<&str> = line.split('\t').collect();
                             if parts.len() >= 4 {
-                                widgets::wrap_label(ui, &format!("#{} {} [{}] ({})", parts[0], parts[1], parts[2], parts[3]), p.text);
+                                let label = format!("#{} {} [{}] ({})", parts[0], parts[1], parts[2], parts[3]);
+                                if widgets::text_button(ui, &label) { app.open_pr_detail(parts[0]); }
                             } else {
                                 widgets::wrap_label(ui, line, p.text);
                             }
