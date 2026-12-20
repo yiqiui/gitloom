@@ -50,6 +50,8 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: check
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -102,7 +104,22 @@ jobs:
           mkdir -p dist
           cp target/${{ matrix.target }}/release/gitloom dist/${{ matrix.name }}
           chmod +x dist/${{ matrix.name }}
+      - name: Checksum (Unix)
+        if: runner.os != 'Windows'
+        run: cd dist && shasum -a 256 "${{ matrix.name }}" > "${{ matrix.name }}.sha256"
+      - name: Checksum (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash "dist/${{ matrix.name }}" -Algorithm SHA256).Hash.ToLower()
+          "$h  ${{ matrix.name }}" | Out-File -Encoding ascii "dist/${{ matrix.name }}.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: dist/${{ matrix.name }}
+          path: |
+            dist/${{ matrix.name }}
+            dist/${{ matrix.name }}.sha256
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" dist/${{ matrix.name }} dist/${{ matrix.name }}.sha256 --clobber

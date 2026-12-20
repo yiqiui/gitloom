@@ -1330,7 +1330,7 @@ dependencies = [
 
 [[package]]
 name = "gitloom"
-version = "0.1.0"
+version = "0.1.10"
 dependencies = [
  "ab_glyph",
  "eframe",
@@ -1346,7 +1346,7 @@ dependencies = [
 
 [[package]]
 name = "gitloom-core"
-version = "0.1.0"
+version = "0.1.10"
 dependencies = [
  "chrono",
  "dirs",

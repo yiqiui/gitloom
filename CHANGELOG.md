@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to GitLoom are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versioning rules in
+[VERSIONING.md](VERSIONING.md).
+
+## [0.1.10] - 2026-12-20
+
+### Added
+
+- Six target support with CI verification: Windows x64/ARM64, macOS x64/ARM64,
+  Linux x64/ARM64. macOS jobs also run the test suite natively.
+- Diff viewer: syntax highlighting with a bounded LRU cache, a settings toggle,
+  and an External Diff toolbar action backed by `git difftool`.
+- Tool window docking: left, bottom and floating modes, persisted across restarts,
+  with `GITLOOM_DOCK` / `GITLOOM_FLOAT` regression switches.
+- Conflict resolution: Accept Both, plus end-to-end coverage for
+  rebase / cherry-pick / revert Continue, Skip and Abort.
+- Worktree lock / unlock / move / repair; tag checkout; `ff-only` merge option;
+  stash only selected files; commit template (`commit.template`) prefill.
+- Submodule management: init, deinit, remove, update-to-latest and sync.
+- Pull Requests: create, list and checkout via the GitHub CLI (`gh`), plus
+  browser compare-page fallback.
+- Blame/Annotate: choose an arbitrary revision (branch, tag or commit hash).
+- Background session routing: stable session ids, hidden sessions keep in-flight
+  work, re-opening the same repository restores its pending state.
+
+### Changed
+
+- `REBASE_HEAD` is no longer treated as an in-progress rebase after a successful
+  rebase; only `rebase-merge/` and `rebase-apply/` are used as the signal.
+- README and the IDEA Git feature checklist updated to match the implemented surface.
+- Release builds use fat LTO, a single codegen unit, panic abort and symbol stripping
+  for low memory/CPU and small binaries.
+
+### Fixed
+
+- CI macOS runner configuration (`macos-14` was unsupported; both Apple targets now
+  use `macos-latest`).
+- Several snapshot-recovery compile regressions around dialog borrows and mixed
+  egui API versions.
+
+### Outstanding (documented in `docs/idea-git-gap-checklist.md`)
+
+- Commit checks / Reanalyze panel, Optimize commits, full interactive-rebase todo
+  reordering, line-level conflict editing, PR details/review, patch-based shelve,
+  HTTPS credential prompts and custom push refspecs.
