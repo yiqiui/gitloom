@@ -55,6 +55,8 @@ pub struct Settings {
     pub tool_dock: String,
     /// Tool window floating (undocked) mode.
     pub tool_float: bool,
+    /// Let git prompt for HTTPS credentials (off by default to avoid hangs).
+    pub credential_prompt: bool,
     pub window_size: Option<[f32; 2]>,
 }
 
@@ -76,6 +78,7 @@ impl Default for Settings {
             syntax_highlight: true,
             tool_dock: "left".to_string(),
             tool_float: false,
+            credential_prompt: false,
             window_size: None,
         }
     }
