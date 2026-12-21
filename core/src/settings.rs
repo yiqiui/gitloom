@@ -65,6 +65,8 @@ pub struct Settings {
     /// Hook scripts run before/after commit.
     pub pre_commit_hook: Option<String>,
     pub post_commit_hook: Option<String>,
+    /// Show GitLens-style inline blame annotations in the diff viewer.
+    pub inline_blame: bool,
     /// IDEA's staging area: show staged and unstaged changes as separate groups.
     pub staging_area: bool,
     /// Branches pinned to the top of the Branches popup.
@@ -104,6 +106,7 @@ impl Default for Settings {
             custom_actions: std::collections::HashMap::new(),
             pre_commit_hook: None,
             post_commit_hook: None,
+            inline_blame: true,
             staging_area: true,
             favorite_branches: Vec::new(),
             side_by_side: true,

@@ -3,7 +3,7 @@
 use egui::{pos2, vec2, Align, Align2, FontId, Layout, Rect, Sense, Ui, UiBuilder};
 use gitloom_core::diff::{self, DiffLine, FileDiff, LineKind, SideLine, SideRow};
 use gitloom_core::i18n::tr;
-use gitloom_core::model::{replace_separator, DiffRequest, DiffSpec};
+use gitloom_core::model::{replace_separator, BlameLine, DiffRequest, DiffSpec};
 
 use crate::app::{DiffPrefs, DiffTarget, DiffWindowState, GitLoomApp};
 use crate::ui::{icons::{self, Icon}, syntax, widgets::{self, pal}};
@@ -156,7 +156,8 @@ pub fn show(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, req: &DiffRequest, le
         Some(fd) => {
             titles(ui, title, fd, left, right);
             let prefs = app.diff.prefs;
-            render(ui, body, fd, prefs, jump);
+            let blame = app.diff.blame.get(&fd.path).cloned().unwrap_or_default();
+            render(ui, body, fd, prefs, jump, &blame);
         }
     }
 }
@@ -217,7 +218,16 @@ fn draw_syntax_line(
     }
 }
 
-fn render(ui: &mut Ui, rect: Rect, fd: &FileDiff, prefs: DiffPrefs, jump: Option<i32>) {
+/// Draws a GitLens-style inline blame annotation at the right edge of a code row.
+fn draw_blame_annotation(p: &egui::Painter, rect: Rect, text: &str, font: &FontId, color: egui::Color32) {
+    if text.is_empty() || rect.width() < 40.0 { return; }
+    let p2 = p.with_clip_rect(rect);
+    let shown = widgets::elide(p, text, font.clone(), rect.width());
+    let w = widgets::text_w(p, &shown, font.clone());
+    widgets::row_text(&p2, rect, rect.right() - w, &shown, font.clone(), color);
+}
+
+fn render(ui: &mut Ui, rect: Rect, fd: &FileDiff, prefs: DiffPrefs, jump: Option<i32>, blame: &[BlameLine]) {
     let p = pal();
     ui.painter().rect_filled(rect, 0.0, p.bg);
     if fd.binary {
@@ -242,8 +252,9 @@ fn render(ui: &mut Ui, rect: Rect, fd: &FileDiff, prefs: DiffPrefs, jump: Option
     let char_w = widgets::text_w(ui.painter(), "M", mono.clone());
     let gut = char_w * 5.0 + 14.0;
     let width_of = |max_chars: usize| (max_chars.clamp(12, 260) as f32) * char_w + 28.0;
+    let blame_w = if prefs.inline_blame && !blame.is_empty() { 260.0 } else { 0.0 };
     let (lw, rw) = rows.max_chars();
-    let (lw, rw) = (width_of(lw), width_of(rw));
+    let (lw, rw) = (width_of(lw) + blame_w, width_of(rw) + blame_w);
     let total_w = if prefs.side_by_side { gut * 2.0 + lw + rw + MID } else { gut * 2.0 + lw };
     let count = rows.len();
     let changes = rows.blocks();
@@ -272,15 +283,15 @@ fn render(ui: &mut Ui, rect: Rect, fd: &FileDiff, prefs: DiffPrefs, jump: Option
             for r in first..last.min(count) {
                 let row = Rect::from_min_size(pos2(origin.x, origin.y + r as f32 * LINE_H), vec2(total_w, LINE_H));
                 match &rows {
-                    DiffRows::Side(v) => side_row(ui, row, &v[r], gut, lw, rw, &mono, &small_mono, prefs.inline, lang),
-                    DiffRows::Unified(v) => unified_row(ui, row, &v[r], gut, &mono, &small_mono, lang),
+                    DiffRows::Side(v) => side_row(ui, row, &v[r], gut, lw, rw, &mono, &small_mono, prefs.inline, lang, blame, prefs.inline_blame),
+                    DiffRows::Unified(v) => unified_row(ui, row, &v[r], gut, &mono, &small_mono, lang, blame, prefs.inline_blame),
                 }
             }
         });
 }
 
 #[allow(clippy::too_many_arguments)]
-fn side_row(ui: &mut Ui, row: Rect, r: &SideRow, gut: f32, lw: f32, rw: f32, mono: &FontId, small_mono: &FontId, inline: bool, lang: syntax::Lang) {
+fn side_row(ui: &mut Ui, row: Rect, r: &SideRow, gut: f32, lw: f32, rw: f32, mono: &FontId, small_mono: &FontId, inline: bool, lang: syntax::Lang, blame: &[BlameLine], show_blame: bool) {
     let p = pal();
     let painter = ui.painter();
     let bg_of = |s: &Option<SideLine>| match s {
@@ -320,10 +331,19 @@ fn side_row(ui: &mut Ui, row: Rect, r: &SideRow, gut: f32, lw: f32, rw: f32, mon
                 painter.rect_filled(Rect::from_min_max(pos2(x0, row.top() + 2.0), pos2(x1, row.bottom() - 2.0)), 2.0, color);
             }
         }
+        if show_blame {
+            let ann_rect = Rect::from_min_max(pos2(text_rect.right() - 258.0, row.top()), text_rect.right_bottom());
+            if let Some(b) = s.no.and_then(|no| blame.iter().find(|b| b.line_no == no as usize)) {
+                let label = format!("{} · {} · {}", b.author, gitloom_core::model::format_date_time(b.time), b.summary);
+                draw_blame_annotation(&painter, ann_rect, &label, small_mono, p.text_faint);
+            }
+        }
+        let code_right = if show_blame { text_rect.right() - 262.0 } else { text_rect.right() };
+        let code_rect = Rect::from_min_max(pos2(tx, row.top()), pos2(code_right.max(tx + 20.0), row.bottom()));
         if lang == syntax::Lang::Plain {
-            widgets::row_text(&painter, text_rect, tx, &s.text, mono.clone(), p.text);
+            widgets::row_text(&painter, code_rect, tx, &s.text, mono.clone(), p.text);
         } else {
-            draw_syntax_line(&painter, text_rect, tx, &s.text, mono, p.text, lang);
+            draw_syntax_line(&painter, code_rect, tx, &s.text, mono, p.text, lang);
         }
     }
     let changed = |s: &Option<SideLine>| s.as_ref().is_some_and(|s| s.kind != LineKind::Context);
@@ -333,7 +353,7 @@ fn side_row(ui: &mut Ui, row: Rect, r: &SideRow, gut: f32, lw: f32, rw: f32, mon
     }
 }
 
-fn unified_row(ui: &mut Ui, row: Rect, l: &DiffLine, gut: f32, mono: &FontId, small_mono: &FontId, lang: syntax::Lang) {
+fn unified_row(ui: &mut Ui, row: Rect, l: &DiffLine, gut: f32, mono: &FontId, small_mono: &FontId, lang: syntax::Lang, blame: &[BlameLine], show_blame: bool) {
     let p = pal();
     let painter = ui.painter();
     let bg = match l.kind {
@@ -358,10 +378,21 @@ fn unified_row(ui: &mut Ui, row: Rect, l: &DiffLine, gut: f32, mono: &FontId, sm
     widgets::line(&painter, g2.left_top(), g2.left_bottom(), p.separator);
     let tx = g2.right() + 6.0;
     let text_rect = Rect::from_min_size(pos2(tx, row.top()), vec2(row.right() - tx - 4.0, row.height()));
+    if show_blame {
+        let ann_rect = Rect::from_min_max(pos2(text_rect.right() - 258.0, row.top()), text_rect.right_bottom());
+        if let Some(no) = l.new_no.or(l.old_no) {
+            if let Some(b) = blame.iter().find(|b| b.line_no == no as usize) {
+                let label = format!("{} · {} · {}", b.author, gitloom_core::model::format_date_time(b.time), b.summary);
+                draw_blame_annotation(&painter, ann_rect, &label, small_mono, p.text_faint);
+            }
+        }
+    }
+    let code_right = if show_blame { text_rect.right() - 262.0 } else { text_rect.right() };
+    let code_rect = Rect::from_min_max(pos2(tx, row.top()), pos2(code_right.max(tx + 20.0), row.bottom()));
     if lang == syntax::Lang::Plain {
-        widgets::row_text(&painter, text_rect, tx, &l.text, mono.clone(), p.text);
+        widgets::row_text(&painter, code_rect, tx, &l.text, mono.clone(), p.text);
     } else {
-        draw_syntax_line(&painter, text_rect, tx, &l.text, mono, p.text, lang);
+        draw_syntax_line(&painter, code_rect, tx, &l.text, mono, p.text, lang);
     }
 }
 
