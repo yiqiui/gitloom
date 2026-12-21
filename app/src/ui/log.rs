@@ -267,7 +267,14 @@ fn commit_row(ui: &mut Ui, app: &mut GitLoomApp, i: usize, cols: &[Col]) {
     }
     let resp = resp.on_hover_text(commit.message());
     if resp.clicked() {
-        app.select_commit(i);
+        let modifiers = ui.ctx().input(|inp| inp.modifiers);
+        if modifiers.ctrl || modifiers.command || modifiers.shift {
+            if app.log.multi.contains(&i) { app.log.multi.remove(&i); }
+            else { app.log.multi.insert(i); }
+        } else {
+            app.log.multi.clear();
+            app.select_commit(i);
+        }
     }
     if resp.double_clicked() {
         app.open_commit_diff(&commit);
@@ -330,6 +337,12 @@ fn commit_menu(app: &mut GitLoomApp, ui: &mut Ui, c: &Commit) {
     }
     if widgets::menu_item(ui, &tr("Copy Short Revision Number"), "", true) {
         app.copy_text(ui.ctx(), c.short_hash());
+    }
+    if widgets::menu_item(ui, &tr("Compare Versions"), "", app.log.multi.len() >= 2) {
+        app.compare_selected_commits();
+    }
+    if widgets::menu_item(ui, &tr("Open Commit on {host}"), "", true) {
+        app.open_commit_on_host(&c.hash);
     }
     if widgets::menu_item(ui, &tr("Copy Subject"), "", true) {
         app.copy_text(ui.ctx(), &c.subject);
