@@ -56,6 +56,9 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
                         if widgets::button(ui, &tr("Line Edit")) {
                             m.line_edit = !m.line_edit;
                         }
+                        if widgets::button(ui, &tr("External Tool")) {
+                            app.open_mergetool(&m.path);
+                        }
                         if widgets::primary_button(ui, &tr("Apply")) {
                             apply = true;
                         }
