@@ -119,6 +119,45 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 app.commit.signoff = signoff;
                 app.save_settings();
             }
+            let mut sign = app.settings.sign_commits;
+            row(ui, &tr("Commits:"), |ui| {
+                ui.checkbox(&mut sign, tr("Sign commit"));
+            });
+            if sign != app.settings.sign_commits {
+                app.settings.sign_commits = sign;
+                app.save_settings();
+            }
+            let mut key = app.settings.signing_key.clone().unwrap_or_default();
+            row(ui, &tr("Signing key:"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut key).hint_text(tr("GPG key id (user.signingkey)")).desired_width(ui.available_width() - 86.0).margin(egui::Margin::symmetric(8, 4)));
+                if ui.add_sized([80.0, 26.0], egui::Button::new(tr("Apply"))).clicked() {
+                    let k = key.trim().to_string();
+                    app.settings.signing_key = (!k.is_empty()).then_some(k.clone());
+                    if let Some(repo) = app.repo.clone() {
+                        let svc = app.service.clone();
+                        let _ = svc.config_set(Some(&repo), "user.signingkey", &k, false);
+                    }
+                    app.save_settings();
+                }
+            });
+            let mut checks = app.settings.commit_checks.join("
+");
+            row(ui, &tr("Commit checks:"), |ui| {
+                ui.add(egui::TextEdit::multiline(&mut checks).desired_rows(3).desired_width(ui.available_width() - 160.0).hint_text(tr("One check per line")));
+            });
+            if ui.button(tr("Save Checks")).clicked() {
+                app.settings.commit_checks = checks.lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                app.save_settings();
+            }
+            let mut keymap = app.settings.keymap.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("
+");
+            row(ui, &tr("Keymap:"), |ui| {
+                ui.add(egui::TextEdit::multiline(&mut keymap).desired_rows(3).desired_width(ui.available_width() - 160.0).hint_text(tr("action=Ctrl+Key, one per line")));
+            });
+            if ui.button(tr("Save Keymap")).clicked() {
+                app.settings.keymap = keymap.lines().filter_map(|l| l.split_once('=')).map(|(a, k)| (a.trim().to_string(), k.trim().to_string())).collect();
+                app.save_settings();
+            }
             let mut clone_dir = app.settings.default_clone_dir.clone().unwrap_or_default();
             row(ui, &tr("Clone into:"), |ui| {
                 ui.add(egui::TextEdit::singleline(&mut clone_dir).desired_width(ui.available_width() - 86.0).margin(egui::Margin::symmetric(8, 4)));
