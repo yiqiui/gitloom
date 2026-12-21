@@ -21,6 +21,14 @@ pub enum Lang {
     #[default]
     En,
     Zh,
+    ZhTw,
+    Ja,
+    Ko,
+    Fr,
+    De,
+    Ru,
+    Es,
+    Pt,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +75,12 @@ pub struct Settings {
     pub post_commit_hook: Option<String>,
     /// Show GitLens-style inline blame annotations in the diff viewer.
     pub inline_blame: bool,
+    /// UI font size in points (10-20); applied via egui global scale.
+    pub font_size: f32,
+    /// Font family: "System" (built-in proportional) or "Mono".
+    pub font_family: String,
+    /// Last selected settings category (ui state, persisted for convenience).
+    pub settings_tab: String,
     /// IDEA's staging area: show staged and unstaged changes as separate groups.
     pub staging_area: bool,
     /// Branches pinned to the top of the Branches popup.
@@ -107,6 +121,9 @@ impl Default for Settings {
             pre_commit_hook: None,
             post_commit_hook: None,
             inline_blame: true,
+            font_size: 13.0,
+            font_family: "System".to_string(),
+            settings_tab: "appearance".to_string(),
             staging_area: true,
             favorite_branches: Vec::new(),
             side_by_side: true,

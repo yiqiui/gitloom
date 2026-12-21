@@ -34,7 +34,7 @@ fn field_row(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> bool {
             egui::RichText::new(label).font(widgets::font()).color(pal().text_dim)));
         let r = ui.add(egui::TextEdit::singleline(value)
             .hint_text(hint)
-            .desired_width(ui.available_width())
+            .desired_width(450.0)
             .margin(egui::Margin::symmetric(8, 4)));
         changed = r.changed();
     });
@@ -73,12 +73,14 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
         .id(egui::Id::new("settings_window"))
         .open(&mut still_open)
         .collapsible(false)
-        .resizable(true)
+        .resizable(false)
         .default_size([660.0, 720.0])
         .min_size([520.0, 480.0])
+        .max_size([720.0, 820.0])
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_max_width(620.0);
                 section(ui, "Appearance");
                 let mut theme = app.settings.theme;
                 row(ui, &tr("Theme:"), |ui| {
@@ -93,12 +95,27 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 }
                 let mut lang = app.settings.lang;
                 row(ui, &tr("Language:"), |ui| {
-                    ui.radio_value(&mut lang, Lang::En, "English");
-                    ui.radio_value(&mut lang, Lang::Zh, "简体中文");
+                    egui::ComboBox::from_id_salt("language")
+                        .selected_text(lang_label(lang))
+                        .show_ui(ui, |ui| {
+                            for l in [Lang::En, Lang::Zh, Lang::ZhTw, Lang::Ja, Lang::Ko,
+                                      Lang::Fr, Lang::De, Lang::Ru, Lang::Es, Lang::Pt] {
+                                ui.selectable_value(&mut lang, l, lang_label(l));
+                            }
+                        });
                 });
                 if lang != app.settings.lang {
                     app.settings.lang = lang;
                     gitloom_core::i18n::set_lang(lang);
+                    app.save_settings();
+                }
+                let mut size = app.settings.font_size;
+                row(ui, &tr("Font size:"), |ui| {
+                    ui.add(egui::Slider::new(&mut size, 10.0..=18.0).suffix(" pt"));
+                });
+                if (size - app.settings.font_size).abs() > 0.01 {
+                    app.settings.font_size = size;
+                    app.apply_theme(ctx);
                     app.save_settings();
                 }
                 let mut side = app.diff.prefs.side_by_side;
@@ -123,7 +140,7 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 let mut git_path = app.settings.git_path.clone().unwrap_or_default();
                 let mut checked = None;
                 row(ui, &tr("Git executable:"), |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut git_path).desired_width(ui.available_width() - 80.0).hint_text("git").margin(egui::Margin::symmetric(8, 4)));
+                    ui.add(egui::TextEdit::singleline(&mut git_path).desired_width(450.0).hint_text("git").margin(egui::Margin::symmetric(8, 4)));
                     if ui.button(tr("Check")).clicked() { checked = Some(git_path.clone()); }
                 });
                 if git_path.trim().is_empty() {
@@ -196,7 +213,7 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                     ui.add_sized([130.0, 22.0], egui::Label::new(
                         egui::RichText::new(tr("Commit notes:")).font(widgets::font()).color(pal().text_dim)));
                     ui.vertical(|ui| {
-                        ui.add(egui::TextEdit::multiline(&mut notes).desired_rows(3).desired_width(ui.available_width()).hint_text(tr("One note per line, shown in Reanalyze")));
+                        ui.add(egui::TextEdit::multiline(&mut notes).desired_rows(3).desired_width(450.0).hint_text(tr("One note per line, shown in Reanalyze")));
                         if ui.button(tr("Save notes")).clicked() {
                             app.settings.commit_checks = notes.lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
                             app.save_settings();
@@ -225,7 +242,7 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                     ui.add_sized([130.0, 22.0], egui::Label::new(
                         egui::RichText::new(tr("Custom actions:")).font(widgets::font()).color(pal().text_dim)));
                     ui.vertical(|ui| {
-                        ui.add(egui::TextEdit::multiline(&mut actions).desired_rows(3).desired_width(ui.available_width()).hint_text(tr("name=command, one per line")));
+                        ui.add(egui::TextEdit::multiline(&mut actions).desired_rows(3).desired_width(450.0).hint_text(tr("name=command, one per line")));
                         if ui.button(tr("Save actions")).clicked() {
                             app.settings.custom_actions = actions.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
                             app.save_settings();
@@ -277,7 +294,7 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 section(ui, "Clone");
                 let mut clone_dir = app.settings.default_clone_dir.clone().unwrap_or_default();
                 row(ui, &tr("Clone into:"), |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut clone_dir).desired_width(ui.available_width() - 80.0).margin(egui::Margin::symmetric(8, 4)));
+                    ui.add(egui::TextEdit::singleline(&mut clone_dir).desired_width(450.0).margin(egui::Margin::symmetric(8, 4)));
                     if ui.button(tr("Browse...")).clicked() {
                         if let Some(dir) = app.pick_folder() { clone_dir = dir.display().to_string(); }
                     }
@@ -300,4 +317,13 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
 
 fn trf_error(e: &str) -> String {
     format!("{}: {}", tr("Git not found"), e)
+}
+
+fn lang_label(lang: Lang) -> String {
+    match lang {
+        Lang::En => "English", Lang::Zh => "简体中文", Lang::ZhTw => "繁體中文",
+        Lang::Ja => "日本語", Lang::Ko => "한국어", Lang::Fr => "Français",
+        Lang::De => "Deutsch", Lang::Ru => "Русский", Lang::Es => "Español",
+        Lang::Pt => "Português",
+    }.to_string()
 }
