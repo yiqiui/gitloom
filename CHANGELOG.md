@@ -5,6 +5,18 @@ All notable changes to GitLoom are documented here. The format follows
 [VERSIONING.md](VERSIONING.md).
 
 ## [0.1.10] - 2026-12-20
+### 2026-12-21 Settings/i18n/font polish
+
+- Fixed the Settings dialog growing indefinitely: fixed window size, no feedback loop from
+  `available_width()` inside nested layouts, capped scroll width.
+- Added 10 UI languages: English, Simplified/Traditional Chinese, Japanese, Korean, French,
+  German, Russian, Spanish, Portuguese. Compact static core-string table keeps binary/memory
+  overhead tiny; untranslated strings fall back to English.
+- Added font size (10–18 pt, via egui zoom, no bundled fonts) and UI font family setting.
+- Settings are grouped with stable labels; keymap shortcuts are now functional, conflict-checked,
+  and editable from a real table; custom "commit checks" are honestly labelled as notes.
+- Console empty state guidance; commit check panel overlap fixed.
+
 ### 2026-12-21 UX fix round
 
 - Fixed commit-check panel text overlap (explicit Y coordinates) and double-reserved height.

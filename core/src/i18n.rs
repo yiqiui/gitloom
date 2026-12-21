@@ -13,6 +13,14 @@ pub fn set_lang(lang: Lang) {
 pub fn lang() -> Lang {
     match LANG.load(Ordering::Relaxed) {
         1 => Lang::Zh,
+        2 => Lang::ZhTw,
+        3 => Lang::Ja,
+        4 => Lang::Ko,
+        5 => Lang::Fr,
+        6 => Lang::De,
+        7 => Lang::Ru,
+        8 => Lang::Es,
+        9 => Lang::Pt,
         _ => Lang::En,
     }
 }
@@ -600,17 +608,81 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("Action", "动作"),
     ("Shortcut", "快捷键"),
     ("Note", "提醒"),
+    ("Font size:", "字体大小："),
+    ("Font family:", "字体："),
+    ("Monospace", "等宽字体"),
+];
+
+/// Compact core-UI translations for non-Chinese languages. Keys are English texts;
+/// untranslated keys fall back to English. Kept small on purpose: no added runtime cost
+/// beyond a short linear scan of a static table, and no dependency/font payload.
+static CORE: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
+    // key            zh-TW      Japanese   Korean     French     German     Russian     Spanish    Portuguese
+    ("Settings",     "設定", "設定", "설정", "Paramètres", "Einstellungen", "Настройки", "Ajustes", "Configurações"),
+    ("Commit",       "提交", "コミット", "커밋", "Commit", "Commit", "Коммит", "Commit", "Commit"),
+    ("Git",          "Git", "Git", "Git", "Git", "Git", "Git", "Git", "Git"),
+    ("View",         "檢視", "表示", "보기", "Affichage", "Ansicht", "Вид", "Ver", "Exibir"),
+    ("Help",         "說明", "ヘルプ", "도움말", "Aide", "Hilfe", "Справка", "Ayuda", "Ajuda"),
+    ("Refresh",      "重新整理", "更新", "새로고침", "Actualiser", "Aktualisieren", "Обновить", "Actualizar", "Atualizar"),
+    ("Fetch",        "擷取", "フェッチ", "가져오기", "Récupérer", "Abrufen", "Получить", "Obtener", "Buscar"),
+    ("Pull",         "拉取", "プル", "풀", "Tirer", "Pull", "Получить", "Traer", "Puxar"),
+    ("Push",         "推送", "プッシュ", "푸시", "Pousser", "Push", "Отправить", "Enviar", "Enviar"),
+    ("Push...",      "推送...", "プッシュ...", "푸시...", "Pousser...", "Push...", "Отправить...", "Enviar...", "Enviar..."),
+    ("Commit and Push", "提交並推送", "コミットしてプッシュ", "커밋 및 푸시", "Committer et pousser", "Committen & pushen", "Коммит и отправка", "Commit y enviar", "Commit e enviar"),
+    ("Branches...",  "分支...", "ブランチ...", "브랜치...", "Branches...", "Branches...", "Ветки...", "Ramas...", "Branches..."),
+    ("Stashes...",   "擱置...", "スタッシュ...", "스태시...", "Stashes...", "Stashes...", "Stashes...", "Stashes...", "Stashes..."),
+    ("Tags...",      "標籤...", "タグ...", "태그...", "Étiquettes...", "Tags...", "Теги...", "Etiquetas...", "Tags..."),
+    ("Settings...",  "設定...", "設定...", "설정...", "Paramètres...", "Einstellungen...", "Настройки...", "Ajustes...", "Configurações..."),
+    ("Close",        "關閉", "閉じる", "닫기", "Fermer", "Schließen", "Закрыть", "Cerrar", "Fechar"),
+    ("OK",           "確定", "OK", "확인", "OK", "OK", "OK", "Aceptar", "OK"),
+    ("Cancel",       "取消", "キャンセル", "취소", "Annuler", "Abbrechen", "Отмена", "Cancelar", "Cancelar"),
+    ("Save",         "儲存", "保存", "저장", "Enregistrer", "Speichern", "Сохранить", "Guardar", "Salvar"),
+    ("Apply",        "套用", "適用", "적용", "Appliquer", "Anwenden", "Применить", "Aplicar", "Aplicar"),
+    ("Theme:",       "主題：", "テーマ：", "테마:", "Thème :", "Design:", "Тема:", "Tema:", "Tema:"),
+    ("Language:",    "語言：", "言語：", "언어:", "Langue :", "Sprache:", "Язык:", "Idioma:", "Idioma:"),
+    ("Light",        "淺色", "ライト", "라이트", "Clair", "Hell", "Светлая", "Claro", "Claro"),
+    ("Dark",         "深色", "ダーク", "다크", "Sombre", "Dunkel", "Тёмная", "Oscuro", "Escuro"),
+    ("System",       "系統", "システム", "시스템", "Système", "System", "Система", "Sistema", "Sistema"),
+    ("Commit Message", "提交訊息", "コミットメッセージ", "커밋 메시지", "Message de commit", "Commit-Nachricht", "Сообщение коммита", "Mensaje de commit", "Mensagem de commit"),
+    ("No changes to commit", "沒有可提交的變更", "コミットする変更はありません", "커밋할 변경이 없습니다", "Aucune modification à committer", "Keine Änderungen zum Committen", "Нет изменений для коммита", "No hay cambios para confirmar", "Não há alterações para confirmar"),
+    ("Search",       "搜尋", "検索", "검색", "Rechercher", "Suchen", "Поиск", "Buscar", "Buscar"),
+    ("Copy Path",    "複製路徑", "パスをコピー", "경로 복사", "Copier le chemin", "Pfad kopieren", "Копировать путь", "Copiar ruta", "Copiar caminho"),
+    ("Show Diff",    "顯示差異", "差分を表示", "차이 보기", "Afficher le diff", "Diff anzeigen", "Показать изменения", "Ver diferencias", "Ver diferenças"),
+    ("Show History", "顯示歷史", "履歴を表示", "기록 보기", "Afficher l'historique", "Verlauf anzeigen", "Показать историю", "Ver historial", "Ver histórico"),
+    ("Annotate",     "註解", "注釈", "주석", "Annoter", "Annotieren", "Аннотация", "Anotar", "Anotar"),
+    ("Add",          "新增", "追加", "추가", "Ajouter", "Hinzufügen", "Добавить", "Agregar", "Adicionar"),
+    ("Remove",       "移除", "削除", "제거", "Supprimer", "Entfernen", "Удалить", "Eliminar", "Remover"),
+    ("Edit",         "編輯", "編集", "편집", "Modifier", "Bearbeiten", "Изменить", "Editar", "Editar"),
+    ("Apply Patch...", "套用補丁...", "パッチを適用...", "패치 적용...", "Appliquer le patch...", "Patch anwenden...", "Применить патч...", "Aplicar parche...", "Aplicar patch..."),
+    ("Create Patch...", "建立補丁...", "パッチを作成...", "패치 만들기...", "Créer un patch...", "Patch erstellen...", "Создать патч...", "Crear parche...", "Criar patch..."),
+    ("Rollback...",  "復原...", "ロールバック...", "되돌리기...", "Annuler...", "Zurücksetzen...", "Откат...", "Revertir...", "Reverter..."),
+    ("Undo Commit",  "撤銷提交", "コミットを取り消す", "커밋 취소", "Annuler le commit", "Commit rückgängig", "Отменить коммит", "Deshacer commit", "Desfazer commit"),
 ];
 
 pub fn tr(key: &str) -> String {
-    if lang() == Lang::En {
-        return key.to_string();
+    match lang() {
+        Lang::En => key.to_string(),
+        Lang::Zh => MESSAGES
+            .iter()
+            .find(|m| m.0 == key)
+            .map(|m| m.1.to_string())
+            .unwrap_or_else(|| key.to_string()),
+        other => {
+            let idx = match other {
+                Lang::ZhTw => 1, Lang::Ja => 2, Lang::Ko => 3, Lang::Fr => 4,
+                Lang::De => 5, Lang::Ru => 6, Lang::Es => 7, Lang::Pt => 8,
+                _ => 0,
+            };
+            CORE.iter()
+                .find(|m| m.0 == key)
+                .map(|m| match idx {
+                    0 => m.1, 1 => m.2, 2 => m.3, 3 => m.4,
+                    4 => m.5, 5 => m.6, 6 => m.7, 7 => m.8,
+                    _ => key,
+                }.to_string())
+                .unwrap_or_else(|| key.to_string())
+        }
     }
-    MESSAGES
-        .iter()
-        .find(|m| m.0 == key)
-        .map(|m| m.1.to_string())
-        .unwrap_or_else(|| key.to_string())
 }
 
 /// Replaces `{name}` placeholders: `trf("{n} files", &[("n", "3")])`.

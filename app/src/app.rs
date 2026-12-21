@@ -1124,6 +1124,8 @@ impl GitLoomApp {
             ui::theme::Palette::light()
         };
         ui::theme::install(ctx, pal);
+        // Scale the whole UI with the font-size setting (no extra fonts/payload).
+        ctx.set_zoom_factor((self.settings.font_size / 13.0).clamp(0.8, 1.6));
         // Pin the theme so egui does not swap in its own visuals when the OS theme changes.
         ctx.set_theme(if dark {
             egui::ThemePreference::Dark
