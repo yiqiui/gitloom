@@ -92,6 +92,9 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
             if selected.is_some() && a.add_sized([w, 28.0], egui::Button::new(tr("Fetch"))).clicked() {
                 app.remote_fetch(selected.map(|r| r.name.as_str()).unwrap_or(""));
             }
+            if selected.is_some() && a.add_sized([w, 28.0], egui::Button::new(tr("Refspecs"))).clicked() {
+                app.open_remote_refspecs(selected.as_ref().unwrap().name.as_str());
+            }
             a.add_space(10.0);
             if selected.is_some() && a.add_sized([w, 28.0], egui::Button::new(tr("Remove"))).clicked() {
                 app.remote_remove(selected.map(|r| r.name.as_str()).unwrap_or(""));
