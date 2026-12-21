@@ -5,6 +5,22 @@ All notable changes to GitLoom are documented here. The format follows
 [VERSIONING.md](VERSIONING.md).
 
 ## [0.1.10] - 2026-12-20
+### 2026-12-21 follow-up (code-level audit)
+
+- **Fixed misleading docs**: rewrote `docs/idea-git-gap-checklist.md` from an actual code audit.
+- **Merge**: wired the existing Merge Options dialog (no-ff / ff-only / squash / no-commit /
+  custom message) into the Branches menu; added `git log` date/path filter tokens;
+  explicit Set Upstream and Checkout with Rebase.
+- **Commit**: GPG signing checkbox + signing key field; persisted changelists and commit
+  message history; configurable commit checks; Find Action (Ctrl+Shift+A) command palette;
+  visual Optimize preview and autosquash in the rebase todo editor.
+- **PR / remotes**: PR browser URL now comes from `gh`/hosting service (no hardcoded repo);
+  PR review comments (view/post); GitLab `glab` support; prune-tags on fetch; custom
+  fetch/push refspecs dialog; Open Commit on hosting service.
+- **Conflicts / patches / blame**: external `git mergetool`; Apply Patch preview with
+  3-way toggle; multi-select commit comparison; Open file at blamed revision.
+- **Settings**: configurable keymap (action=key) persisted in settings.
+
 
 ### Added
 

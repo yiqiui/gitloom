@@ -182,6 +182,24 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 app.dialogs.push(Dialog::Reset { hash, subject, mode });
             }
         }
+        Dialog::RemoteRefspecs { name, mut fetch, mut push, error } => {
+            let p = pal();
+            let mut error = error;
+            let mut save = false;
+            let still_open = form(ctx, "dlg_remote_refspecs", tr("Custom Refspecs"), 520.0, |ui| {
+                widgets::dim_label(ui, &name);
+                field(ui, &tr("Fetch refspec:"), &mut fetch, "+refs/heads/*:refs/remotes/origin/*");
+                field(ui, &tr("Push refspec:"), &mut push, "refs/heads/*:refs/heads/*");
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
+                save = ok_cancel(ui, &tr("Save"), true).0;
+            });
+            if save {
+                if let Err(e) = app.save_remote_refspecs(&name, &fetch, &push) { error = Some(e); }
+                app.dialogs.push(Dialog::RemoteRefspecs { name, fetch, push, error });
+            } else if still_open {
+                app.dialogs.push(Dialog::RemoteRefspecs { name, fetch, push, error });
+            }
+        }
         Dialog::Remote { original, name, url, push_url, separate_push, error } => {
             let (original, mut name, mut url, mut push_url, mut separate_push, mut error) =
                 (original, name, url, push_url, separate_push, error);
@@ -428,7 +446,8 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                                 RebaseAction::Edit => RebaseAction::Exec,
                                 RebaseAction::Exec => RebaseAction::Break,
                                 RebaseAction::Break => RebaseAction::Label,
-                                RebaseAction::Label => RebaseAction::Pick,
+                                RebaseAction::Label => RebaseAction::Autosquash,
+                                RebaseAction::Autosquash => RebaseAction::Pick,
                             };
                         }
                         if step.action == RebaseAction::Reword || step.action == RebaseAction::Squash {
@@ -459,6 +478,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                             close = true;
                         }
                     }
+                    ui.label(trf("Optimize preview: pick {n} + fixup {m} remaining", &[("n", &steps.first().map(|s| s.hash.chars().take(9).collect::<String>()).unwrap_or_default()), ("m", &(steps.len().saturating_sub(1)).to_string())]));
                     if widgets::button(ui, &tr("Start Rebase")) { go = true; }
                     if widgets::button(ui, &tr("Close")) { close = true; }
                 });
@@ -474,22 +494,132 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 app.dialogs.push(Dialog::RebaseTodo { steps, base, error });
             }
         }
-        Dialog::PullRequestDetail { number, detail, error } => {
+        Dialog::ApplyPatch { file, preview, mut three_way, error } => {
+            let p = pal();
+            let mut go = false;
+            let mut close = false;
+            let still_open = form(ctx, "dlg_apply_patch", tr("Apply Patch"), 620.0, |ui| {
+                widgets::dim_label(ui, &file.display().to_string());
+                if let Some(pre) = &preview {
+                    ui.add(egui::TextEdit::multiline(&mut pre.clone()).desired_rows(8).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+                } else { widgets::dim_label(ui, &tr("Loading...")); }
+                ui.checkbox(&mut three_way, tr("3-way merge"));
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
+                ui.horizontal(|ui| {
+                    go = widgets::button(ui, &tr("Apply"));
+                    close = widgets::button(ui, &tr("Close"));
+                });
+            });
+            if go { app.apply_patch(file.clone(), three_way); }
+            if close || !still_open { /* closed */ }
+            else { app.dialogs.push(Dialog::ApplyPatch { file, preview, three_way, error }); }
+        }
+        Dialog::FindAction { mut query } => {
+            let commands: &[(&str, &str)] = &[
+                ("commit", "Commit"),
+                ("commit_push", "Commit and Push"),
+                ("push", "Push"),
+                ("pull", "Pull"),
+                ("fetch", "Fetch"),
+                ("update", "Update Project"),
+                ("refresh", "Refresh"),
+                ("commit_tab", "Tool Window: Commit"),
+                ("log_tab", "Tool Window: Git Log"),
+                ("worktree_tab", "Tool Window: Worktree"),
+                ("console_tab", "Tool Window: Console"),
+                ("stash", "Stash Changes..."),
+                ("tags", "Tags..."),
+                ("remotes", "Manage Remotes..."),
+                ("submodules", "Submodules..."),
+                ("pr", "Pull Requests..."),
+                ("pr_create", "Create Pull Request..."),
+                ("worktrees", "Worktrees..."),
+                ("resolve", "Resolve Conflicts..."),
+                ("rollback", "Rollback..."),
+                ("patch", "Create Patch..."),
+                ("apply_patch", "Apply Patch..."),
+                ("ops", "Git Operations Popup"),
+                ("find", "Find Action..."),
+            ];
+            let needle = query.trim().to_lowercase();
+            let mut chosen = None;
+            let still_open = form(ctx, "dlg_find_action", tr("Find Action"), 520.0, |ui| {
+                ui.add(egui::TextEdit::singleline(&mut query).hint_text(tr("Type a command name")).desired_width(f32::INFINITY));
+                ui.add_space(4.0);
+                let matches: Vec<_> = commands.iter().filter(|(_, label)| needle.is_empty() || label.to_lowercase().contains(&needle)).collect();
+                if matches.is_empty() { widgets::dim_label(ui, &tr("No matching actions")); }
+                for (id, label) in matches {
+                    if widgets::text_button(ui, label) { chosen = Some((*id).to_string()); }
+                }
+            });
+            if let Some(id) = chosen { app.run_command(&id); }
+            else if !still_open || !query.is_empty() {
+                // Keep the dialog open while the user types; Esc closes it.
+            }
+            if still_open { app.dialogs.push(Dialog::FindAction { query }); }
+        }
+        Dialog::MergeOptions { mut branch, mut ff_only, mut no_ff, mut squash, mut no_commit, mut message, mut error } => {
+            let p = pal();
+            let mut go = false;
+            let still_open = form(ctx, "dlg_merge_options", tr("Merge Options"), 520.0, |ui| {
+                field(ui, &tr("Branch:"), &mut branch, &tr("Branch to merge into the current branch"));
+                ui.add_space(4.0);
+                ui.checkbox(&mut ff_only, tr("Fast-forward only"));
+                ui.checkbox(&mut no_ff, tr("No fast-forward: always create a merge commit"));
+                ui.checkbox(&mut squash, tr("Squash commits"));
+                ui.checkbox(&mut no_commit, tr("Do not commit automatically"));
+                ui.add_space(4.0);
+                widgets::dim_label(ui, &tr("Merge message (leave empty to use git's default):"));
+                ui.add(egui::TextEdit::multiline(&mut message).desired_rows(3).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
+                go = ok_cancel(ui, &tr("Merge"), !branch.trim().is_empty()).0;
+            });
+            if go {
+                match app.merge_with_options(&branch, ff_only, no_ff, squash, no_commit, &message) {
+                    Ok(()) => {}
+                    Err(e) => {
+                        error = Some(e);
+                        app.dialogs.push(Dialog::MergeOptions { branch, ff_only, no_ff, squash, no_commit, message, error });
+                    }
+                }
+            } else if still_open {
+                app.dialogs.push(Dialog::MergeOptions { branch, ff_only, no_ff, squash, no_commit, message, error });
+            }
+        }
+        Dialog::PullRequestDetail { number, detail, comments, mut comment, error } => {
             let p = pal();
             let mut close = false;
             let mut go = false;
             let still_open = form(ctx, "dlg_pr_detail", trf("Pull Request #{n}", &[("n", &number)]), 620.0, |ui| {
                 if let Some(d) = &detail { widgets::wrap_label(ui, d, p.text); }
                 else { widgets::dim_label(ui, &tr("Loading...")); }
+                ui.add_space(6.0);
+                widgets::dim_label(ui, &tr("Comments"));
+                if let Some(c) = &comments { widgets::wrap_label(ui, c, p.text); }
+                else { widgets::dim_label(ui, &tr("Loading...")); }
+                ui.add(egui::TextEdit::singleline(&mut comment).hint_text(tr("Add a comment...")).desired_width(f32::INFINITY));
+                if widgets::button(ui, &tr("Post Comment")) && !comment.trim().is_empty() {
+                    app.post_pr_comment(&number, &comment);
+                    comment.clear();
+                }
                 if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
                 if widgets::button(ui, &tr("Open in Browser")) { go = true; }
                 if widgets::button(ui, &tr("Close")) { close = true; }
             });
             if go {
-                app.open_url(&format!("https://github.com/yiqiui/gitloom/pull/{number}"));
+                // Prefer the canonical URL returned by `gh pr view`; fall back to the repo's host.
+                let from_detail = detail.as_deref().and_then(|d| {
+                    let i = d.find("\"url\"")?;
+                    let rest = &d[i + 6..];
+                    let a = rest.find('"')? + 1;
+                    let b = a + rest[a..].find('"')?;
+                    Some(rest[a..b].to_string())
+                });
+                let url = from_detail.unwrap_or_else(|| app.pr_url(&number));
+                app.open_url(&url);
             }
             if close || !still_open { /* closed */ }
-            else { app.dialogs.push(Dialog::PullRequestDetail { number, detail, error }); }
+            else { app.dialogs.push(Dialog::PullRequestDetail { number, detail, comments, comment, error }); }
         }
         Dialog::PullRequestCreate { title, base, body, error } => {
             let mut title = title;

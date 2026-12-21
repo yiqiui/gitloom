@@ -316,7 +316,11 @@ fn message_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
             if widgets::button(ui, &tr("Reanalyze")) {
                 app.reanalyze_commit();
             }
-            let recent: Vec<String> = app.log.commits.iter().take(15).map(|k| k.subject.clone()).collect();
+            let mut recent: Vec<String> = app.settings.commit_messages.clone();
+            for k in app.log.commits.iter().take(15) {
+                if !recent.contains(&k.subject) { recent.push(k.subject.clone()); }
+            }
+            recent.truncate(15);
             widgets::icon_menu(ui, Icon::History, &tr("Recent commit messages"), |ui| {
                 widgets::menu_start(ui);
                 if recent.is_empty() {

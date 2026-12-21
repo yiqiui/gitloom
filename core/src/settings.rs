@@ -1,5 +1,6 @@
 //! User settings persisted to `~/.gitloom/settings.toml`.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -44,6 +45,17 @@ pub struct Settings {
     pub sign_off: bool,
     /// Sign commits with the configured GPG or SSH key.
     pub sign_commits: bool,
+    /// GPG signing key id (user.signingkey).
+    pub signing_key: Option<String>,
+    /// Persisted changelists and their file assignments (path -> list name).
+    pub changelists: Vec<String>,
+    pub file_changelists: HashMap<String, String>,
+    /// Persisted recent commit messages.
+    pub commit_messages: Vec<String>,
+    /// User-defined pre-commit checks (description strings).
+    pub commit_checks: Vec<String>,
+    /// Custom key bindings: action id -> key name (e.g. "Ctrl+K").
+    pub keymap: std::collections::HashMap<String, String>,
     /// IDEA's staging area: show staged and unstaged changes as separate groups.
     pub staging_area: bool,
     /// Branches pinned to the top of the Branches popup.
@@ -72,6 +84,12 @@ impl Default for Settings {
             update_policy: UpdatePolicy::Merge,
             sign_off: false,
             sign_commits: false,
+            signing_key: None,
+            changelists: vec!["Default".to_string()],
+            file_changelists: HashMap::new(),
+            commit_messages: Vec::new(),
+            commit_checks: Vec::new(),
+            keymap: std::collections::HashMap::new(),
             staging_area: true,
             favorite_branches: Vec::new(),
             side_by_side: true,
@@ -143,7 +161,7 @@ mod tests {
             ..Settings::default()
         };
         let text = toml::to_string(&s).unwrap();
-        let back: Settings = toml::from_str(&format!("{text}\nfuture_option = 1\n")).unwrap();
+        let back: Settings = toml::from_str(&format!("future_option = 1\n{text}")).unwrap();
         assert_eq!((back.theme, back.sign_off), (Theme::Light, true));
     }
 

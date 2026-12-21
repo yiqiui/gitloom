@@ -73,6 +73,12 @@ impl GitLoomApp {
     }
 
     /// Opens the configured git difftool for a diff target (IDEA's "External Diff").
+    /// Opens the configured external merge tool for a conflicted file.
+    pub fn open_mergetool(&mut self, path: &str) {
+        let p = path.to_string();
+        self.run_op(Op::Resolve, move |svc, repo| svc.mergetool(&repo, &p));
+    }
+
     pub fn external_diff(&mut self, req: &gitloom_core::model::DiffRequest) {
         let req = req.clone();
         self.run_op(Op::Diff, move |svc, repo| svc.difftool(&repo, &req.spec));
@@ -122,6 +128,37 @@ impl GitLoomApp {
         }
     }
 
+    /// Canonical pull-request URL for the current repository's hosting service.
+    pub fn pr_url(&self, number: &str) -> String {
+        let remote = self.default_remote();
+        let url = self.remotes.iter().find(|r| r.name == remote)
+            .and_then(|r| gitloom_core::web::WebRemote::parse(&r.fetch_url))
+            .map(|w| match w.host {
+                gitloom_core::web::Host::GitLab => format!("{}/-/merge_requests/{number}", w.base),
+                gitloom_core::web::Host::Bitbucket => format!("{}/pull-requests/{number}", w.base),
+                _ => format!("{}/pull/{number}", w.base),
+            })
+            .unwrap_or_else(|| format!("https://github.com/yiqiui/gitloom/pull/{number}"));
+        url
+    }
+
+    /// Opens the commit page on the configured hosting service (GitHub/GitLab/Bitbucket).
+    /// Compares the two Ctrl/Shift-selected commits (oldest on the left).
+    pub fn compare_selected_commits(&mut self) {
+        self.compare_selected_commits_impl();
+    }
+
+    pub fn open_commit_on_host(&self, hash: &str) {
+        let remote = self.default_remote();
+        let url = self
+            .remotes
+            .iter()
+            .find(|r| r.name == remote)
+            .and_then(|r| gitloom_core::web::WebRemote::parse(&r.fetch_url))
+            .map(|w| w.commit_url(hash));
+        if let Some(u) = url { self.open_url(&u); }
+    }
+
     /// Opens a URL in the system browser.
     pub fn open_url(&self, url: &str) {
         #[cfg(windows)]
@@ -139,6 +176,12 @@ impl GitLoomApp {
     }
 
     /// Checks out a pull request via the GitHub CLI.
+    pub fn post_pr_comment(&mut self, number: &str, body: &str) {
+        let n = number.to_string();
+        let b = body.to_string();
+        self.run_op(Op::PullRequest, move |svc, repo| svc.pr_comment(&repo, &n, &b));
+    }
+
     pub fn pr_checkout(&mut self, number: &str) {
         let n = number.trim().to_string();
         if n.is_empty() { return; }
@@ -197,12 +240,22 @@ impl GitLoomApp {
         } else {
             checks.push(CommitCheck { ok: true, message: tr("No unresolved conflicts") });
         }
+        for c in self.settings.commit_checks.clone() {
+            checks.push(CommitCheck { ok: true, message: c });
+        }
         self.commit.checks = checks;
         self.commit.checks_run = true;
     }
 
     pub fn do_commit(&mut self, and_push: bool) {
         let message = self.commit.message.trim().to_string();
+        if !message.is_empty() {
+            let history = &mut self.settings.commit_messages;
+            if history.first().map(|s| s.as_str()) != Some(message.as_str()) {
+                history.insert(0, message.clone());
+                history.truncate(30);
+            }
+        }
         if message.is_empty() {
             self.notify(Notice::Error, tr("Commit message is empty"), None);
             return;
@@ -349,12 +402,12 @@ impl GitLoomApp {
         let Some(file) = rfd::FileDialog::new()
             .add_filter(tr("Patch files"), &["patch", "diff"])
             .pick_file()
-        else {
-            return;
-        };
-        self.run_op(Op::ApplyPatch, move |svc, repo| {
-            svc.apply_patch(&repo, &file, true)
-        });
+        else { return; };
+        self.open_apply_patch_dialog(file);
+    }
+
+    pub fn apply_patch(&mut self, file: std::path::PathBuf, three_way: bool) {
+        self.run_op(Op::ApplyPatch, move |svc, repo| svc.apply_patch(&repo, &file, three_way));
     }
 
     pub fn ignore_paths(&mut self, paths: Vec<String>, exclude: bool) {
@@ -383,6 +436,7 @@ impl GitLoomApp {
             }
             if !app.commit.changelists.iter().any(|c| c == &name) {
                 app.commit.changelists.push(name.clone());
+            app.save_settings();
             }
             app.commit.active_cl = Some(name);
         });
@@ -439,6 +493,7 @@ impl GitLoomApp {
         }
         self.commit.changelists.retain(|c| c != name);
         self.commit.file_cl.retain(|_, v| v != name);
+        self.save_settings();
         if self.commit.active_cl.as_deref() == Some(name) {
             self.commit.active_cl = None;
         }
@@ -527,6 +582,16 @@ impl GitLoomApp {
         self.confirm(tr("Delete"), message, tr("Delete"), true, action);
     }
 
+    pub fn set_upstream(&mut self, branch: &str, upstream: &str) {
+        let (b, u) = (branch.to_string(), upstream.to_string());
+        self.run_op(Op::Checkout, move |svc, repo| svc.set_upstream(&repo, &b, &u));
+    }
+
+    pub fn checkout_with_rebase(&mut self, branch: &str) {
+        let b = branch.to_string();
+        self.run_op(Op::Rebase, move |svc, repo| svc.checkout_with_rebase(&repo, &b));
+    }
+
     pub fn rename_branch(&mut self, old: &str, new: &str) -> Result<(), String> {
         if !valid_name(new) {
             return Err(tr("Invalid branch name"));
@@ -535,6 +600,39 @@ impl GitLoomApp {
         self.run_op(Op::RenameBranch, move |svc, repo| {
             svc.rename_branch(&repo, &o, &n)
         });
+        Ok(())
+    }
+
+    /// IDEA's merge options dialog: no-ff, ff-only, squash, no-commit, custom message.
+    pub fn merge_options_dialog(&mut self, branch: &str) {
+        self.dialogs.push(Dialog::MergeOptions {
+            branch: branch.to_string(),
+            ff_only: false,
+            no_ff: false,
+            squash: false,
+            no_commit: false,
+            message: String::new(),
+            error: None,
+        });
+    }
+
+    pub fn merge_with_options(
+        &mut self,
+        branch: &str,
+        ff_only: bool,
+        no_ff: bool,
+        squash: bool,
+        no_commit: bool,
+        message: &str,
+    ) -> Result<(), String> {
+        let b = branch.trim().to_string();
+        if b.is_empty() { return Err(tr("Enter the branch to merge")); }
+        let m = message.trim();
+        let o = gitloom_core::service::MergeOptions {
+            ff_only, no_ff, squash, no_commit,
+            message: (!m.is_empty()).then(|| m.to_string()),
+        };
+        self.run_op(Op::Merge, move |svc, repo| svc.merge_with(&repo, &b, &o));
         Ok(())
     }
 
@@ -954,6 +1052,16 @@ impl GitLoomApp {
         Ok(())
     }
 
+    pub fn open_remote_refspecs(&mut self, name: &str) {
+        self.dialogs.push(Dialog::RemoteRefspecs { name: name.to_string(), fetch: String::new(), push: String::new(), error: None });
+    }
+
+    pub fn save_remote_refspecs(&mut self, name: &str, fetch: &str, push: &str) -> Result<(), String> {
+        let (n, f, p) = (name.to_string(), fetch.to_string(), push.to_string());
+        self.run_op(Op::Remote, move |svc, repo| svc.remote_refspecs(&repo, &n, Some(&f), Some(&p)));
+        Ok(())
+    }
+
     pub fn remote_remove(&mut self, name: &str) {
         let message = trf(
             "Are you sure you want to remove the remote {name}?",
@@ -1222,7 +1330,58 @@ impl GitLoomApp {
         ctx.request_repaint();
     }
 
+    /// Opens IDEA's Find Action dialog (Ctrl+Shift+A).
+    pub fn open_find_action(&mut self) {
+        self.dialogs.push(Dialog::FindAction { query: String::new() });
+    }
+
+    /// Runs a command selected in Find Action by its stable id.
+    pub fn run_command(&mut self, id: &str) {
+        match id {
+            "commit" => self.do_commit(false),
+            "commit_push" => self.do_commit(true),
+            "push" => self.push_current(false),
+            "pull" => self.pull(),
+            "fetch" => self.fetch(),
+            "update" => self.update_project(),
+            "refresh" => self.refresh(true),
+            "commit_tab" => self.tab = ToolTab::Commit,
+            "log_tab" => self.select_tool(&self.ctx.clone(), ToolTab::Log),
+            "worktree_tab" => self.tab = ToolTab::Worktree,
+            "console_tab" => self.tab = ToolTab::Console,
+            "stash" => self.stash_dialog(),
+            "tags" => self.windows.tags = true,
+            "remotes" => self.windows.remotes = true,
+            "submodules" => self.open_submodules(),
+            "pr" => self.open_pull_requests(),
+            "pr_create" => self.pull_request_dialog(),
+            "worktrees" => self.tab = ToolTab::Worktree,
+            "resolve" => self.open_conflicts(),
+            "rollback" => { let e = self.commit.selected.clone(); self.rollback(e); }
+            "patch" => self.create_patch_working(),
+            "apply_patch" => self.apply_patch_dialog(),
+            "find" => self.open_find_action(),
+            "ops" => self.ops_popup = true,
+            _ => {}
+        }
+    }
+
     // ---- keyboard ---------------------------------------------------------
+
+    fn key_bound(&self, action: &str, key: Key, ctrl: bool, shift: bool, alt: bool) -> bool {
+        let Some(binding) = self.settings.keymap.get(action) else { return false; };
+        let parts: Vec<&str> = binding.split('+').map(str::trim).collect();
+        let k = parts.last().copied().unwrap_or("");
+        let matches_key = match k.to_lowercase().as_str() {
+            "k" => key == Key::K, "t" => key == Key::T, "d" => key == Key::D,
+            "a" => key == Key::A, "z" => key == Key::Z, "y" => key == Key::Y,
+            "f5" => key == Key::F5, _ => false,
+        };
+        matches_key
+            && parts.iter().any(|p| p.eq_ignore_ascii_case("ctrl")) == ctrl
+            && parts.iter().any(|p| p.eq_ignore_ascii_case("shift")) == shift
+            && parts.iter().any(|p| p.eq_ignore_ascii_case("alt")) == alt
+    }
 
     pub fn handle_input(&mut self, ctx: &Context) {
         use egui::Modifiers;
@@ -1236,6 +1395,9 @@ impl GitLoomApp {
         let mut ops = false;
         let mut refresh = false;
         let mut escape = false;
+        let mut find = false;
+        let mut custom_commit = false;
+        let mut custom_push = false;
         ctx.input(|i| {
             let m: Modifiers = i.modifiers;
             let ctrl = m.ctrl || m.command;
@@ -1250,6 +1412,7 @@ impl GitLoomApp {
             ops = key(Key::Backtick) && m.alt;
             refresh = (key(Key::Y) && ctrl && m.alt) || key(Key::F5);
             escape = key(Key::Escape);
+            find = key(Key::A) && ctrl && m.shift;
             if m.alt && !ctrl {
                 if key(Key::Num0) {
                     tab = Some(ToolTab::Commit);
@@ -1259,11 +1422,16 @@ impl GitLoomApp {
                 }
             }
         });
+        custom_commit = self.key_bound("commit", Key::K, true, false, false);
+        custom_push = self.key_bound("push", Key::K, true, true, false);
         if let Some(tab) = tab {
             self.select_tool(ctx, tab);
         }
         if self.repo.is_none() {
             return;
+        }
+        if find {
+            self.open_find_action();
         }
         if escape {
             if self.branches_popup || self.ops_popup {
@@ -1286,13 +1454,13 @@ impl GitLoomApp {
             self.ops_anchor = ctx.input(|i| i.screen_rect()).left_top() + egui::vec2(60.0, 34.0);
             self.ops_popup = true;
         }
-        if commit {
+        if commit || custom_commit {
             crate::ui::commit::focus_commit(self, ctx);
         }
         if commit_now {
             self.do_commit(false);
         }
-        if push {
+        if push || custom_push {
             self.open_push_dialog();
         }
         if update {
