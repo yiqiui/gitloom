@@ -5,6 +5,14 @@ All notable changes to GitLoom are documented here. The format follows
 [VERSIONING.md](VERSIONING.md).
 
 ## [0.1.10] - 2026-12-20
+### 2026-12-21 final follow-up
+
+- Merge strategy `-s`/`-X` options in the Merge Options dialog.
+- PR inline review comments via GitHub API; proxy and SSH key management in Settings.
+- Visual keymap recorder; open/edit file at blamed revision; timeline date markers in Log.
+- Inline blame entry from the diff toolbar; custom hooks/actions scripts runnable from Find Action.
+- CI failure emails caused by per-file REST API sync: replaced with a single atomic commit sync.
+
 ### 2026-12-21 follow-up (code-level audit)
 
 - **Fixed misleading docs**: rewrote `docs/idea-git-gap-checklist.md` from an actual code audit.

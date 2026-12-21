@@ -176,6 +176,13 @@ impl GitLoomApp {
     }
 
     /// Checks out a pull request via the GitHub CLI.
+    pub fn post_pr_review_inline(&mut self, number: &str, path: &str, line: u32, body: &str) {
+        let n = number.to_string();
+        let p = path.to_string();
+        let b = body.to_string();
+        self.run_op(Op::PullRequest, move |svc, repo| svc.pr_review_inline(&repo, &n, &p, line, &b));
+    }
+
     pub fn post_pr_comment(&mut self, number: &str, body: &str) {
         let n = number.to_string();
         let b = body.to_string();
@@ -245,6 +252,19 @@ impl GitLoomApp {
         }
         self.commit.checks = checks;
         self.commit.checks_run = true;
+    }
+
+    /// Runs a configured custom action script by name.
+    pub fn run_custom_action(&mut self, name: &str) {
+        let Some(cmd) = self.settings.custom_actions.get(name).cloned() else { return; };
+        self.run_op(Op::Config, move |svc, repo| svc.run_script(&repo, &cmd));
+    }
+
+    /// Runs the configured pre/post commit hook script.
+    pub fn run_hook(&mut self, which: &str) {
+        let cmd = if which == "pre" { self.settings.pre_commit_hook.clone() } else { self.settings.post_commit_hook.clone() };
+        let Some(cmd) = cmd else { return; };
+        self.run_op(Op::Config, move |svc, repo| svc.run_script(&repo, &cmd));
     }
 
     pub fn do_commit(&mut self, and_push: bool) {
@@ -1367,6 +1387,8 @@ impl GitLoomApp {
             "patch" => self.create_patch_working(),
             "apply_patch" => self.apply_patch_dialog(),
             "find" => self.open_find_action(),
+            "hook_pre" => self.run_hook("pre"),
+            "hook_post" => self.run_hook("post"),
             "ops" => self.ops_popup = true,
             _ => {}
         }

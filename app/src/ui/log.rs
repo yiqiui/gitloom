@@ -18,6 +18,9 @@ pub fn toolbar(app: &mut GitLoomApp, ui: &mut Ui) {
     if widgets::icon_button(ui, Icon::Refresh, false, &tr("Refresh")) {
         app.refresh(true);
     }
+    if widgets::icon_button(ui, Icon::History, app.log.timeline, &tr("Timeline View")) {
+        app.log.timeline = !app.log.timeline;
+    }
     widgets::icon_menu(ui, Icon::More, &tr("More Actions"), |ui| {
         widgets::menu_start(ui);
         if widgets::menu_check(ui, &tr("Show Hash Column"), app.log.show_hash, "") {
@@ -204,6 +207,15 @@ fn commit_row(ui: &mut Ui, app: &mut GitLoomApp, i: usize, cols: &[Col]) {
     let lane = p.lanes[i % p.lanes.len()];
     let bg = if selected { p.selection } else { blend(p.bg, lane, 0.07) };
     ui.painter().rect_filled(rect, 0.0, bg);
+    // Timeline view: draw a date marker when the day changes.
+    if app.log.timeline {
+        let day = format_log_date(commit.commit_time).split(' ').next().unwrap_or("").to_string();
+        let prev = if i > 0 { app.log.commits.get(i - 1).map(|c| format_log_date(c.commit_time).split(' ').next().unwrap_or("").to_string()) } else { None };
+        if prev.as_deref() != Some(day.as_str()) {
+            widgets::line(ui.painter(), pos2(rect.left(), rect.top()), pos2(rect.right(), rect.top()), p.text_faint);
+            widgets::row_text(ui.painter(), rect, rect.left() + 4.0, &day, widgets::small(), p.text_dim);
+        }
+    }
     let painter = ui.painter();
     let x_of = |k: usize| rect.left() + 9.0 + k as f32 * LANE_W + LANE_W / 2.0;
     let (y0, y1, yc) = (rect.top(), rect.bottom(), rect.center().y);

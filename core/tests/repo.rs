@@ -369,7 +369,7 @@ fn gap_fixes_ff_only_tag_checkout_stash_paths_and_accept_both() {
     must(&dir, &["add", "."]);
     commit(&dir, "ff", 1_700_000_100);
     svc.checkout(&r, "main").unwrap();
-    let ff = MergeOptions { ff_only: true, no_ff: false, squash: false, no_commit: false, message: None };
+    let ff = MergeOptions { ff_only: true, no_ff: false, squash: false, no_commit: false, message: None, strategy: None, strategy_option: None };
     svc.merge_with(&r, "ff", &ff).unwrap();
     assert_eq!(svc.rev_parse(&r, "ff").unwrap(), svc.rev_parse(&r, "HEAD").unwrap());
     svc.new_branch(&r, "diverged", None, true).unwrap();

@@ -149,15 +149,60 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 app.settings.commit_checks = checks.lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
                 app.save_settings();
             }
-            let mut keymap = app.settings.keymap.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("
-");
-            row(ui, &tr("Keymap:"), |ui| {
-                ui.add(egui::TextEdit::multiline(&mut keymap).desired_rows(3).desired_width(ui.available_width() - 160.0).hint_text(tr("action=Ctrl+Key, one per line")));
+            let mut pre = app.settings.pre_commit_hook.clone().unwrap_or_default();
+            let mut post = app.settings.post_commit_hook.clone().unwrap_or_default();
+            row(ui, &tr("Hooks:"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut pre).hint_text(tr("Pre-commit command")).desired_width(200.0));
+                ui.add(egui::TextEdit::singleline(&mut post).hint_text(tr("Post-commit command")).desired_width(200.0));
+                if ui.button(tr("Save Hooks")).clicked() {
+                    app.settings.pre_commit_hook = (!pre.trim().is_empty()).then(|| pre.trim().to_string());
+                    app.settings.post_commit_hook = (!post.trim().is_empty()).then(|| post.trim().to_string());
+                    app.save_settings();
+                }
             });
-            if ui.button(tr("Save Keymap")).clicked() {
-                app.settings.keymap = keymap.lines().filter_map(|l| l.split_once('=')).map(|(a, k)| (a.trim().to_string(), k.trim().to_string())).collect();
-                app.save_settings();
-            }
+            let mut actions = app.settings.custom_actions.iter().map(|(k,v)| format!("{k}={v}")).collect::<Vec<_>>().join("
+");
+            row(ui, &tr("Actions:"), |ui| {
+                ui.add(egui::TextEdit::multiline(&mut actions).desired_rows(3).desired_width(ui.available_width() - 160.0).hint_text(tr("name=command, one per line")));
+                if ui.button(tr("Save Actions")).clicked() {
+                    app.settings.custom_actions = actions.lines().filter_map(|l| l.split_once('=')).map(|(k,v)| (k.trim().to_string(), v.trim().to_string())).collect();
+                    app.save_settings();
+                }
+            });
+            let mut proxy = app.settings.proxy.clone().unwrap_or_default();
+            row(ui, &tr("Proxy:"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut proxy).hint_text("http://host:port").desired_width(ui.available_width() - 86.0).margin(egui::Margin::symmetric(8, 4)));
+                if ui.add_sized([80.0, 26.0], egui::Button::new(tr("Apply"))).clicked() {
+                    app.settings.proxy = (!proxy.trim().is_empty()).then(|| proxy.trim().to_string());
+                    app.service = gitloom_core::service::GitCliService::new(app.settings.git()).with_credential_prompt(app.settings.credential_prompt).with_proxy(app.settings.proxy.clone()).with_ssh_key(app.settings.ssh_key.clone());
+                    app.save_settings();
+                }
+            });
+            let mut ssh_key = app.settings.ssh_key.clone().unwrap_or_default();
+            row(ui, &tr("SSH key:"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut ssh_key).hint_text("~/.ssh/id_ed25519").desired_width(ui.available_width() - 86.0).margin(egui::Margin::symmetric(8, 4)));
+                if ui.add_sized([80.0, 26.0], egui::Button::new(tr("Apply"))).clicked() {
+                    app.settings.ssh_key = (!ssh_key.trim().is_empty()).then(|| ssh_key.trim().to_string());
+                    app.service = gitloom_core::service::GitCliService::new(app.settings.git()).with_credential_prompt(app.settings.credential_prompt).with_proxy(app.settings.proxy.clone()).with_ssh_key(app.settings.ssh_key.clone());
+                    app.save_settings();
+                }
+            });
+            row(ui, &tr("Keymap:"), |ui| {
+                for (action, binding) in app.settings.keymap.iter() {
+                    ui.horizontal(|ui| {
+                        ui.label(action);
+                        ui.label(format!("= {}", binding));
+                        if ui.button(tr("Change")).clicked() {
+                            app.dialogs.push(crate::app::Dialog::KeyRecorder { action: action.clone() });
+                        }
+                    });
+                }
+                for action in ["commit", "push", "fetch", "update", "find"] {
+                    if !app.settings.keymap.contains_key(action) && ui.button(format!("{}: {}", tr("Add"), action)).clicked() {
+                        app.dialogs.push(crate::app::Dialog::KeyRecorder { action: action.to_string() });
+                    }
+                }
+            });
             let mut clone_dir = app.settings.default_clone_dir.clone().unwrap_or_default();
             row(ui, &tr("Clone into:"), |ui| {
                 ui.add(egui::TextEdit::singleline(&mut clone_dir).desired_width(ui.available_width() - 86.0).margin(egui::Margin::symmetric(8, 4)));

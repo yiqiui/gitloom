@@ -141,6 +141,8 @@ pub struct LogState {
     pub show_hash: bool,
     pub show_branches: bool,
     pub preview: bool,
+    /// Show commits grouped by date (GitKraken-style timeline).
+    pub timeline: bool,
     pub list_w: f32,
     /// Height of the commit list and details above the diff preview, as a share of the log.
     pub preview_split: f32,
@@ -170,6 +172,7 @@ impl Default for LogState {
             show_hash: false,
             show_branches: true,
             preview: true,
+            timeline: false,
             list_w: 0.5,
             preview_split: 0.6,
             jump_to: None,
@@ -249,6 +252,8 @@ pub struct DiffPrefs {
     /// 0: off, 1: ignore at end of line, 2: ignore all.
     pub ws: u8,
     pub syntax_highlight: bool,
+    /// Show inline blame annotations in the diff gutter.
+    pub inline_blame: bool,
 }
 
 #[derive(Default)]
@@ -437,10 +442,14 @@ pub enum Dialog {
         detail: Option<String>,
         comments: Option<String>,
         comment: String,
+        review_path: String,
+        review_line: String,
         error: Option<String>,
     },
     FindAction { query: String },
     RemoteRefspecs { name: String, fetch: String, push: String, error: Option<String> },
+    KeyRecorder { action: String },
+    BlameEdit { rev: String, path: String, text: Option<String>, error: Option<String> },
     ApplyPatch { file: std::path::PathBuf, preview: Option<String>, three_way: bool, error: Option<String> },
     MergeOptions {
         branch: String,
@@ -567,6 +576,7 @@ pub enum Msg {
     PrDetail(Result<String, String>),
     PrComments(Result<String, String>),
     PatchPreview(Result<String, String>),
+    BlameFile(Result<String, String>),
     Op(Op, Box<Result<CommandOutput, String>>),
 }
 
@@ -766,7 +776,7 @@ impl GitLoomApp {
         let (sign_off, side_by_side, syntax_highlight) = (settings.sign_off, settings.side_by_side, settings.syntax_highlight);
         let mut app = GitLoomApp {
             ctx: cc.egui_ctx.clone(),
-            service: GitCliService::new(settings.git()).with_credential_prompt(settings.credential_prompt),
+            service: GitCliService::new(settings.git()).with_credential_prompt(settings.credential_prompt).with_proxy(settings.proxy.clone()).with_ssh_key(settings.ssh_key.clone()),
             settings,
             executor,
             rx,
@@ -1372,7 +1382,7 @@ impl GitLoomApp {
 
     pub fn open_pr_detail(&mut self, number: &str) {
         let n = number.to_string();
-        self.dialogs.push(Dialog::PullRequestDetail { number: n.clone(), detail: None, comments: None, comment: String::new(), error: None });
+        self.dialogs.push(Dialog::PullRequestDetail { number: n.clone(), detail: None, comments: None, comment: String::new(), review_path: String::new(), review_line: String::new(), error: None });
         let Some(repo) = self.repo.clone() else { return; };
         let repo2 = repo.clone();
         let n2 = n.clone();
@@ -1384,6 +1394,13 @@ impl GitLoomApp {
         self.dialogs.push(Dialog::ApplyPatch { file: file.clone(), preview: None, three_way: true, error: None });
         let Some(repo) = self.repo.clone() else { return; };
         self.task(0, move |s| s.patch_preview(&repo, &file), |r| Msg::PatchPreview(r.map_err(err)));
+    }
+
+    pub fn open_blame_edit(&mut self, rev: &str, path: &str) {
+        self.dialogs.push(Dialog::BlameEdit { rev: rev.to_string(), path: path.to_string(), text: None, error: None });
+        let Some(repo) = self.repo.clone() else { return; };
+        let (r, p) = (rev.to_string(), path.to_string());
+        self.task(0, move |s| s.show_file_at(&repo, &r, &p), |r| Msg::BlameFile(r.map_err(err)));
     }
 
     /// Loads `commit.template` into an empty commit message box (IDEA-style template prefill).
@@ -2120,6 +2137,16 @@ impl GitLoomApp {
                     if let Dialog::ApplyPatch { preview, error, .. } = d {
                         match &r {
                             Ok(t) => { *preview = Some(t.clone()); }
+                            Err(e) => *error = Some(e.clone()),
+                        }
+                    }
+                }
+            }
+            Msg::BlameFile(r) => {
+                for d in self.dialogs.iter_mut() {
+                    if let Dialog::BlameEdit { text, error, .. } = d {
+                        match &r {
+                            Ok(t) => { *text = Some(t.clone()); }
                             Err(e) => *error = Some(e.clone()),
                         }
                     }

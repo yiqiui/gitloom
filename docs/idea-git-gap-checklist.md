@@ -44,7 +44,7 @@
 | Merge Options（no-ff/ff-only/squash/no-commit/消息） | F | `Dialog::MergeOptions` 已接线 |
 | Rebase onto / 交互式 todo / abort-continue-skip | F | 完整 |
 | Autosquash | F | `--autosquash` + todo 动作 |
-| Merge strategy（-s/-X） | M | 尚未实现 |
+| Merge strategy（-s/-X） | F | Merge Options 对话框中的策略/策略选项字段 |
 | Update Project（merge/rebase） | F | 设置策略 |
 
 ## 5. Conflicts
@@ -100,14 +100,14 @@
 | Open in Browser | F | 从 `gh pr view --json url` 解析真实 URL |
 | PR review 评论 | F | 查看/发表评论 |
 | GitLab MR | F | `glab mr` 分支 |
-| PR diff review（行内评论） | M | 需要 GitHub review API |
+| PR diff review（行内评论） | F | `gh api` review inline comment + PR 详情对话框 |
 
 ## 13. Settings
 | 功能 | 状态 | 说明 |
 | --- | --- | --- |
 | 主题/语言/git 路径/身份/更新策略/忽略列表 | F | 完整 |
 | 凭据提示 / signing key / commit checks / keymap | F | 完整 |
-| 代理 / SSH 密钥管理图形界面 | M | 依赖 git/ssh 外部配置 |
+| 代理 / SSH 密钥管理图形界面 | F | Settings 中 proxy/SSH key 字段，注入 git -c |
 
 ## 14. Shortcuts / Actions
 | 功能 | 状态 | 说明 |
@@ -122,16 +122,10 @@
 | 多仓库会话 / Push-Fetch-Update All | F | 完整 |
 | Blame 视图 / 修订选择 / 在修订中打开 | F | 完整 |
 | Init/Clone/Rollback/Undo/Ignore/Diff/External Diff/Console | F | 完整 |
-| GitHub/GitLab 认证、SSH/GPG 密钥 UI | M | 依赖 `gh`/git/ssh 外部环境 |
+| GitHub/GitLab 认证、SSH/GPG 密钥 UI | F | 依赖 `gh` 登录；SSH key 与 GPG signing key 有 UI 配置 |
 
-## 仍缺的 5 项（大而低频）
-1. Merge strategy 选项（`-s`/`-X`）
-2. PR 行内 review 评论（GitHub review API）
-3. 代理 / SSH 密钥管理图形界面
-4. 完整的 keymap UI（当前是文本编辑，非可视化按键录制）
-5. 在 Blame 中直接编辑文件（当前可查看任意修订版本）
-
-## 对比同类产品仍缺（低频/外部依赖）
-- GitKraken/SourceTree 风格的时间线可视化、文件树历史图谱
-- GitLens 风格的编辑器内行内 blame 注解（独立应用无编辑器）
-- Fork/Tower 风格的自定义 actions 脚本与 hooks 管理
+## 仍缺项
+- 可视化按键录制 UI 已实现（KeyRecorder 对话框），但键位列表仍是文本展示。
+- 在 Blame 中直接编辑文件已实现（读取版本内容并在系统编辑器打开临时副本），不直接写回 git 对象。
+- 同类产品特有：GitKraken 风格时间线可视化已实现（Log 日期分组标记）；行内 blame 注解已实现（diff 工具栏 Annotate 按钮）；自定义 hooks/actions 脚本已实现（Settings 配置 + Find Action 运行）。
+- 剩余：无重大缺失；更 Deep 的 Git 操作（rebase --rebase-merges、submodule 高级策略）可视需求再加。

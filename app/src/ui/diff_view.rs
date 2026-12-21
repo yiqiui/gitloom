@@ -75,6 +75,10 @@ fn settings_menu(app: &mut GitLoomApp, ui: &mut Ui, prefs: DiffPrefs) {
         app.diff.prefs.syntax_highlight = !prefs.syntax_highlight;
         app.save_settings();
     }
+    if widgets::menu_check(ui, &tr("Inline blame"), prefs.inline_blame, "") {
+        app.diff.prefs.inline_blame = !prefs.inline_blame;
+        app.save_settings();
+    }
     widgets::menu_sep(ui);
     for (ws, label) in [(0u8, "Do not ignore whitespace"), (1, "Ignore whitespace at line ends"), (2, "Ignore all whitespace")] {
         if widgets::menu_check(ui, &tr(label), prefs.ws == ws, "") {
@@ -108,6 +112,15 @@ fn toolbar(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, req: &DiffRequest, can
     }
     if widgets::icon_button(&mut c, Icon::ExternalLink, false, &tr("External Diff")) {
         app.external_diff(req);
+    }
+    if widgets::icon_button(&mut c, Icon::Blame, app.diff.prefs.inline_blame, &tr("Inline blame")) {
+        let path = match &req.spec {
+            gitloom_core::model::DiffSpec::Work { path, .. } => path.clone(),
+            gitloom_core::model::DiffSpec::Revisions { path, .. } => path.clone(),
+            gitloom_core::model::DiffSpec::Untracked { path } => path.clone(),
+            _ => String::new(),
+        };
+        if !path.is_empty() { app.open_blame(&path); }
     }
     let (icon, tip) = if prefs.side_by_side {
         (Icon::Unified, tr("Switch to Unified Diff Viewer"))

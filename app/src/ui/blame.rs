@@ -54,6 +54,10 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
                     if widgets::icon_button(ui, Icon::File, false, &tr("Open at Revision")) {
                         blame_open_at_revision(app);
                     }
+                    if widgets::icon_button(ui, Icon::Edit, false, &tr("Edit at Revision")) {
+                        let rev = app.blame.selected.clone().or_else(|| app.blame.rev.clone()).unwrap_or_else(|| app.status.head());
+                        app.open_blame_edit(&rev, &path);
+                    }
                 });
             }
             let body_rect = Rect::from_min_size(pos2(full.left(), bar.bottom()), vec2(full.width(), full.bottom() - bar.bottom()));
