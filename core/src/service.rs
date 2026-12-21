@@ -89,6 +89,7 @@ pub enum RebaseAction {
     Exec,
     Break,
     Label,
+    Autosquash,
 }
 
 impl RebaseAction {
@@ -103,6 +104,7 @@ impl RebaseAction {
             RebaseAction::Exec => "exec",
             RebaseAction::Break => "break",
             RebaseAction::Label => "label",
+            RebaseAction::Autosquash => "autosquash",
         }
     }
 }
@@ -225,6 +227,10 @@ pub trait RepoService: Send + Sync {
     fn diff_names(&self, repo: &Repo, a: &str, b: &str) -> Result<Vec<FileChange>>;
     fn file_diff(&self, repo: &Repo, req: &DiffRequest) -> Result<FileDiff>;
     /// Opens the configured git difftool for one diff target.
+    /// Opens the configured external merge tool for one conflicted file.
+    fn mergetool(&self, repo: &Repo, path: &str) -> Result<CommandOutput>;
+    /// Preview of a patch file (`git apply --stat`).
+    fn patch_preview(&self, repo: &Repo, file: &std::path::Path) -> Result<String>;
     fn difftool(&self, repo: &Repo, spec: &DiffSpec) -> Result<CommandOutput>;
     fn blame(&self, repo: &Repo, path: &str, rev: Option<&str>) -> Result<Vec<BlameLine>>;
     fn history(&self, repo: &Repo, path: &str) -> Result<Vec<HistoryEntry>>;
@@ -546,6 +552,16 @@ impl GitCliService {
         self.ok(&repo.root, &a)
     }
 
+    /// Sets the tracking (upstream) branch of a local branch.
+    pub fn set_upstream(&self, repo: &Repo, branch: &str, upstream: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["branch", "--set-upstream-to", upstream, branch])
+    }
+
+    /// Checks out a branch, rebasing local commits onto it instead of merging.
+    pub fn checkout_with_rebase(&self, repo: &Repo, branch: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["switch", "--rebase", branch])
+    }
+
     pub fn rename_branch(&self, repo: &Repo, old: &str, new: &str) -> Result<CommandOutput> {
         self.ok(&repo.root, &args!["branch", "-m", old, new])
     }
@@ -583,12 +599,8 @@ impl GitCliService {
 
     pub fn fetch(&self, repo: &Repo, all: bool, prune: bool) -> Result<CommandOutput> {
         let mut a = args!["fetch"];
-        if all {
-            a.push("--all".into());
-        }
-        if prune {
-            a.push("--prune".into());
-        }
+        if all { a.push("--all".into()); }
+        if prune { a.push("--prune".into()); a.push("--prune-tags".into()); }
         self.ok(&repo.root, &a)
     }
 
@@ -760,6 +772,17 @@ impl GitCliService {
         }
     }
 
+    /// Sets custom fetch/push refspecs for a remote via git config.
+    pub fn remote_refspecs(&self, repo: &Repo, name: &str, fetch: Option<&str>, push: Option<&str>) -> Result<CommandOutput> {
+        if let Some(f) = fetch.filter(|s| !s.trim().is_empty()) {
+            self.ok(&repo.root, &args!["config", &format!("remote.{name}.fetch"), f])?;
+        }
+        if let Some(p) = push.filter(|s| !s.trim().is_empty()) {
+            self.ok(&repo.root, &args!["config", &format!("remote.{name}.push"), p])?;
+        }
+        Ok(CommandOutput::default())
+    }
+
     pub fn remote_rename(&self, repo: &Repo, old: &str, new: &str) -> Result<CommandOutput> {
         self.ok(&repo.root, &args!["remote", "rename", old, new])
     }
@@ -906,14 +929,32 @@ impl GitCliService {
         }
     }
 
-    /// Lists pull requests via the GitHub CLI (`gh pr list`).
-    pub fn pr_list(&self, repo: &Repo) -> Result<String> {
-        let out = Command::new("gh")
-            .args(["pr", "list", "--json", "number,title,headRefName,state", "--jq", ".[] | [.number,.title,.headRefName,.state] | @tsv"])
+    /// Whether the first remote looks like GitLab, so MRs use `glab` instead of `gh`.
+    fn uses_glab(&self, repo: &Repo) -> bool {
+        if let Ok(out) = self.out(&repo.root, &args!["remote", "-v"]) {
+            for line in out.lines() {
+                if line.contains("gitlab") { return true; }
+            }
+        }
+        false
+    }
+
+    fn cli_run(&self, repo: &Repo, tool: &str, args: &[&str]) -> Result<std::process::Output> {
+        Command::new(tool)
+            .args(args)
             .current_dir(&repo.root)
             .env("GIT_TERMINAL_PROMPT", "0")
             .output()
-            .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
+            .map_err(|e| Error::Invalid(format!("Cannot start {tool}: {e}")))
+    }
+
+    /// Lists pull requests via the GitHub CLI (`gh pr list`).
+    pub fn pr_list(&self, repo: &Repo) -> Result<String> {
+        let out = if self.uses_glab(repo) {
+            self.cli_run(repo, "glab", &["mr", "list"])?
+        } else {
+            self.cli_run(repo, "gh", &["pr", "list", "--json", "number,title,headRefName,state", "--jq", ".[] | [.number,.title,.headRefName,.state] | @tsv"])?
+        };
         if !out.status.success() {
             return Err(Error::Invalid(String::from_utf8_lossy(&out.stderr).trim().to_string()));
         }
@@ -922,12 +963,11 @@ impl GitCliService {
 
     /// Creates a pull request via the GitHub CLI (`gh pr create`).
     pub fn pr_create(&self, repo: &Repo, title: &str, body: &str, base: &str) -> Result<CommandOutput> {
-        let out = Command::new("gh")
-            .args(["pr", "create", "--title", title, "--body", body, "--base", base])
-            .current_dir(&repo.root)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
-            .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
+        let out = if self.uses_glab(repo) {
+            self.cli_run(repo, "glab", &["mr", "create", "--title", title, "--description", body, "--target-branch", base])?
+        } else {
+            self.cli_run(repo, "gh", &["pr", "create", "--title", title, "--body", body, "--base", base])?
+        };
         Ok(CommandOutput {
             cmd: format!("gh pr create --base {base} --title {title}"),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -938,26 +978,52 @@ impl GitCliService {
 
     /// Shows pull request details via the GitHub CLI (`gh pr view`).
     pub fn pr_view(&self, repo: &Repo, number: &str) -> Result<String> {
-        let out = Command::new("gh")
-            .args(["pr", "view", number, "--json", "number,title,author,state,body,url,headRefName,baseRefName"])
-            .current_dir(&repo.root)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
-            .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
+        let out = if self.uses_glab(repo) {
+            self.cli_run(repo, "glab", &["mr", "view", number])?
+        } else {
+            self.cli_run(repo, "gh", &["pr", "view", number, "--json", "number,title,author,state,body,url,headRefName,baseRefName"])?
+        };
         if !out.status.success() {
             return Err(Error::Invalid(String::from_utf8_lossy(&out.stderr).trim().to_string()));
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
+    /// Lists pull request review comments via `gh pr view --comments`.
+    pub fn pr_comments(&self, repo: &Repo, number: &str) -> Result<String> {
+        let out = if self.uses_glab(repo) {
+            self.cli_run(repo, "glab", &["mr", "view", number, "--comments"])?
+        } else {
+            self.cli_run(repo, "gh", &["pr", "view", number, "--comments"])?
+        };
+        if !out.status.success() {
+            return Err(Error::Invalid(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Posts a comment to a pull request via `gh pr comment`.
+    pub fn pr_comment(&self, repo: &Repo, number: &str, body: &str) -> Result<CommandOutput> {
+        let out = if self.uses_glab(repo) {
+            self.cli_run(repo, "glab", &["mr", "comment", number, "--message", body])?
+        } else {
+            self.cli_run(repo, "gh", &["pr", "comment", number, "--body", body])?
+        };
+        Ok(CommandOutput {
+            cmd: format!("gh pr comment {number}"),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: out.status.code().unwrap_or(-1),
+        })
+    }
+
     /// Checks out a pull request via the GitHub CLI (`gh pr checkout`).
     pub fn pr_checkout(&self, repo: &Repo, number: &str) -> Result<CommandOutput> {
-        let out = Command::new("gh")
-            .args(["pr", "checkout", number])
-            .current_dir(&repo.root)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
-            .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
+        let out = if self.uses_glab(repo) {
+            self.cli_run(repo, "glab", &["mr", "checkout", number])?
+        } else {
+            self.cli_run(repo, "gh", &["pr", "checkout", number])?
+        };
         Ok(CommandOutput {
             cmd: format!("gh pr checkout {number}"),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -1138,6 +1204,17 @@ impl RepoService for GitCliService {
             &repo.root,
             &args!["diff", "--name-status", "--find-renames", a, b, "--"],
         )?)
+    }
+
+    /// Opens the configured external merge tool for one conflicted file.
+    fn mergetool(&self, repo: &Repo, path: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["mergetool", "--no-prompt", "--", path])
+    }
+
+    /// Preview of a patch file (`git apply --stat`).
+    fn patch_preview(&self, repo: &Repo, file: &std::path::Path) -> Result<String> {
+        let out = self.out(&repo.root, &args!["apply", "--stat", &file.display().to_string()])?;
+        Ok(out)
     }
 
     /// Opens the configured git difftool for one diff target (IDEA's "External Diff").
@@ -1540,6 +1617,9 @@ impl GitCliService {
         let seq = format!("cp {}", sh_path(&dir.join("todo")));
         let ed = format!("sh {}", sh_path(&script));
         let mut a = args!["rebase", "-i"];
+        if steps.iter().any(|s| matches!(s.action, RebaseAction::Autosquash)) {
+            a.push("--autosquash".into());
+        }
         match base {
             Some(b) => a.push(b.to_string()),
             None => a.push("--root".into()),
