@@ -51,6 +51,9 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
                     if widgets::icon_button(ui, Icon::Diff, false, &tr("Show Diff")) {
                         blame_diff(app);
                     }
+                    if widgets::icon_button(ui, Icon::File, false, &tr("Open at Revision")) {
+                        blame_open_at_revision(app);
+                    }
                 });
             }
             let body_rect = Rect::from_min_size(pos2(full.left(), bar.bottom()), vec2(full.width(), full.bottom() - bar.bottom()));
@@ -161,4 +164,21 @@ fn body(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
                 });
             }
         });
+}
+
+/// Opens the whole file as it looks at the selected blamed revision (or the blame start revision).
+fn blame_open_at_revision(app: &mut GitLoomApp) {
+    let path = app.blame.path.clone();
+    let rev = app.blame.selected.clone().or_else(|| app.blame.rev.clone());
+    let Some(rev) = rev else { return; };
+    let req = gitloom_core::model::DiffRequest::new(gitloom_core::model::DiffSpec::Revisions {
+        a: format!("{rev}^"),
+        b: rev.clone(),
+        path: path.clone(),
+        old_path: None,
+        status: 'M',
+    });
+    let target = crate::app::DiffTarget { name: path, status: 'M', req };
+    let short: String = rev.chars().take(9).collect();
+    app.open_diff_window(short.clone(), tr("At Revision"), short, vec![target], 0);
 }
