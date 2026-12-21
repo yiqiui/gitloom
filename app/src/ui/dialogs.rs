@@ -537,10 +537,41 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             if close || !still_open { /* closed */ }
             else { app.dialogs.push(Dialog::BlameEdit { rev, path, text, error }); }
         }
-        Dialog::KeyRecorder { action } => {
+        Dialog::Shortcuts => {
+            let mut close = false;
+            let still_open = form(ctx, "dlg_shortcuts", tr("Keyboard Shortcuts"), 560.0, |ui| {
+                ui.columns(3, |cols| {
+                    cols[0].strong(tr("Action"));
+                    cols[1].strong(tr("Shortcut"));
+                    cols[2].strong(tr("Change"));
+                });
+                ui.separator();
+                let mut ids: Vec<String> = vec!["commit".into(), "commit_push".into(), "push".into(), "pull".into(),
+                    "fetch".into(), "update".into(), "refresh".into(), "rollback".into(), "diff".into(),
+                    "find".into(), "ops".into()];
+                for (a, _) in app.settings.keymap.iter() { if !ids.contains(a) { ids.push(a.clone()); } }
+                ids.sort();
+                for id in ids {
+                    let binding = app.settings.keymap.get(&id).cloned().unwrap_or_else(|| default_binding(&id));
+                    ui.columns(3, |cols| {
+                        cols[0].label(shortcut_action_name(&id));
+                        cols[1].add(egui::Label::new(egui::RichText::new(binding).monospace()));
+                        if cols[2].button(tr("Change")).clicked() {
+                            app.dialogs.push(crate::app::Dialog::KeyRecorder { action: id.clone(), error: None });
+                        }
+                    });
+                }
+                close = ui.button(tr("Close")).clicked();
+            });
+            if close || !still_open { /* closed */ }
+            else { app.dialogs.push(Dialog::Shortcuts); }
+        }
+        Dialog::KeyRecorder { action, error } => {
+            let p = pal();
             let mut captured = None;
-            let still_open = form(ctx, "dlg_key_recorder", tr("Record Key"), 380.0, |ui| {
+            let still_open = form(ctx, "dlg_key_recorder", tr("Record Key"), 420.0, |ui| {
                 widgets::dim_label(ui, &trf("Press a key combination for {action}", &[("action", &action)]));
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
                 ui.add_space(10.0);
                 if ui.button(tr("Cancel")).clicked() { captured = Some(String::new()); }
             });
@@ -561,11 +592,19 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             });
             if let Some(binding) = captured {
                 if !binding.is_empty() {
-                    app.settings.keymap.insert(action.clone(), binding);
-                    app.save_settings();
+                    let conflict = app.settings.keymap.iter()
+                        .find(|(a, b)| a.as_str() != action.as_str() && b.eq_ignore_ascii_case(&binding))
+                        .map(|(a, _)| a.clone());
+                    if let Some(other) = conflict {
+                        let msg = trf("Shortcut {key} is already used by {action}", &[("key", &binding), ("action", &other)]);
+                        app.dialogs.push(Dialog::KeyRecorder { action, error: Some(msg) });
+                    } else {
+                        app.settings.keymap.insert(action.clone(), binding);
+                        app.save_settings();
+                    }
                 }
             } else if still_open {
-                app.dialogs.push(Dialog::KeyRecorder { action });
+                app.dialogs.push(Dialog::KeyRecorder { action, error });
             }
         }
         Dialog::FindAction { mut query } => {
@@ -961,4 +1000,23 @@ fn _unused(_: Notice, _: Side, _: PushBranch) -> String {
 #[allow(dead_code)]
 fn _unused2() -> bool {
     false
+}
+
+fn default_binding(id: &str) -> String {
+    match id {
+        "commit" => "Ctrl+K", "commit_push" => "Ctrl+Shift+K", "push" => "Ctrl+Shift+K",
+        "pull" => "Ctrl+P", "fetch" => "Ctrl+F", "update" => "Ctrl+T",
+        "refresh" => "Ctrl+Alt+Y", "rollback" => "Ctrl+Alt+Z", "diff" => "Ctrl+D",
+        "find" => "Ctrl+Shift+A", "ops" => "Alt+`", _ => "",
+    }.to_string()
+}
+
+fn shortcut_action_name(id: &str) -> String {
+    match id {
+        "commit" => tr("Commit"), "commit_push" => tr("Commit and Push"), "push" => tr("Push"),
+        "pull" => tr("Pull"), "fetch" => tr("Fetch"), "update" => tr("Update Project"),
+        "refresh" => tr("Refresh"), "rollback" => tr("Rollback"), "diff" => tr("Show Diff"),
+        "find" => tr("Find Action..."), "ops" => tr("Git Operations Popup"),
+        other => other.to_string(),
+    }
 }

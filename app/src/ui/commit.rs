@@ -334,18 +334,36 @@ fn message_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
             });
         });
     });
-    if app.commit.checks_run {
+    // Reanalyze results: a compact, bounded panel under the message header, never overlapping the list.
+    let check_h = if app.commit.checks_run {
         let failed = app.commit.checks.iter().filter(|c| !c.ok).count();
-        let summary = if failed == 0 { tr("Commit checks passed") } else { trf("{n} commit check(s) failed", &[("n", &failed.to_string())]) };
-        widgets::dim_label(ui, &summary);
-        for check in app.commit.checks.iter() {
+        let summary = if failed == 0 {
+            tr("Commit checks passed")
+        } else {
+            trf("{n} commit check(s) failed", &[("n", &failed.to_string())])
+        };
+        let panel = Rect::from_min_size(
+            pos2(c.cursor().min.x, c.cursor().min.y),
+            vec2(c.available_width(), 62.0),
+        );
+        c.painter().rect_filled(panel, 4.0, p.field_bg);
+        widgets::outline(c.painter(), panel, p.field_border);
+        // Draw with explicit Y coordinates: widgets::row_text always centers on the clip rect
+        // and would overlap every line when used in a loop.
+        let painter = c.painter().with_clip_rect(panel);
+        widgets::text(&painter, pos2(panel.left() + 8.0, panel.top() + 11.0), egui::Align2::LEFT_CENTER, &summary, widgets::small(), if failed == 0 { p.success } else { p.error });
+        let mut y = panel.top() + 27.0;
+        for check in app.commit.checks.iter().take(2) {
             let color = if check.ok { p.success } else { p.error };
             let icon = if check.ok { "✓" } else { "✗" };
-            widgets::dim_label(ui, &format!("{} {}", icon, check.message));
-            let _ = color;
+            widgets::text(&painter, pos2(panel.left() + 8.0, y), egui::Align2::LEFT_CENTER, &format!("{} {}", icon, check.message), widgets::small(), color);
+            y += 15.0;
         }
-    }
-    let reserved = if app.commit.author.is_some() { 132.0 } else { 96.0 };
+        0.0
+    } else {
+        0.0
+    };
+    let reserved = if app.commit.author.is_some() { 132.0 } else { 96.0 } + check_h;
     let h = (c.available_rect_before_wrap().height() - reserved).max(48.0);
     let resp = c.add_sized(
         [c.available_width(), h],

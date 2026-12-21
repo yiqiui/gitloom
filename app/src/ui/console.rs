@@ -36,7 +36,7 @@ pub fn show(app: &mut GitLoomApp, ui: &mut Ui) {
     let lines = app.console.clone();
     let wrap = app.console_wrap;
     if lines.is_empty() {
-        widgets::empty_hint(ui, rect, "");
+        widgets::empty_hint(ui, rect, &tr("No commands yet. Git operations will appear here as they run."));
         return;
     }
     let _area = egui::ScrollArea::vertical()
