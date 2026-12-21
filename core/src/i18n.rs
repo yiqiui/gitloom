@@ -551,6 +551,8 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("Keymap:", "键位："),
     ("action=Ctrl+Key, one per line", "action=Ctrl+Key，每行一项"),
     ("Save Keymap", "保存键位"),
+    ("Strategy (-s):", "策略（-s）："),
+    ("Strategy option (-X):", "策略选项（-X）："),
 ];
 
 pub fn tr(key: &str) -> String {

@@ -607,6 +607,8 @@ impl GitLoomApp {
     pub fn merge_options_dialog(&mut self, branch: &str) {
         self.dialogs.push(Dialog::MergeOptions {
             branch: branch.to_string(),
+            strategy: String::new(),
+            strategy_option: String::new(),
             ff_only: false,
             no_ff: false,
             squash: false,
@@ -624,6 +626,8 @@ impl GitLoomApp {
         squash: bool,
         no_commit: bool,
         message: &str,
+        strategy: &str,
+        strategy_option: &str,
     ) -> Result<(), String> {
         let b = branch.trim().to_string();
         if b.is_empty() { return Err(tr("Enter the branch to merge")); }
@@ -631,6 +635,8 @@ impl GitLoomApp {
         let o = gitloom_core::service::MergeOptions {
             ff_only, no_ff, squash, no_commit,
             message: (!m.is_empty()).then(|| m.to_string()),
+            strategy: (!strategy.trim().is_empty()).then(|| strategy.trim().to_string()),
+            strategy_option: (!strategy_option.trim().is_empty()).then(|| strategy_option.trim().to_string()),
         };
         self.run_op(Op::Merge, move |svc, repo| svc.merge_with(&repo, &b, &o));
         Ok(())

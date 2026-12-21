@@ -444,6 +444,8 @@ pub enum Dialog {
     ApplyPatch { file: std::path::PathBuf, preview: Option<String>, three_way: bool, error: Option<String> },
     MergeOptions {
         branch: String,
+        strategy: String,
+        strategy_option: String,
         ff_only: bool,
         no_ff: bool,
         squash: bool,
