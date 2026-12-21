@@ -260,6 +260,9 @@ pub struct DiffPrefs {
 pub struct DiffState {
     pub cache: HashMap<DiffRequest, FileDiff>,
     pub loading: HashSet<DiffRequest>,
+    /// Per-file blame data for GitLens-style inline annotations.
+    pub blame: HashMap<String, Vec<BlameLine>>,
+    pub blame_loading: HashSet<String>,
     pub prefs: DiffPrefs,
     /// `Some(1)` jumps to the next change, `Some(-1)` to the previous one.
     pub jump: Option<i32>,
@@ -559,6 +562,7 @@ pub enum Msg {
     PendingMsg(Result<Option<String>, String>),
     CommitFiles(String, Result<Vec<FileChange>, String>),
     Diff(DiffRequest, Box<Result<FileDiff, String>>),
+    DiffBlame(String, Box<Result<Vec<BlameLine>, String>>),
     History(String, Box<Result<Vec<HistoryEntry>, String>>),
     Blame(String, Box<Result<Vec<BlameLine>, String>>),
     StashFiles(usize, Box<Result<Vec<FileChange>, String>>),
@@ -773,7 +777,7 @@ impl GitLoomApp {
         // Results wake the UI thread; while nothing happens the event loop sleeps.
         let ui_ctx = cc.egui_ctx.clone();
         let (executor, rx) = Executor::channel(move || ui_ctx.request_repaint());
-        let (sign_off, side_by_side, syntax_highlight) = (settings.sign_off, settings.side_by_side, settings.syntax_highlight);
+        let (sign_off, side_by_side, syntax_highlight, inline_blame) = (settings.sign_off, settings.side_by_side, settings.syntax_highlight, settings.inline_blame);
         let mut app = GitLoomApp {
             ctx: cc.egui_ctx.clone(),
             service: GitCliService::new(settings.git()).with_credential_prompt(settings.credential_prompt).with_proxy(settings.proxy.clone()).with_ssh_key(settings.ssh_key.clone()),
@@ -816,6 +820,7 @@ impl GitLoomApp {
         app.diff.prefs.side_by_side = side_by_side;
         app.diff.prefs.inline = true;
         app.diff.prefs.syntax_highlight = syntax_highlight;
+        app.diff.prefs.inline_blame = inline_blame;
         app.commit.signoff = sign_off;
         app.read_dev_env();
         i18n::set_lang(app.settings.lang);
@@ -1138,6 +1143,7 @@ impl GitLoomApp {
     pub fn save_settings(&mut self) {
         self.settings.side_by_side = self.diff.prefs.side_by_side;
         self.settings.syntax_highlight = self.diff.prefs.syntax_highlight;
+        self.settings.inline_blame = self.diff.prefs.inline_blame;
         self.settings.changelists = self.commit.changelists.clone();
         self.settings.file_changelists = self.commit.file_cl.clone();
         self.settings.sign_off = self.commit.signoff;
@@ -1631,6 +1637,24 @@ impl GitLoomApp {
         );
     }
 
+    /// Loads per-line blame data for a diff target so the viewer can show inline annotations.
+    pub fn request_diff_blame(&mut self, req: &DiffRequest) {
+        let path = match &req.spec {
+            gitloom_core::model::DiffSpec::Work { path, .. } => path.clone(),
+            gitloom_core::model::DiffSpec::Untracked { path } => path.clone(),
+            gitloom_core::model::DiffSpec::Revisions { path, .. } => path.clone(),
+            _ => return,
+        };
+        if path.is_empty() || self.diff.blame.contains_key(&path) || self.diff.blame_loading.contains(&path) {
+            return;
+        }
+        let Some(repo) = self.repo.clone() else { return; };
+        self.diff.blame_loading.insert(path.clone());
+        let p = path.clone();
+        let key = path.clone();
+        self.task(0, move |s| s.blame(&repo, &p, None), move |r| Msg::DiffBlame(key, Box::new(r.map_err(err))));
+    }
+
     pub fn request_diff(&mut self, req: DiffRequest) {
         if self.diff.cache.contains_key(&req) || self.diff.loading.contains(&req) {
             return;
@@ -1639,6 +1663,7 @@ impl GitLoomApp {
             return;
         };
         self.diff.loading.insert(req.clone());
+        self.request_diff_blame(&req);
         let key = req.clone();
         self.task(
             0,
@@ -2021,6 +2046,10 @@ impl GitLoomApp {
                     }
                     Err(e) => self.notify(Notice::Error, e, None),
                 }
+            }
+            Msg::DiffBlame(path, r) => {
+                self.diff.blame_loading.remove(&path);
+                if let Ok(lines) = *r { self.diff.blame.insert(path, lines); }
             }
             Msg::Diff(req, r) => {
                 self.diff.loading.remove(&req);

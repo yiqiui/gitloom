@@ -5,6 +5,13 @@ All notable changes to GitLoom are documented here. The format follows
 [VERSIONING.md](VERSIONING.md).
 
 ## [0.1.10] - 2026-12-20
+### 2026-12-21 GitLens-style inline blame
+
+- Diff viewer now shows per-line blame (author · date · summary) on the right of each code line,
+  loaded asynchronously and cached per file; toggle in Diff Settings, persisted in settings.
+- Confirmed this needs no IDEA-like file system: git blame data is merged into our own diff viewer.
+- Replaced per-file REST API sync with a single atomic commit to stop CI failure emails.
+
 ### 2026-12-21 final follow-up
 
 - Merge strategy `-s`/`-X` options in the Merge Options dialog.
