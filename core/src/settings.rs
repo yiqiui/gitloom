@@ -56,6 +56,15 @@ pub struct Settings {
     pub commit_checks: Vec<String>,
     /// Custom key bindings: action id -> key name (e.g. "Ctrl+K").
     pub keymap: std::collections::HashMap<String, String>,
+    /// HTTP(S) proxy URL passed to git.
+    pub proxy: Option<String>,
+    /// SSH private key passed via `core.sshCommand`.
+    pub ssh_key: Option<String>,
+    /// Custom action scripts: name -> command line.
+    pub custom_actions: std::collections::HashMap<String, String>,
+    /// Hook scripts run before/after commit.
+    pub pre_commit_hook: Option<String>,
+    pub post_commit_hook: Option<String>,
     /// IDEA's staging area: show staged and unstaged changes as separate groups.
     pub staging_area: bool,
     /// Branches pinned to the top of the Branches popup.
@@ -90,6 +99,11 @@ impl Default for Settings {
             commit_messages: Vec::new(),
             commit_checks: Vec::new(),
             keymap: std::collections::HashMap::new(),
+            proxy: None,
+            ssh_key: None,
+            custom_actions: std::collections::HashMap::new(),
+            pre_commit_hook: None,
+            post_commit_hook: None,
             staging_area: true,
             favorite_branches: Vec::new(),
             side_by_side: true,

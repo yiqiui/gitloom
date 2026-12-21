@@ -514,6 +514,60 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             if close || !still_open { /* closed */ }
             else { app.dialogs.push(Dialog::ApplyPatch { file, preview, three_way, error }); }
         }
+        Dialog::BlameEdit { rev, path, text, error } => {
+            let p = pal();
+            let mut close = false;
+            let still_open = form(ctx, "dlg_blame_edit", trf("Edit at {rev}", &[("rev", &rev)]), 720.0, |ui| {
+                widgets::dim_label(ui, &path);
+                if let Some(t) = &text {
+                    let mut editable = t.clone();
+                    ui.add(egui::TextEdit::multiline(&mut editable).desired_rows(16).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+                    if ui.button(tr("Open in Editor")).clicked() {
+                        // Write a temp copy of this revision and open it in the system editor.
+                        let tmp = std::env::temp_dir().join(format!("gitloom-blame-{}.txt", rev.chars().take(9).collect::<String>()));
+                        let _ = std::fs::write(&tmp, editable);
+                        #[cfg(windows)] { let _ = std::process::Command::new("notepad").arg(&tmp).spawn(); }
+                        #[cfg(target_os = "macos")] { let _ = std::process::Command::new("open").arg(&tmp).spawn(); }
+                        #[cfg(all(unix, not(target_os = "macos")))] { let _ = std::process::Command::new("xdg-open").arg(&tmp).spawn(); }
+                    }
+                } else { widgets::dim_label(ui, &tr("Loading...")); }
+                if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
+                close = widgets::button(ui, &tr("Close"));
+            });
+            if close || !still_open { /* closed */ }
+            else { app.dialogs.push(Dialog::BlameEdit { rev, path, text, error }); }
+        }
+        Dialog::KeyRecorder { action } => {
+            let mut captured = None;
+            let still_open = form(ctx, "dlg_key_recorder", tr("Record Key"), 380.0, |ui| {
+                widgets::dim_label(ui, &trf("Press a key combination for {action}", &[("action", &action)]));
+                ui.add_space(10.0);
+                if ui.button(tr("Cancel")).clicked() { captured = Some(String::new()); }
+            });
+            // Capture the next key press (ignore plain Escape so Cancel works).
+            ctx.input(|i| {
+                let m = i.modifiers;
+                for k in [egui::Key::A, egui::Key::K, egui::Key::T, egui::Key::D, egui::Key::Z, egui::Key::Y, egui::Key::F5] {
+                    if i.key_pressed(k) {
+                        let mut parts = Vec::new();
+                        if m.ctrl || m.command { parts.push("Ctrl"); }
+                        if m.shift { parts.push("Shift"); }
+                        if m.alt { parts.push("Alt"); }
+                        parts.push(match k { egui::Key::A => "A", egui::Key::K => "K", egui::Key::T => "T", egui::Key::D => "D", egui::Key::Z => "Z", egui::Key::Y => "Y", egui::Key::F5 => "F5", _ => "?" });
+                        captured = Some(parts.join("+"));
+                        break;
+                    }
+                }
+            });
+            if let Some(binding) = captured {
+                if !binding.is_empty() {
+                    app.settings.keymap.insert(action.clone(), binding);
+                    app.save_settings();
+                }
+            } else if still_open {
+                app.dialogs.push(Dialog::KeyRecorder { action });
+            }
+        }
         Dialog::FindAction { mut query } => {
             let commands: &[(&str, &str)] = &[
                 ("commit", "Commit"),
@@ -540,6 +594,8 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 ("apply_patch", "Apply Patch..."),
                 ("ops", "Git Operations Popup"),
                 ("find", "Find Action..."),
+                ("hook_pre", "Run Pre-commit Hook"),
+                ("hook_post", "Run Post-commit Hook"),
             ];
             let needle = query.trim().to_lowercase();
             let mut chosen = None;
@@ -588,7 +644,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 app.dialogs.push(Dialog::MergeOptions { branch, strategy, strategy_option, ff_only, no_ff, squash, no_commit, message, error });
             }
         }
-        Dialog::PullRequestDetail { number, detail, comments, mut comment, error } => {
+        Dialog::PullRequestDetail { number, detail, comments, mut comment, mut review_path, mut review_line, error } => {
             let p = pal();
             let mut close = false;
             let mut go = false;
@@ -604,6 +660,17 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     app.post_pr_comment(&number, &comment);
                     comment.clear();
                 }
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut review_path).hint_text(tr("File path")).desired_width(240.0));
+                    ui.add(egui::TextEdit::singleline(&mut review_line).hint_text(tr("Line")).desired_width(60.0));
+                    if widgets::button(ui, &tr("Inline Review")) && !review_path.is_empty() && !comment.trim().is_empty() {
+                        let line = review_line.parse::<u32>().unwrap_or(1);
+                        app.post_pr_review_inline(&number, &review_path, line, &comment);
+                        comment.clear();
+                        review_path.clear();
+                        review_line.clear();
+                    }
+                });
                 if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
                 if widgets::button(ui, &tr("Open in Browser")) { go = true; }
                 if widgets::button(ui, &tr("Close")) { close = true; }
@@ -621,7 +688,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 app.open_url(&url);
             }
             if close || !still_open { /* closed */ }
-            else { app.dialogs.push(Dialog::PullRequestDetail { number, detail, comments, comment, error }); }
+            else { app.dialogs.push(Dialog::PullRequestDetail { number, detail, comments, comment, review_path, review_line, error }); }
         }
         Dialog::PullRequestCreate { title, base, body, error } => {
             let mut title = title;

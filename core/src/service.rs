@@ -21,6 +21,8 @@ pub struct GitCliService {
     pub git: String,
     /// Whether to allow git to prompt for HTTPS credentials (off by default for automation).
     pub credential_prompt: bool,
+    pub proxy: Option<String>,
+    pub ssh_key: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -236,6 +238,7 @@ pub trait RepoService: Send + Sync {
     /// Preview of a patch file (`git apply --stat`).
     fn patch_preview(&self, repo: &Repo, file: &std::path::Path) -> Result<String>;
     fn difftool(&self, repo: &Repo, spec: &DiffSpec) -> Result<CommandOutput>;
+    fn show_file_at(&self, repo: &Repo, rev: &str, path: &str) -> Result<String>;
     fn blame(&self, repo: &Repo, path: &str, rev: Option<&str>) -> Result<Vec<BlameLine>>;
     fn history(&self, repo: &Repo, path: &str) -> Result<Vec<HistoryEntry>>;
     fn rev_parse(&self, repo: &Repo, rev: &str) -> Result<String>;
@@ -247,11 +250,21 @@ pub trait RepoService: Send + Sync {
 
 impl GitCliService {
     pub fn new(git: impl Into<String>) -> Self {
-        GitCliService { git: git.into(), credential_prompt: false }
+        GitCliService { git: git.into(), credential_prompt: false, proxy: None, ssh_key: None }
     }
 
     pub fn with_credential_prompt(mut self, enabled: bool) -> Self {
         self.credential_prompt = enabled;
+        self
+    }
+
+    pub fn with_proxy(mut self, proxy: Option<String>) -> Self {
+        self.proxy = proxy;
+        self
+    }
+
+    pub fn with_ssh_key(mut self, key: Option<String>) -> Self {
+        self.ssh_key = key;
         self
     }
 
@@ -271,6 +284,14 @@ impl GitCliService {
         if !self.credential_prompt {
             cmd.env("GIT_TERMINAL_PROMPT", "0");
         }
+        if let Some(p) = &self.proxy {
+            if !p.trim().is_empty() { cmd.arg("-c").arg(format!("http.proxy={}", p.trim())); }
+        }
+        if let Some(k) = &self.ssh_key {
+            if !k.trim().is_empty() {
+                cmd.arg("-c").arg(format!("core.sshCommand=ssh -i {}", k.trim()));
+            }
+        }
         for (k, v) in envs {
             cmd.env(k, v);
         }
@@ -285,6 +306,29 @@ impl GitCliService {
         Ok(Raw {
             stdout: out.stdout,
             stderr: out.stderr,
+            code: out.status.code().unwrap_or(-1),
+        })
+    }
+
+    /// Runs an arbitrary user-configured script/command in the repository directory.
+    pub fn run_script(&self, repo: &Repo, command: &str) -> Result<CommandOutput> {
+        #[cfg(windows)]
+        let out = Command::new("cmd").arg("/C").arg(command)
+            .current_dir(&repo.root)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .map_err(|e| Error::Invalid(format!("Cannot run script: {e}")))?;
+        #[cfg(not(windows))]
+        let out = Command::new("sh")
+            .arg("-c").arg(command)
+            .current_dir(&repo.root)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .map_err(|e| Error::Invalid(format!("Cannot run script: {e}")))?;
+        Ok(CommandOutput {
+            cmd: command.to_string(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             code: out.status.code().unwrap_or(-1),
         })
     }
@@ -1006,6 +1050,49 @@ impl GitCliService {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
+    /// Posts an inline review comment on a specific file/line via the GitHub API.
+    pub fn pr_review_inline(&self, repo: &Repo, number: &str, path: &str, line: u32, body: &str) -> Result<CommandOutput> {
+        let esc = |v: &str| v.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+        let head = self.pr_head_sha(repo, number)?;
+        let payload = format!(
+            "{{\"body\":\"{}\",\"commit_id\":\"{}\",\"path\":\"{}\",\"line\":{},\"side\":\"RIGHT\",\"event\":\"COMMENT\"}}",
+            esc(body), esc(&head), esc(path), line
+        );
+        let out = Command::new("gh")
+            .args(["api", "--method", "POST", "-H", "Accept: application/vnd.github+json",
+                   &format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments"), "--input", "-"])
+            .current_dir(&repo.root)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
+        let mut child = out;
+        use std::io::Write;
+        if let Some(stdin) = child.stdin.as_mut() { let _ = stdin.write_all(payload.as_bytes()); }
+        let o = child.wait_with_output().map_err(|e| Error::Invalid(e.to_string()))?;
+        Ok(CommandOutput {
+            cmd: format!("gh api pulls/{number}/comments"),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+            code: o.status.code().unwrap_or(-1),
+        })
+    }
+
+    fn pr_head_sha(&self, repo: &Repo, number: &str) -> Result<String> {
+        let out = self.out(&repo.root, &args!["config", "--get", "remote.origin.url"])?;
+        let _ = out;
+        // Ask gh for the head SHA of the PR.
+        let o = Command::new("gh")
+            .args(["pr", "view", number, "--json", "headRefOid", "--jq", ".headRefOid"])
+            .current_dir(&repo.root)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
+        Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+    }
+
     /// Posts a comment to a pull request via `gh pr comment`.
     pub fn pr_comment(&self, repo: &Repo, number: &str, body: &str) -> Result<CommandOutput> {
         let out = if self.uses_glab(repo) {
@@ -1242,6 +1329,11 @@ impl RepoService for GitCliService {
         }
         // difftool exits non-zero when the user closes it with differences left.
         self.run_in(&repo.root, &a)
+    }
+
+    /// Reads a file at a given revision (`git show rev:path`).
+    fn show_file_at(&self, repo: &Repo, rev: &str, path: &str) -> Result<String> {
+        self.out(&repo.root, &args!["show", &format!("{rev}:{path}")])
     }
 
     fn blame(&self, repo: &Repo, path: &str, rev: Option<&str>) -> Result<Vec<BlameLine>> {
