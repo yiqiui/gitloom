@@ -319,7 +319,7 @@ fn view_menu(app: &mut GitLoomApp, ui: &mut Ui) {
 fn help_menu(app: &mut GitLoomApp, ui: &mut Ui) {
     widgets::menu_start(ui);
     if widgets::menu_item(ui, &tr("Keyboard Shortcuts"), "", true) {
-        app.show_error(tr("Keyboard Shortcuts"), shortcuts_text());
+        app.dialogs.push(Dialog::Shortcuts);
     }
     if widgets::menu_item(ui, &tr("About GitLoom"), "", true) {
         app.dialogs.push(Dialog::About);

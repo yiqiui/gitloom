@@ -248,7 +248,8 @@ impl GitLoomApp {
             checks.push(CommitCheck { ok: true, message: tr("No unresolved conflicts") });
         }
         for c in self.settings.commit_checks.clone() {
-            checks.push(CommitCheck { ok: true, message: c });
+            // These are user-defined reminders, not executed commands; show them as notes.
+            checks.push(CommitCheck { ok: true, message: format!("{}: {}", tr("Note"), c) });
         }
         self.commit.checks = checks;
         self.commit.checks_run = true;
@@ -1396,19 +1397,40 @@ impl GitLoomApp {
 
     // ---- keyboard ---------------------------------------------------------
 
-    fn key_bound(&self, action: &str, key: Key, ctrl: bool, shift: bool, alt: bool) -> bool {
-        let Some(binding) = self.settings.keymap.get(action) else { return false; };
+    /// Parses a binding string like "Ctrl+Shift+K" into (Key, ctrl, shift, alt).
+    fn parse_binding(binding: &str) -> Option<(Key, bool, bool, bool)> {
         let parts: Vec<&str> = binding.split('+').map(str::trim).collect();
-        let k = parts.last().copied().unwrap_or("");
-        let matches_key = match k.to_lowercase().as_str() {
-            "k" => key == Key::K, "t" => key == Key::T, "d" => key == Key::D,
-            "a" => key == Key::A, "z" => key == Key::Z, "y" => key == Key::Y,
-            "f5" => key == Key::F5, _ => false,
+        let name = parts.last()?.to_lowercase();
+        let key = match name.as_str() {
+            "a" => Key::A, "b" => Key::B, "c" => Key::C, "d" => Key::D, "e" => Key::E,
+            "f" => Key::F, "g" => Key::G, "h" => Key::H, "i" => Key::I, "j" => Key::J,
+            "k" => Key::K, "l" => Key::L, "m" => Key::M, "n" => Key::N, "o" => Key::O,
+            "p" => Key::P, "q" => Key::Q, "r" => Key::R, "s" => Key::S, "t" => Key::T,
+            "u" => Key::U, "v" => Key::V, "w" => Key::W, "x" => Key::X, "y" => Key::Y,
+            "z" => Key::Z, "enter" => Key::Enter, "escape" => Key::Escape, "space" => Key::Space,
+            "f1" => Key::F1, "f2" => Key::F2, "f3" => Key::F3, "f4" => Key::F4,
+            "f5" => Key::F5, "f6" => Key::F6, "f7" => Key::F7, "f8" => Key::F8,
+            "f9" => Key::F9, "f10" => Key::F10, "f11" => Key::F11, "f12" => Key::F12,
+            "backtick" => Key::Backtick, "tab" => Key::Tab,
+            _ => return None,
         };
-        matches_key
-            && parts.iter().any(|p| p.eq_ignore_ascii_case("ctrl")) == ctrl
-            && parts.iter().any(|p| p.eq_ignore_ascii_case("shift")) == shift
-            && parts.iter().any(|p| p.eq_ignore_ascii_case("alt")) == alt
+        Some((
+            key,
+            parts.iter().any(|p| p.eq_ignore_ascii_case("ctrl") || p.eq_ignore_ascii_case("cmd")),
+            parts.iter().any(|p| p.eq_ignore_ascii_case("shift")),
+            parts.iter().any(|p| p.eq_ignore_ascii_case("alt")),
+        ))
+    }
+
+    /// Returns true if the user just pressed the configured binding for `action`.
+    fn keymap_hit(&self, i: &egui::InputState, action: &str) -> bool {
+        let Some(binding) = self.settings.keymap.get(action) else { return false; };
+        let Some((key, ctrl, shift, alt)) = Self::parse_binding(binding) else { return false; };
+        let m = i.modifiers;
+        i.key_pressed(key)
+            && (m.ctrl || m.command) == ctrl
+            && m.shift == shift
+            && m.alt == alt
     }
 
     pub fn handle_input(&mut self, ctx: &Context) {
@@ -1430,7 +1452,7 @@ impl GitLoomApp {
             let m: Modifiers = i.modifiers;
             let ctrl = m.ctrl || m.command;
             let key = |k: Key| i.key_pressed(k);
-            // IDEA's Ctrl+K opens the Commit tool window; Ctrl+Enter there commits.
+            // Defaults; keymap overrides are applied after the closure.
             commit = key(Key::K) && ctrl && !m.shift;
             commit_now = key(Key::Enter) && ctrl && self.tab == ToolTab::Commit;
             push = key(Key::K) && ctrl && m.shift;
@@ -1450,14 +1472,27 @@ impl GitLoomApp {
                 }
             }
         });
-        custom_commit = self.key_bound("commit", Key::K, true, false, false);
-        custom_push = self.key_bound("push", Key::K, true, true, false);
+        // Apply persisted keymap: for each action with a custom binding, suppress the default
+        // and fire only when the configured combination is pressed.
+        let bound = |name: &str| ctx.input(|i| self.keymap_hit(i, name));
+        let mut fetch_hit = false;
+        if self.settings.keymap.contains_key("commit") { commit = bound("commit"); }
+        if self.settings.keymap.contains_key("push") { push = bound("push"); }
+        if self.settings.keymap.contains_key("fetch") && bound("fetch") { fetch_hit = true; }
+        if self.settings.keymap.contains_key("update") { update = bound("update"); }
+        if self.settings.keymap.contains_key("find") { find = bound("find"); }
+        if self.settings.keymap.contains_key("rollback") { rollback = bound("rollback"); }
+        if self.settings.keymap.contains_key("diff") { diff = bound("diff"); }
+        if self.settings.keymap.contains_key("refresh") { refresh = bound("refresh"); }
+        custom_commit = false;
+        custom_push = false;
         if let Some(tab) = tab {
             self.select_tool(ctx, tab);
         }
         if self.repo.is_none() {
             return;
         }
+        if fetch_hit { self.fetch(); }
         if find {
             self.open_find_action();
         }

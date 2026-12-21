@@ -5,6 +5,16 @@ All notable changes to GitLoom are documented here. The format follows
 [VERSIONING.md](VERSIONING.md).
 
 ## [0.1.10] - 2026-12-20
+### 2026-12-21 UX fix round
+
+- Fixed commit-check panel text overlap (explicit Y coordinates) and double-reserved height.
+- Rewrote Settings dialog: grouped sections (Appearance/Git/Commit/Hooks & Actions/Network/Keymap/Clone),
+  unique labels, right-aligned buttons, resizable window, Chinese action names, honest "Commit notes" naming.
+- Console empty state now shows guidance.
+- Shortcuts dialog is now a real table with per-action rebind buttons; recorded bindings are
+  actually applied to all major actions; conflict detection prevents duplicate shortcuts.
+- Keymap recorder accepts a broad set of keys, not a fixed whitelist.
+
 ### 2026-12-21 GitLens-style inline blame
 
 - Diff viewer now shows per-line blame (author · date · summary) on the right of each code line,

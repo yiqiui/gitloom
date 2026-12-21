@@ -451,7 +451,8 @@ pub enum Dialog {
     },
     FindAction { query: String },
     RemoteRefspecs { name: String, fetch: String, push: String, error: Option<String> },
-    KeyRecorder { action: String },
+    KeyRecorder { action: String, error: Option<String> },
+    Shortcuts,
     BlameEdit { rev: String, path: String, text: Option<String>, error: Option<String> },
     ApplyPatch { file: std::path::PathBuf, preview: Option<String>, three_way: bool, error: Option<String> },
     MergeOptions {
@@ -938,6 +939,7 @@ impl GitLoomApp {
         let (name, arg) = step.split_once(':').unwrap_or((step.as_str(), ""));
         self.dev_do_at = self.time + 2.0;
         match name {
+            "reanalyze" => self.reanalyze_commit(),
             "stageall" => self.commit.checked.retain(|_, on| {
                 *on = true;
                 true
