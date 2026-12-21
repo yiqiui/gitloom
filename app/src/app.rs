@@ -133,6 +133,8 @@ pub struct LogState {
     pub loading: bool,
     pub exhausted: bool,
     pub selected: Option<usize>,
+    /// Ctrl/Shift-clicked commits for multi-select comparison.
+    pub multi: HashSet<usize>,
     pub files: HashMap<String, Vec<FileChange>>,
     pub loading_files: HashSet<String>,
     pub on_head: HashSet<String>,
@@ -161,6 +163,7 @@ impl Default for LogState {
             loading: false,
             exhausted: false,
             selected: None,
+            multi: HashSet::new(),
             files: HashMap::new(),
             loading_files: HashSet::new(),
             on_head: HashSet::new(),
@@ -429,7 +432,25 @@ pub enum Dialog {
     },
     PullRequests { list: Option<String>, number: String, error: Option<String> },
     PullRequestCreate { title: String, base: String, body: String, error: Option<String> },
-    PullRequestDetail { number: String, detail: Option<String>, error: Option<String> },
+    PullRequestDetail {
+        number: String,
+        detail: Option<String>,
+        comments: Option<String>,
+        comment: String,
+        error: Option<String>,
+    },
+    FindAction { query: String },
+    RemoteRefspecs { name: String, fetch: String, push: String, error: Option<String> },
+    ApplyPatch { file: std::path::PathBuf, preview: Option<String>, three_way: bool, error: Option<String> },
+    MergeOptions {
+        branch: String,
+        ff_only: bool,
+        no_ff: bool,
+        squash: bool,
+        no_commit: bool,
+        message: String,
+        error: Option<String>,
+    },
     /// Full interactive rebase todo editor: reorder, insert, change actions.
     RebaseTodo { steps: Vec<gitloom_core::service::RebaseStep>, base: String, error: Option<String> },
     Submodules { list: Vec<gitloom_core::service::Submodule>, error: Option<String> },
@@ -542,6 +563,8 @@ pub enum Msg {
     PrList(Result<String, String>),
     Submodules(Result<Vec<gitloom_core::service::Submodule>, String>),
     PrDetail(Result<String, String>),
+    PrComments(Result<String, String>),
+    PatchPreview(Result<String, String>),
     Op(Op, Box<Result<CommandOutput, String>>),
 }
 
@@ -1103,6 +1126,8 @@ impl GitLoomApp {
     pub fn save_settings(&mut self) {
         self.settings.side_by_side = self.diff.prefs.side_by_side;
         self.settings.syntax_highlight = self.diff.prefs.syntax_highlight;
+        self.settings.changelists = self.commit.changelists.clone();
+        self.settings.file_changelists = self.commit.file_cl.clone();
         self.settings.sign_off = self.commit.signoff;
         self.settings.open_repos = self
             .sessions
@@ -1345,9 +1370,18 @@ impl GitLoomApp {
 
     pub fn open_pr_detail(&mut self, number: &str) {
         let n = number.to_string();
-        self.dialogs.push(Dialog::PullRequestDetail { number: n.clone(), detail: None, error: None });
+        self.dialogs.push(Dialog::PullRequestDetail { number: n.clone(), detail: None, comments: None, comment: String::new(), error: None });
         let Some(repo) = self.repo.clone() else { return; };
+        let repo2 = repo.clone();
+        let n2 = n.clone();
         self.task(0, move |s| s.pr_view(&repo, &n), |r| Msg::PrDetail(r.map_err(err)));
+        self.task(0, move |s| s.pr_comments(&repo2, &n2), |r| Msg::PrComments(r.map_err(err)));
+    }
+
+    pub fn open_apply_patch_dialog(&mut self, file: std::path::PathBuf) {
+        self.dialogs.push(Dialog::ApplyPatch { file: file.clone(), preview: None, three_way: true, error: None });
+        let Some(repo) = self.repo.clone() else { return; };
+        self.task(0, move |s| s.patch_preview(&repo, &file), |r| Msg::PatchPreview(r.map_err(err)));
     }
 
     /// Loads `commit.template` into an empty commit message box (IDEA-style template prefill).
@@ -1463,6 +1497,12 @@ impl GitLoomApp {
                 q.author = Some(v.to_string());
             } else if let Some(v) = tok.strip_prefix("branch:") {
                 q.revs = vec![v.to_string()];
+            } else if let Some(v) = tok.strip_prefix("after:").or_else(|| tok.strip_prefix("since:")) {
+                q.since = Some(v.to_string());
+            } else if let Some(v) = tok.strip_prefix("before:").or_else(|| tok.strip_prefix("until:")) {
+                q.until = Some(v.to_string());
+            } else if let Some(v) = tok.strip_prefix("path:").or_else(|| tok.strip_prefix("file:")) {
+                q.path = Some(v.to_string());
             } else if tok.len() >= 4 && tok.chars().all(|c| c.is_ascii_hexdigit()) {
                 // A hash prefix answers with the one commit it names.
                 q.revs = vec![tok.to_string()];
@@ -2063,6 +2103,26 @@ impl GitLoomApp {
                     }
                 }
             }
+            Msg::PrComments(r) => {
+                for d in self.dialogs.iter_mut() {
+                    if let Dialog::PullRequestDetail { comments, error, .. } = d {
+                        match &r {
+                            Ok(t) => { *comments = Some(t.clone()); *error = None; }
+                            Err(e) => *error = Some(e.clone()),
+                        }
+                    }
+                }
+            }
+            Msg::PatchPreview(r) => {
+                for d in self.dialogs.iter_mut() {
+                    if let Dialog::ApplyPatch { preview, error, .. } = d {
+                        match &r {
+                            Ok(t) => { *preview = Some(t.clone()); }
+                            Err(e) => *error = Some(e.clone()),
+                        }
+                    }
+                }
+            }
             Msg::Op(op, r) => self.on_op(op, *r),
         }
     }
@@ -2119,6 +2179,8 @@ impl GitLoomApp {
                     let mut session = RepoSession::empty(id);
                     session.repo = Some(repo);
                     session.commit.signoff = self.settings.sign_off;
+                    session.commit.changelists = self.settings.changelists.clone();
+                    session.commit.file_cl = self.settings.file_changelists.clone();
                     session.diff.prefs = self.diff.prefs;
                     if background {
                         self.sessions.push(session);
@@ -2179,6 +2241,22 @@ impl GitLoomApp {
                 self.reload_log();
             }
         }
+    }
+
+    /// Compares the two Ctrl/Shift-selected commits (oldest on the left).
+    pub fn compare_selected_commits_impl(&mut self) {
+        let mut picked: Vec<usize> = self.log.multi.iter().copied().collect();
+        picked.sort_unstable();
+        if picked.len() < 2 { return; }
+        let a = self.log.commits.get(picked[0]).map(|c| c.hash.clone());
+        let b = self.log.commits.get(picked[1]).map(|c| c.hash.clone());
+        let (Some(a), Some(b)) = (a, b) else { return; };
+        let key = format!("{}..{}", a, b);
+        let title = format!("{} vs {}", a.chars().take(9).collect::<String>(), b.chars().take(9).collect::<String>());
+        let left = a.chars().take(9).collect::<String>();
+        self.pending_compare = Some((key.clone(), title, left, b.clone()));
+        let repo = self.repo.clone().unwrap();
+        self.task(0, move |s| s.diff_names(&repo, &a, &b), move |r| Msg::Names(key, r.map_err(err)));
     }
 
     /// IDEA's "Compare with Current": the diff between HEAD and any branch or tag.
