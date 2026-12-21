@@ -558,11 +558,13 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             }
             if still_open { app.dialogs.push(Dialog::FindAction { query }); }
         }
-        Dialog::MergeOptions { mut branch, mut ff_only, mut no_ff, mut squash, mut no_commit, mut message, mut error } => {
+        Dialog::MergeOptions { mut branch, mut strategy, mut strategy_option, mut ff_only, mut no_ff, mut squash, mut no_commit, mut message, mut error } => {
             let p = pal();
             let mut go = false;
             let still_open = form(ctx, "dlg_merge_options", tr("Merge Options"), 520.0, |ui| {
                 field(ui, &tr("Branch:"), &mut branch, &tr("Branch to merge into the current branch"));
+                field(ui, &tr("Strategy (-s):"), &mut strategy, "ort, recursive, ours, theirs");
+                field(ui, &tr("Strategy option (-X):"), &mut strategy_option, "ours, theirs, patience");
                 ui.add_space(4.0);
                 ui.checkbox(&mut ff_only, tr("Fast-forward only"));
                 ui.checkbox(&mut no_ff, tr("No fast-forward: always create a merge commit"));
@@ -575,15 +577,15 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 go = ok_cancel(ui, &tr("Merge"), !branch.trim().is_empty()).0;
             });
             if go {
-                match app.merge_with_options(&branch, ff_only, no_ff, squash, no_commit, &message) {
+                match app.merge_with_options(&branch, ff_only, no_ff, squash, no_commit, &message, &strategy, &strategy_option) {
                     Ok(()) => {}
                     Err(e) => {
                         error = Some(e);
-                        app.dialogs.push(Dialog::MergeOptions { branch, ff_only, no_ff, squash, no_commit, message, error });
+                        app.dialogs.push(Dialog::MergeOptions { branch, strategy, strategy_option, ff_only, no_ff, squash, no_commit, message, error });
                     }
                 }
             } else if still_open {
-                app.dialogs.push(Dialog::MergeOptions { branch, ff_only, no_ff, squash, no_commit, message, error });
+                app.dialogs.push(Dialog::MergeOptions { branch, strategy, strategy_option, ff_only, no_ff, squash, no_commit, message, error });
             }
         }
         Dialog::PullRequestDetail { number, detail, comments, mut comment, error } => {

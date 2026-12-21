@@ -75,6 +75,10 @@ pub struct MergeOptions {
     pub squash: bool,
     pub no_commit: bool,
     pub message: Option<String>,
+    /// Merge strategy (`-s`), e.g. `ours`, `theirs`, `recursive`, `ort`.
+    pub strategy: Option<String>,
+    /// Strategy-specific option (`-X`), e.g. `ours`, `theirs`, `patience`.
+    pub strategy_option: Option<String>,
 }
 
 /// One line of an interactive rebase todo list.
@@ -1465,6 +1469,12 @@ fn sh_path(p: &Path) -> String {
 impl GitCliService {
     pub fn merge_with(&self, repo: &Repo, branch: &str, o: &MergeOptions) -> Result<CommandOutput> {
         let mut a = args!["merge"];
+        if let Some(x) = o.strategy.as_deref().filter(|s| !s.trim().is_empty()) {
+            a.push("-s".into()); a.push(x.to_string());
+        }
+        if let Some(x) = o.strategy_option.as_deref().filter(|s| !s.trim().is_empty()) {
+            a.push("-X".into()); a.push(x.to_string());
+        }
         if o.ff_only { a.push("--ff-only".into()); }
         if o.no_ff {
             a.push("--no-ff".into());
