@@ -253,9 +253,25 @@ fn actions_panel(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, sel: &BranchSel)
         app.branches_popup = false;
         app.rebase_onto(&name);
     }
+    if action(&mut c, w, &tr("Checkout with Rebase"), !current && !busy) {
+        app.branches_popup = false;
+        app.checkout_with_rebase(&name);
+    }
+    if sel.remote && !current {
+        if let Some(local) = branch.as_ref().map(|b| b.local_name()).filter(|n| !n.is_empty()) {
+            if action(&mut c, w, &tr("Set Upstream"), !busy) {
+                app.branches_popup = false;
+                app.set_upstream(&local, &name);
+            }
+        }
+    }
     if action(&mut c, w, &tr("Merge into Current"), !current && !busy) {
         app.branches_popup = false;
         app.merge(&name);
+    }
+    if action(&mut c, w, &tr("Merge into Current (Options...)"), !current && !busy) {
+        app.branches_popup = false;
+        app.merge_options_dialog(&name);
     }
     if sel.remote {
         if let Some(remote) = branch.as_ref().and_then(|b| b.remote.clone()) {
