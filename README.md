@@ -47,6 +47,7 @@ GitLoom 是一个独立的桌面 Git 客户端，用 Rust 和 egui 编写，目�
 - 按 IDEA 的方式分组：Merge Conflicts / Staged / Changes / Unversioned Files（可切换 Staging Area），带复选框与文件状态配色。
 - 更改列表（Changelist）筛选与文件分组移动；新建/重命名/删除更改列表。
 - 差异预览：并排或统一视图、行内高亮、上一处/下一处改动、空白符选项、代码语法高亮（带缓存，可开关）、外部差异工具（External Diff）。
+- 提交：GPG 签名与密钥、Changelist 持久化、提交消息历史、Reanalyze 检查与自定义检查、Find Action（Ctrl+Shift+A）、可配置 keymap。
 - 提交说明：最近说明历史、72 列标尺、Amend、Sign off、指定作者、GPG/SSH 签名提交、`commit.template` 模板预填。
 - 工作区干净时自动带入上一条提交说明并提供修补，与 IDEA 一致。
 - 回滚、暂存/取消暂存、撤销提交（改动回到已暂存状态）、创建/应用补丁、搁置（Stash）与取消搁置。
@@ -62,7 +63,7 @@ GitLoom 是一个独立的桌面 Git 客户端，用 Rust 和 egui 编写，目�
 - 文件的 Show History 与 Annotate（Blame）。
 
 **分支**
-- 分支弹窗：Local / Remote / Tags，按名称过滤，远程分支按远程名分组，显示领先/落后计数，可收藏分支。
+- 分支弹窗：Local / Remote / Tags，按名称过滤，远程分支按远程名分组，显示领先/落后计数，可收藏分支；Set Upstream、Checkout with Rebase、Merge Options。
 - 新建、切换、重命名、删除分支，合并、合并选项（no-ff / squash / no-commit / 自定义消息）、变基到指定分支。
 
 **冲突解决**
@@ -79,7 +80,7 @@ GitLoom 是一个独立的桌面 Git 客户端，用 Rust 和 egui 编写，目�
 - 子模块：查看、更新、同步、添加、初始化、取消初始化、移除、更新到最新。
 - 工作树（Worktree）：列表、新建、删除、剪除、锁定/解锁、移动、修复。
 - 最近检出（Reflog）快速切换、初始化仓库、Git 身份配置、查找操作（Ctrl+Shift+A）。
-- Pull Request：创建（`gh` 或浏览器比较页）、列表与 Checkout（`gh pr list/checkout`）。
+- Pull Request：创建/列表/详情/Checkout/评论（`gh` 或 `glab`），Open Commit on host。
 - 注解（Annotate/Blame）：可指定分支/标签/提交作为起点。
 - 控制台：记录执行的每条 git 命令与输出。
 - 更新项目（Pull）：Merge 或 Rebase 策略可在设置里选择。
