@@ -89,18 +89,27 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                         pos2(close.left() - 6.0, rect.top() + 40.0),
                     );
                     let lines: Vec<&str> = text.lines().collect();
+                    // row_text centers on the clip rect, so give each line its own slice
+                    // instead of reusing the same rect (which would overlap the lines).
+                    let line_h = text_rect.height() / 2.0;
                     for (k, l) in lines.iter().take(2).enumerate() {
+                        let clip = egui::Rect::from_min_max(
+                            pos2(text_rect.left(), text_rect.top() + k as f32 * line_h),
+                            pos2(text_rect.right(), text_rect.top() + (k + 1) as f32 * line_h),
+                        );
+                        let label = if k == 1 && lines.len() > 2 {
+                            format!("… {}", l)
+                        } else {
+                            (*l).to_string()
+                        };
                         widgets::row_text(
                             ui.painter(),
-                            text_rect,
-                            text_rect.left(),
-                            &widgets::elide(ui.painter(), l, widgets::font(), text_rect.width()),
+                            clip,
+                            clip.left(),
+                            &widgets::elide(ui.painter(), &label, widgets::font(), clip.width()),
                             widgets::font(),
                             p.text,
                         );
-                        if k == 0 && lines.len() > 2 {
-                            break;
-                        }
                     }
                     if let Some(label) = action {
                         let resp_link = ui.interact(

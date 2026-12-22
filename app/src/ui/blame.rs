@@ -22,7 +22,8 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
     egui::Window::new(trf("Annotate: {name}", &[("name", &name)]))
         .id(egui::Id::new("blame_window"))
         .open(&mut open)
-        .default_size([1100.0, 720.0])
+        .fixed_size([1100.0, 720.0])
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .vscroll(false)
         .show(ctx, |ui| {
             ui.set_min_size(vec2(640.0, 360.0));
@@ -102,9 +103,10 @@ fn body(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
     let lines = app.blame.lines.clone();
     let selected = app.blame.selected.clone();
     let char_w = widgets::text_w(ui.painter(), "M", widgets::mono());
-    let text_w = (lines.iter().map(|l| l.content.chars().count()).max().unwrap_or(0).clamp(20, 240) as f32) * char_w + 40.0;
     let no_w = char_w * 5.0 + 12.0;
-    let total_w = (GUTTER + no_w + text_w).max(rect.width());
+    // Clamp content to the window width and elide long lines, so painted rows never
+    // extend past the frame (a horizontal scrollbar beyond the frame is not useful).
+    let total_w = rect.width();
     let count = lines.len();
     // A child ui keeps the scroll area inside `rect`; in the caller it would cover the toolbar.
     let mut c = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
@@ -113,6 +115,7 @@ fn body(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
         .auto_shrink([false, false])
         .id_salt("blame_scroll")
         .show_viewport(&mut c, |ui, viewport| {
+            let row_painter = ui.painter().with_clip_rect(rect);
             let origin = ui.cursor().min;
             let _ = ui.allocate_exact_size(vec2(total_w, (count as f32 * ROW_H).max(viewport.height())), Sense::hover());
             let clip = ui.clip_rect();
@@ -120,7 +123,7 @@ fn body(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
             let last = ((clip.bottom() - origin.y) / ROW_H).ceil() as usize + 1;
             for i in first..last.min(count) {
                 let l = &lines[i];
-                let row = Rect::from_min_size(pos2(origin.x, origin.y + i as f32 * ROW_H), vec2(total_w, ROW_H));
+                let row = Rect::from_min_size(pos2(origin.x, origin.y + i as f32 * ROW_H), vec2(total_w, ROW_H)).intersect(rect);
                 let is_sel = selected.as_deref() == Some(l.hash.as_str());
                 let lane = p.lanes[(l.hash.bytes().map(|b| b as usize).sum::<usize>()) % p.lanes.len()];
                 let mut bg = blend(p.bg, lane, 0.10);
@@ -130,24 +133,25 @@ fn body(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
                 if is_sel {
                     bg = blend(bg, p.accent, 0.22);
                 }
-                ui.painter().rect_filled(row, 0.0, bg);
+                row_painter.rect_filled(row, 0.0, bg);
                 let g = Rect::from_min_size(row.min, vec2(GUTTER, ROW_H));
                 let (c1, c2) = (pos2(g.left() + 10.0, g.top() + 9.0), pos2(g.left() + 10.0, g.top() + 25.0));
-                widgets::text(ui.painter(), c1, egui::Align2::LEFT_CENTER, &widgets::elide(ui.painter(), &l.author, widgets::font(), 170.0), widgets::font(), p.text);
-                widgets::text(ui.painter(), pos2(g.left() + 190.0, c1.y), egui::Align2::LEFT_CENTER, &format_date_time(l.time), widgets::small(), p.text_dim);
-                widgets::text(ui.painter(), pos2(g.left() + 10.0, c2.y), egui::Align2::LEFT_CENTER, l.short_hash(), widgets::mono_small(), p.accent);
-                widgets::text(ui.painter(), pos2(g.left() + 76.0, c2.y), egui::Align2::LEFT_CENTER, &widgets::elide(ui.painter(), &l.summary, widgets::font(), 214.0), widgets::font(), p.text_dim);
-                widgets::line(ui.painter(), g.left_top(), g.right_top(), blend(p.separator, bg, 0.3));
+                widgets::text(&row_painter, c1, egui::Align2::LEFT_CENTER, &widgets::elide(&row_painter, &l.author, widgets::font(), 170.0), widgets::font(), p.text);
+                widgets::text(&row_painter, pos2(g.left() + 190.0, c1.y), egui::Align2::LEFT_CENTER, &format_date_time(l.time), widgets::small(), p.text_dim);
+                widgets::text(&row_painter, pos2(g.left() + 10.0, c2.y), egui::Align2::LEFT_CENTER, l.short_hash(), widgets::mono_small(), p.accent);
+                widgets::text(&row_painter, pos2(g.left() + 76.0, c2.y), egui::Align2::LEFT_CENTER, &widgets::elide(&row_painter, &l.summary, widgets::font(), 214.0), widgets::font(), p.text_dim);
+                widgets::line(&row_painter, g.left_top(), g.right_top(), blend(p.separator, bg, 0.3));
                 let resp = ui.interact(row, egui::Id::new(("blame_line", i)), Sense::click());
                 if resp.hovered() {
                     widgets::line(&ui.painter().with_clip_rect(row), row.left_top(), row.right_top(), p.accent);
                 }
                 let no = (i + 1).to_string();
-                let nw = widgets::text_w(ui.painter(), &no, widgets::mono_small());
-                widgets::row_text(ui.painter(), Rect::from_min_size(pos2(g.right(), row.top()), vec2(no_w, row.height())), g.right() + no_w - 6.0 - nw, &no, widgets::mono_small(), p.text_dim);
+                let nw = widgets::text_w(&row_painter, &no, widgets::mono_small());
+                widgets::row_text(&row_painter, Rect::from_min_size(pos2(g.right(), row.top()), vec2(no_w, row.height())), g.right() + no_w - 6.0 - nw, &no, widgets::mono_small(), p.text_dim);
                 let tx = g.right() + no_w;
-                let text_rect = Rect::from_min_size(pos2(tx, row.top()), vec2(row.right() - tx, row.height()));
-                widgets::row_text(ui.painter(), text_rect, tx, &l.content, widgets::mono(), p.text);
+                let text_rect = Rect::from_min_size(pos2(tx, row.top()), vec2((row.right() - tx).max(0.0), row.height())).intersect(rect);
+                let shown = widgets::elide(&row_painter, &l.content, widgets::mono(), text_rect.width());
+                widgets::row_text(&row_painter, text_rect, tx, &shown, widgets::mono(), p.text);
                 let resp = resp.on_hover_text(format!("{} <{}>\n{}\n{}", l.author, l.author_mail, l.summary, l.hash));
                 if resp.clicked() {
                     app.blame.selected = Some(l.hash.clone());

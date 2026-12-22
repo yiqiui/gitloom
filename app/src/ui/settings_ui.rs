@@ -120,27 +120,25 @@ fn git_section(app: &mut GitLoomApp, ui: &mut Ui) {
     ui.add(egui::Label::new(egui::RichText::new(tr("Git")).font(widgets::bold()).color(pal().text)));
     ui.separator();
     let mut git_path = app.settings.git_path.clone().unwrap_or_default();
-    let mut checked = None;
     row(ui, &tr("Git executable:"), |ui| {
         ui.add(egui::TextEdit::singleline(&mut git_path).desired_width(ui.available_width() - 80.0).hint_text("git").margin(egui::Margin::symmetric(8, 4)));
-        if ui.button(tr("Check")).clicked() { checked = Some(git_path.clone()); }
+        if ui.button(tr("Check")).clicked() {
+            app.check_git_version();
+        }
     });
     if git_path.trim().is_empty() {
         app.settings.git_path = None;
     } else if app.settings.git_path.as_deref() != Some(git_path.trim()) {
         app.settings.git_path = Some(git_path.trim().to_string());
         rebuild_service(app);
-        checked = Some(git_path.clone());
+        app.check_git_version();
         app.save_settings();
     }
-    if let Some(path) = checked {
-        let git = if path.trim().is_empty() { "git".to_string() } else { path.trim().to_string() };
-        let result = gitloom_core::service::GitCliService::new(git).version().map_err(|e| e.to_string());
-        let (label, color) = match &result {
+    if let Some(result) = &app.git_version {
+        let (label, color) = match result {
             Ok(v) => (v.clone(), pal().success),
             Err(e) => (format!("{}: {}", tr("Git not found"), e), pal().error),
         };
-        app.git_version = Some(result);
         row(ui, &tr("Version:"), |ui| { widgets::wrap_label(ui, &label, color); });
     }
     let mut policy = app.settings.update_policy;
@@ -290,9 +288,10 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
         .id(egui::Id::new("settings_window"))
         .open(&mut still_open)
         .collapsible(false)
-        .resizable(false)
-        .default_size([680.0, 680.0])
-        .min_size([600.0, 560.0])
+        .resizable(true)
+        .default_size([720.0, 520.0])
+        .min_size([600.0, 400.0])
+        .max_size([820.0, (ctx.screen_rect().height() - 80.0).max(400.0)])
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             let tabs = [
@@ -301,7 +300,7 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 ("keymap", tr("Keymap")), ("clone", tr("Clone")),
             ];
             let mut tab = app.settings.settings_tab.clone();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (id, label) in tabs.iter() {
                     if ui.selectable_value(&mut tab, id.to_string(), label).clicked() {
                         app.settings.settings_tab = id.to_string();
@@ -310,21 +309,26 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 }
             });
             ui.separator();
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(640.0);
-                match tab.as_str() {
-                    "git" => git_section(app, ui),
-                    "commit" => commit_section(app, ui),
-                    "hooks" => hooks_section(app, ui),
-                    "network" => network_section(app, ui),
-                    "keymap" => keymap_section(app, ui),
-                    "clone" => clone_section(app, ui),
-                    _ => appearance(app, ctx, ui),
-                }
-            });
-            ui.add_space(4.0);
+            // Let the body take the remaining height so the OK footer stays pinned at the
+            // bottom of the window instead of floating in a sea of empty space.
+            let footer_h = 40.0;
+            let body_h = (ui.available_height() - footer_h).max(160.0);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(body_h)
+                .show(ui, |ui| {
+                    ui.set_max_width(640.0);
+                    match tab.as_str() {
+                        "git" => git_section(app, ui),
+                        "commit" => commit_section(app, ui),
+                        "hooks" => hooks_section(app, ui),
+                        "network" => network_section(app, ui),
+                        "keymap" => keymap_section(app, ui),
+                        "clone" => clone_section(app, ui),
+                        _ => appearance(app, ctx, ui),
+                    }
+                });
             ui.separator();
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::primary_button(ui, &tr("OK")) { *open = false; }
             });

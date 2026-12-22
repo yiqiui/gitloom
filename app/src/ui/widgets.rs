@@ -625,13 +625,21 @@ pub const FLEX: f32 = -1.0;
 pub fn col_rects(cols: &[Col], rect: Rect) -> Vec<Rect> {
     let fixed: f32 = cols.iter().map(|c| c.width.max(0.0)).sum();
     let flex = cols.iter().filter(|c| c.width < 0.0).count().max(1) as f32;
+    // When the available width is smaller than the fixed columns (narrow window),
+    // scale every column down proportionally so headers never spill past the frame.
+    let min_flex = 40.0 * flex;
+    let scale = if rect.width() < fixed + min_flex && fixed > 0.0 {
+        (rect.width() / (fixed + min_flex)).min(1.0)
+    } else {
+        1.0
+    };
     let mut x = rect.left();
     cols.iter()
         .map(|c| {
             let w = if c.width < 0.0 {
-                ((rect.width() - fixed) / flex).max(40.0)
+                ((rect.width() - fixed * scale) / flex).max(40.0 * scale)
             } else {
-                c.width
+                c.width * scale
             };
             let r = Rect::from_min_max(pos2(x, rect.top()), pos2(x + w, rect.bottom()));
             x += w;
@@ -644,22 +652,24 @@ pub fn col_rects(cols: &[Col], rect: Rect) -> Vec<Rect> {
 pub fn table_header(ui: &mut Ui, cols: &[Col]) -> Vec<Rect> {
     let p = pal();
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-    let painter = ui.painter();
+    // Clip every header cell to the allocated row so it cannot spill past the parent
+    // window frame when the child UI's available width exceeds its clip rect.
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     painter.rect_filled(rect, 0.0, p.panel);
     let cells = col_rects(cols, rect);
     for (c, cell) in cols.iter().zip(cells.iter()) {
         row_text(
-            painter,
+            &painter,
             *cell,
             cell.left() + 8.0,
             &tr(c.title),
             font(),
             p.text_dim,
         );
-        line(painter, cell.right_top(), cell.right_bottom(), p.separator);
+        line(&painter, cell.right_top(), cell.right_bottom(), p.separator);
     }
     line(
-        painter,
+        &painter,
         rect.left_bottom(),
         rect.right_bottom(),
         p.separator,

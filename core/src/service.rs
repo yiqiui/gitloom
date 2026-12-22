@@ -292,7 +292,9 @@ impl GitCliService {
         }
         if let Some(k) = &self.ssh_key {
             if !k.trim().is_empty() {
-                cmd.arg("-c").arg(format!("core.sshCommand=ssh -i {}", k.trim()));
+                // Quote the path so keys under directories with spaces work on every OS.
+                let quoted = format!("\"{}\"", k.trim().replace('\\', "/").replace('"', "\\\""));
+                cmd.arg("-c").arg(format!("core.sshCommand=ssh -i {quoted}"));
             }
         }
         for (k, v) in envs {
@@ -461,6 +463,21 @@ impl GitCliService {
     // ---- write operations -------------------------------------------------
 
     pub fn commit(&self, repo: &Repo, o: &CommitOptions) -> Result<CommandOutput> {
+        // Pre-commit hook runs before the commit and can veto it on a non-zero exit.
+        if let Some(hook) = o.pre_hook.as_deref().filter(|s| !s.trim().is_empty()) {
+            let out = self.run_script(repo, hook)?;
+            if out.code != 0 {
+                let detail = if out.stderr.trim().is_empty() {
+                    out.stdout.trim()
+                } else {
+                    out.stderr.trim()
+                };
+                return Err(Error::Invalid(format!(
+                    "Pre-commit hook failed (exit {}): {}",
+                    out.code, detail
+                )));
+            }
+        }
         let mut a = args!["commit"];
         if o.amend {
             a.push("--amend".into());
@@ -612,9 +629,21 @@ impl GitCliService {
         self.ok(&repo.root, &args!["branch", "--set-upstream-to", upstream, branch])
     }
 
-    /// Checks out a branch, rebasing local commits onto it instead of merging.
+    /// Checks out a branch, rebasing it onto its upstream instead of merging.
+    ///
+    /// `git switch --rebase` does not exist, so this is a two-step operation:
+    /// switch first, then rebase onto the tracking branch when one is configured.
     pub fn checkout_with_rebase(&self, repo: &Repo, branch: &str) -> Result<CommandOutput> {
-        self.ok(&repo.root, &args!["switch", "--rebase", branch])
+        let switched = self.ok(&repo.root, &args!["switch", branch])?;
+        // `@{upstream}` resolves to the configured tracking branch; if none is set,
+        // there is nothing to rebase onto and the plain checkout is the result.
+        let upstream = args!["rev-parse", "--abbrev-ref", "--quiet", "@{upstream}"];
+        let up = self.run_in(&repo.root, &upstream)?;
+        if up.code == 0 && !up.stdout.trim().is_empty() {
+            let target = up.stdout.trim().to_string();
+            self.ok(&repo.root, &args!["rebase", &target])?;
+        }
+        Ok(switched)
     }
 
     pub fn rename_branch(&self, repo: &Repo, old: &str, new: &str) -> Result<CommandOutput> {
@@ -1330,7 +1359,20 @@ impl RepoService for GitCliService {
                 a.push(path.clone());
             }
             DiffSpec::Untracked { path } => {
-                a.push("--no-index".into()); a.push("/dev/null".into()); a.push(path.clone());
+                // `/dev/null` is not a real path on Windows; use a platform-neutral
+                // empty temp file so the external diff works on all six targets.
+                let empty = std::env::temp_dir().join(format!(
+                    "gitloom-empty-{}-{}.tmp",
+                    std::process::id(),
+                    path.chars()
+                        .filter(|c| c.is_ascii_alphanumeric())
+                        .take(16)
+                        .collect::<String>()
+                ));
+                let _ = std::fs::write(&empty, b"");
+                a.push("--no-index".into());
+                a.push(empty.display().to_string());
+                a.push(path.clone());
             }
             DiffSpec::None => return Err(Error::Invalid("No diff target selected".into())),
         }

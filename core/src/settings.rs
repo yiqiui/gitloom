@@ -153,8 +153,15 @@ impl Settings {
         let Ok(text) = fs::read_to_string(&path) else {
             return Settings::default();
         };
-        match toml::from_str(&text) {
-            Ok(s) => s,
+        match toml::from_str::<Settings>(&text) {
+            Ok(mut s) => {
+                // Older settings files have an empty keymap; populate defaults while keeping
+                // any user-defined overrides.
+                if s.keymap.is_empty() {
+                    s.keymap = default_keymap();
+                }
+                s
+            }
             Err(_) => {
                 let _ = fs::rename(&path, path.with_extension("toml.bak"));
                 Settings::default()

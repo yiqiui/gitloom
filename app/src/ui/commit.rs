@@ -359,11 +359,11 @@ fn message_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
             widgets::text(&painter, pos2(panel.left() + 8.0, y), egui::Align2::LEFT_CENTER, &format!("{} {}", icon, check.message), widgets::small(), color);
             y += 15.0;
         }
-        0.0
+        62.0
     } else {
         0.0
     };
-    let reserved = if app.commit.author.is_some() { 132.0 } else { 96.0 } + check_h;
+    let reserved = (if app.commit.author.is_some() { 132.0 } else { 96.0 }) + check_h;
     let h = (c.available_rect_before_wrap().height() - reserved).max(48.0);
     let resp = c.add_sized(
         [c.available_width(), h],

@@ -114,7 +114,7 @@
 | --- | --- | --- |
 | 固定快捷键 / VCS 操作浮层 | F | 完整 |
 | Find Action (Ctrl+Shift+A) | F | 可搜索命令注册表 |
-| 可配置 keymap | F | Settings 中 `action=key` 持久化 |
+| 可配置 keymap | F | Settings 中可视化录制（A–Z/F1–F12 等全键位）、冲突检测、`action=key` 持久化 |
 
 ## 15. Multi-repo / Annotate / Other
 | 功能 | 状态 | 说明 |
@@ -125,7 +125,18 @@
 | GitHub/GitLab 认证、SSH/GPG 密钥 UI | F | 依赖 `gh` 登录；SSH key 与 GPG signing key 有 UI 配置 |
 
 ## 仍缺项
-- 可视化按键录制 UI 已实现（KeyRecorder 对话框），但键位列表仍是文本展示。
+- 可视化按键录制 UI 已实现（KeyRecorder 对话框），支持全部常用键位。
 - 在 Blame 中直接编辑文件已实现（读取版本内容并在系统编辑器打开临时副本），不直接写回 git 对象。
 - 同类产品特有：GitKraken 风格时间线可视化已实现（Log 日期分组标记）；行内 blame 注解已实现（diff 工具栏 Annotate 按钮）；自定义 hooks/actions 脚本已实现（Settings 配置 + Find Action 运行）。
-- 剩余：无重大缺失；更 Deep 的 Git 操作（rebase --rebase-merges、submodule 高级策略）可视需求再加。
+- 剩余低频项：`rebase --rebase-merges`、远程分支一键改名、submodule 高级策略、Cherry-pick/Revert 的 no-commit UI（服务层已支持）、SSH signing 的完整 UI 配置（`gpg.format=ssh` 需外部设置）。
+
+## 16. 四角色审查（2026-12-22）
+对全部界面、对话框、按钮、功能按资深 UI / 产品 / 架构 / 开发四角色逐项审查并修复，
+真实 GUI 截图见 `docs/screenshots/verify-round2/`。本轮修复：
+- 8 种非中文语言 i18n 列错位（繁体显示日文等）——已修复并加回归测试；补全缺失翻译。
+- Tags/Remotes/Stashes 窗口按钮画到窗口外——重写为标准居中布局并验证。
+- 设置窗口无限变大、OK 按钮截断——已修复并验证；快捷键页默认绑定与中文标签正确显示。
+- 提交前钩子未执行、Ctrl+P 无效、`git switch --rebase` 无效命令、错误 128 误判为 DIVERGED、
+  UI 线程 panic、Hard reset 无确认——全部修复。
+- 控制台/差异/注解/日志缓存无界、刷新后 gen=0 陈旧数据回灌、UI 线程阻塞、字体路径错误——全部修复。
+- `cargo test` 36 项通过；六个目标平台 `cargo check` 通过。

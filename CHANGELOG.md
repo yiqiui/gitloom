@@ -129,3 +129,52 @@ All notable changes to GitLoom are documented here. The format follows
 
 - PR review comments, visual preview for Optimize commits, graphical credential-helper
   setup and custom push refspecs.
+
+## 0.1.10 — Four-role review round (UI / PM / Architect / Engineer)
+
+Complete review of every screen, dialog, button and feature from four senior roles,
+with all found defects fixed and real-GUI screenshot verification.
+
+### Fixed — UI / layout (verified by real GUI screenshots)
+- Tags / Remotes / Stashes windows: action buttons and Close were painted *outside* the
+  window frame. Rewritten with standard centered egui layouts, bounded windows and
+  centered anchors; all controls now stay inside the frame.
+- Settings: window no longer grows indefinitely; body scroll area is height-bounded so
+  the OK footer stays pinned at the bottom; tab rail wraps; all tabs translated.
+- Blame / History / Diff / Merge floating windows: bounded sizes and centered anchors
+  stop clipping and resize feedback; blame rows clipped to the window body.
+- Commit-checks panel was drawn under the message editor (overlap) — space is now reserved.
+- Notification two-line text overlapped — each line now gets its own clip rect.
+- Diff title bar: long file paths no longer run under the right revision label.
+- Log: narrow layouts give the whole area to the commit list instead of a negative-width details pane.
+- About / Find Action: centered links; all command names now translated.
+
+### Fixed — i18n (all 10 languages)
+- Critical: CORE translation table was off by one column — 繁體 showed Japanese, 日本語 showed
+  Korean, Français showed Deutsch, Português fell back to English. Fixed and covered by a
+  regression test over all eight non-Chinese locales.
+- Added missing translations for Keymap, Find Action commands, PR comments and hard-reset
+  confirmation.
+
+### Fixed — correctness / safety
+- Pre-commit hook was configured but never executed; it now runs before the commit and
+  aborts on a non-zero exit.
+- Ctrl+P (Pull) was advertised in the keymap but did nothing; now handled.
+- `git switch --rebase` is not a valid git command — "Checkout with Rebase" now does
+  switch + rebase onto the tracking branch.
+- Generic git exit 128 was always misreported as "DIVERGED"; now detected from git's message.
+- Write-operation / clone panics no longer strand `pending` counters and loading flags.
+- `repo()` no longer panics on the UI thread when a repository is closed mid-callback.
+- Hard reset now requires an explicit confirmation checkbox.
+- Keymap recorder accepts all A–Z / F1–F12 / Enter / Escape / Space / Backtick / Tab keys.
+- Default `commit_push` binding no longer collides with `push`.
+- External diff for untracked files uses a platform-neutral empty file instead of `/dev/null`.
+- SSH key paths with spaces are quoted.
+- Console, diff/blame/log-file/stash caches are bounded; stale data invalidated on refresh.
+- System theme detection and git version check no longer block the UI thread.
+- Fixed the malformed Windows `arial.ttf` font path and an empty-font-file panic.
+
+### Verification
+- `cargo test`: 36 tests pass.
+- `cargo check` on all six targets (Windows/macOS/Linux × x64/ARM64): pass.
+- Real GUI screenshots of every major screen and dialog in `docs/screenshots/verify-round2/`.

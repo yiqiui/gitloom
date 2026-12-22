@@ -171,15 +171,20 @@ fn titles(ui: &mut Ui, rect: Rect, fd: &FileDiff, left: &str, right: &str) {
     };
     let color = p.status_color(if fd.status == 'S' { 'M' } else { fd.status });
     icons::draw(ui.painter(), Icon::File, Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(15.0, 15.0)), color);
-    let mut x = rect.left() + 24.0;
-    x += widgets::row_text(ui.painter(), rect, x, name, widgets::font(), color) + 6.0;
-    if !dir.is_empty() {
-        x += widgets::row_text(ui.painter(), rect, x, &dir, widgets::font(), p.text_dim) + 6.0;
-    }
-    widgets::row_text(ui.painter(), rect, x, &format!("({})", tr(left)), widgets::font(), p.text_dim);
+    // Reserve room for the right-hand revision label so a long path can never run under it.
     let rev = format!("({})", tr(right));
-    let w = widgets::text_w(ui.painter(), &rev, widgets::font());
-    widgets::row_text(ui.painter(), rect, rect.right() - 12.0 - w, &rev, widgets::font(), p.text_dim);
+    let rev_w = widgets::text_w(ui.painter(), &rev, widgets::font());
+    let right_x = rect.right() - 12.0 - rev_w;
+    let left_region = Rect::from_min_max(rect.left_top(), pos2(right_x - 8.0, rect.bottom()));
+    let left_painter = ui.painter().with_clip_rect(left_region);
+    let mut x = rect.left() + 24.0;
+    x += widgets::row_text(&left_painter, rect, x, name, widgets::font(), color) + 6.0;
+    let left_label = format!("({})", tr(left));
+    if !dir.is_empty() {
+        x += widgets::row_text(&left_painter, rect, x, &dir, widgets::font(), p.text_dim) + 6.0;
+    }
+    widgets::row_text(&left_painter, rect, x, &left_label, widgets::font(), p.text_dim);
+    widgets::row_text(ui.painter(), rect, right_x, &rev, widgets::font(), p.text_dim);
     widgets::line(ui.painter(), rect.left_bottom(), rect.right_bottom(), p.separator);
 }
 
@@ -471,6 +476,8 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
         .id(egui::Id::new("diff_window"))
         .open(&mut open)
         .default_size([1040.0, 720.0])
+        .max_size([1400.0, 900.0])
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .vscroll(false)
         .resizable(true)
         .frame(egui::Frame::window(&ctx.style()).fill(p.bg))

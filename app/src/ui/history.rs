@@ -40,17 +40,19 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
     egui::Window::new(trf("History: {name}", &[("name", &name)]))
         .id(egui::Id::new("history_window"))
         .open(&mut open)
-        .default_size([1000.0, 660.0])
+        .default_size([960.0, 620.0])
+        .min_size([640.0, 360.0])
+        .max_size([1100.0, 760.0])
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .vscroll(false)
         .show(ctx, |ui| {
-            ui.set_min_size(vec2(640.0, 360.0));
             let full = ui.max_rect();
             let top = Rect::from_min_size(full.min, vec2(full.width(), 26.0));
             widgets::row_text(ui.painter(), top, top.left() + 2.0, &replace_separator(&path), widgets::font(), p.text_dim);
             widgets::line(ui.painter(), top.left_bottom(), top.right_bottom(), p.separator);
             let area = Rect::from_min_size(pos2(full.left(), top.bottom()), vec2(full.width(), full.bottom() - top.bottom()));
             let total = area.height();
-            let list_h = (app.history.split * total).clamp(60.0, total - 80.0);
+            let list_h = widgets::clampf(app.history.split * total, 60.0, (total - 80.0).max(61.0));
             let list_rect = Rect::from_min_size(area.min, vec2(area.width(), list_h - 3.0));
             let handle = Rect::from_min_size(pos2(area.left(), list_rect.bottom()), vec2(area.width(), 6.0));
             app.history.split = ((list_h + widgets::drag_handle(ui, egui::Id::new("history_split"), handle, false)) / total).clamp(0.1, 0.9);

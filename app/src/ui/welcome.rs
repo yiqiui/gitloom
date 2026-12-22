@@ -1,6 +1,6 @@
 //! The screen shown when no repository is open: clone, open, and recent repositories.
 
-use egui::{pos2, vec2, Align2, Layout, Rect, Sense, Stroke};
+use egui::{pos2, vec2, Align2, Layout, Rect, Sense};
 
 use crate::app::{Dialog, GitLoomApp, Notice};
 use crate::ui::{icons::{self, Icon}, widgets::{self, pal}};

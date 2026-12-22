@@ -82,8 +82,15 @@ pub fn show(app: &mut GitLoomApp, ui: &mut Ui) {
     let preview_on = app.log.preview && app.log.selected.is_some();
     let top_h = if preview_on { widgets::clampf(app.log.preview_split * area.height(), 160.0, area.height() - 120.0) } else { area.height() };
     let top = Rect::from_min_size(area.min, vec2(area.width(), top_h));
+    // In narrow layouts (bottom dock / floating window) give the whole area to the
+    // commit list instead of squeezing the details pane into a negative width.
+    let details_w = 320.0;
     let min_list = 430.0;
-    let max_list = (top.width() - 320.0).max(min_list);
+    if top.width() < min_list + details_w + 40.0 {
+        commit_list(app, ui, top);
+        return;
+    }
+    let max_list = (top.width() - details_w - 6.0).max(min_list);
     let list_w = widgets::clampf(app.log.list_w * top.width(), min_list, max_list);
     let list = Rect::from_min_size(top.min, vec2(list_w, top.height()));
     let handle = Rect::from_min_size(pos2(list.right(), top.top()), vec2(6.0, top.height()));

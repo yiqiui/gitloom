@@ -163,6 +163,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         Dialog::Reset { hash, subject, mode } => {
             let mut mode = mode;
             let mut go = false;
+            let mut confirmed_hard = false;
             let p = pal();
             let still_open = form(ctx, "dlg_reset", tr("Reset Current Branch to Here"), 520.0, |ui| {
                 ui.add_space(2.0);
@@ -171,8 +172,13 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 ui.radio_value(&mut mode, 0, tr("Soft: keep all changes staged"));
                 ui.radio_value(&mut mode, 1, tr("Mixed: keep changes in the working tree"));
                 ui.radio_value(&mut mode, 2, tr("Hard: discard all changes"));
+                if mode == 2 {
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut confirmed_hard, tr("I understand Hard reset permanently discards all uncommitted changes"));
+                }
                 ui.add_space(12.0);
-                if ok_cancel(ui, &tr("Reset"), true).0 {
+                let enabled = mode != 2 || confirmed_hard;
+                if ok_cancel(ui, &tr("Reset"), enabled).0 {
                     go = true;
                 }
             });
@@ -576,15 +582,28 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 if ui.button(tr("Cancel")).clicked() { captured = Some(String::new()); }
             });
             // Capture the next key press (ignore plain Escape so Cancel works).
+            // Capture every key the runtime keymap can parse (A-Z, F1-F12, Enter,
+            // Escape, Space, Backtick, Tab), not a fixed whitelist.
+            const RECORDABLE: &[egui::Key] = &[
+                egui::Key::A, egui::Key::B, egui::Key::C, egui::Key::D, egui::Key::E,
+                egui::Key::F, egui::Key::G, egui::Key::H, egui::Key::I, egui::Key::J,
+                egui::Key::K, egui::Key::L, egui::Key::M, egui::Key::N, egui::Key::O,
+                egui::Key::P, egui::Key::Q, egui::Key::R, egui::Key::S, egui::Key::T,
+                egui::Key::U, egui::Key::V, egui::Key::W, egui::Key::X, egui::Key::Y, egui::Key::Z,
+                egui::Key::F1, egui::Key::F2, egui::Key::F3, egui::Key::F4,
+                egui::Key::F5, egui::Key::F6, egui::Key::F7, egui::Key::F8,
+                egui::Key::F9, egui::Key::F10, egui::Key::F11, egui::Key::F12,
+                egui::Key::Enter, egui::Key::Space, egui::Key::Backtick, egui::Key::Tab,
+            ];
             ctx.input(|i| {
                 let m = i.modifiers;
-                for k in [egui::Key::A, egui::Key::K, egui::Key::T, egui::Key::D, egui::Key::Z, egui::Key::Y, egui::Key::F5] {
+                for &k in RECORDABLE {
                     if i.key_pressed(k) {
                         let mut parts = Vec::new();
                         if m.ctrl || m.command { parts.push("Ctrl"); }
                         if m.shift { parts.push("Shift"); }
                         if m.alt { parts.push("Alt"); }
-                        parts.push(match k { egui::Key::A => "A", egui::Key::K => "K", egui::Key::T => "T", egui::Key::D => "D", egui::Key::Z => "Z", egui::Key::Y => "Y", egui::Key::F5 => "F5", _ => "?" });
+                        parts.push(key_binding_name(k));
                         captured = Some(parts.join("+"));
                         break;
                     }
@@ -641,10 +660,17 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             let still_open = form(ctx, "dlg_find_action", tr("Find Action"), 520.0, |ui| {
                 ui.add(egui::TextEdit::singleline(&mut query).hint_text(tr("Type a command name")).desired_width(f32::INFINITY));
                 ui.add_space(4.0);
-                let matches: Vec<_> = commands.iter().filter(|(_, label)| needle.is_empty() || label.to_lowercase().contains(&needle)).collect();
+                let matches: Vec<_> = commands.iter().filter(|(_, label)| {
+                    if needle.is_empty() {
+                        return true;
+                    }
+                    let translated = tr(label).to_lowercase();
+                    label.to_lowercase().contains(&needle) || translated.contains(&needle)
+                }).collect();
                 if matches.is_empty() { widgets::dim_label(ui, &tr("No matching actions")); }
                 for (id, label) in matches {
-                    if widgets::text_button(ui, label) { chosen = Some((*id).to_string()); }
+                    let shown = tr(label);
+                    if widgets::text_button(ui, &shown) { chosen = Some((*id).to_string()); }
                 }
             });
             if let Some(id) = chosen { app.run_command(&id); }
@@ -724,7 +750,11 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     Some(rest[a..b].to_string())
                 });
                 let url = from_detail.unwrap_or_else(|| app.pr_url(&number));
-                app.open_url(&url);
+                if url.is_empty() {
+                    app.notify(Notice::Warning, tr("Cannot determine the hosting service for this repository"), None);
+                } else {
+                    app.open_url(&url);
+                }
             }
             if close || !still_open { /* closed */ }
             else { app.dialogs.push(Dialog::PullRequestDetail { number, detail, comments, comment, review_path, review_line, error }); }
@@ -917,7 +947,11 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     widgets::dim_label(ui, "Rust + egui  ·  Apache-2.0");
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
+                        // horizontal() left-aligns its children; wrap each in a centered scope.
+                        let w = ui.available_width();
+                        ui.add_space((w - 260.0).max(0.0) / 2.0);
                         if widgets::text_button(ui, &tr("Keyboard Shortcuts")) { app.dialogs.push(Dialog::Shortcuts); }
+                        ui.add_space(10.0);
                         if widgets::text_button(ui, &tr("Settings...")) { app.dialogs.push(Dialog::Settings); }
                     });
                     ui.add_space(10.0);
@@ -934,16 +968,26 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
 /// A centered modal window with a single column of controls. Returns whether it is still open.
 fn form(ctx: &egui::Context, id: &str, title: String, width: f32, body: impl FnOnce(&mut Ui)) -> bool {
     let mut open = true;
+    // Keep every modal within the viewport and scrollable, so long forms (rebase todo,
+    // shortcuts, PR lists) never clip their action buttons off-screen.
+    let screen_h = ctx.screen_rect().height();
+    let max_h = (screen_h - 80.0).max(240.0);
     egui::Window::new(title)
         .id(egui::Id::new(id))
         .collapsible(false)
         .resizable(false)
+        .max_size([width + 40.0, max_h])
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .open(&mut open)
         .show(ctx, |ui| {
             ui.set_width(width);
             ui.add_space(4.0);
-            body(ui);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(max_h - 60.0)
+                .show(ui, |ui| {
+                    body(ui);
+                });
         });
     open
 }
@@ -1004,9 +1048,24 @@ fn _unused2() -> bool {
     false
 }
 
+/// Stable name for a key used in persisted bindings (must match `parse_binding`).
+fn key_binding_name(k: egui::Key) -> &'static str {
+    use egui::Key::*;
+    match k {
+        A => "A", B => "B", C => "C", D => "D", E => "E", F => "F", G => "G",
+        H => "H", I => "I", J => "J", K => "K", L => "L", M => "M", N => "N",
+        O => "O", P => "P", Q => "Q", R => "R", S => "S", T => "T", U => "U",
+        V => "V", W => "W", X => "X", Y => "Y", Z => "Z",
+        F1 => "F1", F2 => "F2", F3 => "F3", F4 => "F4", F5 => "F5", F6 => "F6",
+        F7 => "F7", F8 => "F8", F9 => "F9", F10 => "F10", F11 => "F11", F12 => "F12",
+        Enter => "Enter", Space => "Space", Backtick => "Backtick", Tab => "Tab",
+        _ => "?",
+    }
+}
+
 fn default_binding(id: &str) -> String {
     match id {
-        "commit" => "Ctrl+K", "commit_push" => "Ctrl+Shift+K", "push" => "Ctrl+Shift+K",
+        "commit" => "Ctrl+K", "commit_push" => "Ctrl+Shift+Enter", "push" => "Ctrl+Shift+K",
         "pull" => "Ctrl+P", "fetch" => "Ctrl+F", "update" => "Ctrl+T",
         "refresh" => "Ctrl+Alt+Y", "rollback" => "Ctrl+Alt+Z", "diff" => "Ctrl+D",
         "find" => "Ctrl+Shift+A", "ops" => "Alt+`", _ => "",

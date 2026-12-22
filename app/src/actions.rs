@@ -138,7 +138,11 @@ impl GitLoomApp {
                 gitloom_core::web::Host::Bitbucket => format!("{}/pull-requests/{number}", w.base),
                 _ => format!("{}/pull/{number}", w.base),
             })
-            .unwrap_or_else(|| format!("https://github.com/yiqiui/gitloom/pull/{number}"));
+            .unwrap_or_else(|| {
+                // Never open the GitLoom project's own PR for an unrelated remote.
+                // An empty URL means "no host could be determined" to the caller.
+                String::new()
+            });
         url
     }
 
@@ -1326,7 +1330,8 @@ impl GitLoomApp {
 
     /// Shows the file in the system file manager.
     pub fn reveal(&self, path: &str) {
-        let full = self.repo().root.join(path);
+        let Some(repo) = self.repo() else { return; };
+        let full = repo.root.join(path);
         #[cfg(windows)]
         {
             let _ = std::process::Command::new("explorer")
@@ -1477,8 +1482,10 @@ impl GitLoomApp {
         // and fire only when the configured combination is pressed.
         let bound = |name: &str| ctx.input(|i| self.keymap_hit(i, name));
         let mut fetch_hit = false;
+        let mut pull_hit = false;
         if self.settings.keymap.contains_key("commit") { commit = bound("commit"); }
         if self.settings.keymap.contains_key("push") { push = bound("push"); }
+        if self.settings.keymap.contains_key("pull") && bound("pull") { pull_hit = true; }
         if self.settings.keymap.contains_key("fetch") && bound("fetch") { fetch_hit = true; }
         if self.settings.keymap.contains_key("update") { update = bound("update"); }
         if self.settings.keymap.contains_key("find") { find = bound("find"); }
@@ -1493,6 +1500,7 @@ impl GitLoomApp {
             return;
         }
         if fetch_hit { self.fetch(); }
+        if pull_hit { self.pull(); }
         if find {
             self.open_find_action();
         }

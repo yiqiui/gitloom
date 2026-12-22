@@ -267,7 +267,15 @@ pub fn install(ctx: &egui::Context, p: Palette) {
 }
 
 /// Best effort detection of the OS theme; defaults to dark when it cannot be read.
+/// The probe spawns a subprocess, so its result is cached: the settings UI calls this
+/// on every repaint and must never block the UI thread repeatedly.
 pub fn system_is_dark() -> bool {
+    use std::sync::OnceLock;
+    static DARK: OnceLock<bool> = OnceLock::new();
+    *DARK.get_or_init(probe_system_dark)
+}
+
+fn probe_system_dark() -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

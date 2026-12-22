@@ -52,7 +52,7 @@ fn candidates() -> Vec<(PathBuf, Slot, &'static [&'static str])> {
             (r"C:\Windows\Fonts\simhei.ttf", Slot::Cjk, &["SimHei"]),
             (r"C:\Windows\Fonts\malgun.ttf", Slot::Intl, &["Malgun Gothic"]),
             (r"C:\Windows\Fonts\meiryo.ttf", Slot::Japanese, &["Meiryo"]),
-            (r"C:\Windows\Fontsrial.ttf", Slot::Cyrillic, &["Arial"]),
+            (r"C:\Windows\Fonts\arial.ttf", Slot::Cyrillic, &["Arial"]),
         ]
     } else if cfg!(target_os = "macos") {
         vec![
@@ -227,7 +227,7 @@ fn map(path: &Path) -> Option<&'static [u8]> {
     let map = unsafe { Mmap::map(&file) }.ok()?;
     let maps = MAPS.get_or_init(|| Mutex::new(Vec::new()));
     let mut maps = maps.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(m) = maps.iter().find(|m| m.len() == map.len() && m[0] == map[0]) {
+    if let Some(m) = maps.iter().find(|m| !m.is_empty() && !map.is_empty() && m.len() == map.len() && m[0] == map[0]) {
         let ptr = m.as_ptr();
         let len = m.len();
         return Some(unsafe { std::slice::from_raw_parts(ptr, len) });

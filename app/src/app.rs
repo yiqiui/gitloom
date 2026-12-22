@@ -940,6 +940,9 @@ impl GitLoomApp {
         self.dev_do_at = self.time + 2.0;
         match name {
             "reanalyze" => self.reanalyze_commit(),
+            "shortcuts" => self.dialogs.push(crate::app::Dialog::Shortcuts),
+            "about" => self.dialogs.push(crate::app::Dialog::About),
+            "find" => self.open_find_action(),
             "settings_tab_keymap" => { self.settings.settings_tab = "keymap".to_string(); self.windows.tags = false; self.dialogs.push(crate::app::Dialog::Settings); }
             "stageall" => self.commit.checked.retain(|_, on| {
                 *on = true;
@@ -1161,8 +1164,10 @@ impl GitLoomApp {
         let _ = self.settings.save();
     }
 
-    pub fn repo(&self) -> Repo {
-        self.repo.clone().expect("a repository is open")
+    /// Returns the active repository, if any. UI-thread callers must never panic when
+    /// a repository is closed while a deferred callback is still pending.
+    pub fn repo(&self) -> Option<Repo> {
+        self.repo.clone()
     }
 
     pub fn current_branch(&self) -> String {
@@ -1253,10 +1258,14 @@ impl GitLoomApp {
         let sid = self.session_id();
         self.note_spawn(sid);
         self.executor.spawn(0, move || {
-            Msg::Session(
-                sid,
-                Box::new(Msg::Op(op, Box::new(job(svc, repo).map_err(err)))),
-            )
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(svc, repo)))
+                .unwrap_or_else(|e| {
+                    let msg = e.downcast_ref::<&str>().copied()
+                        .or_else(|| e.downcast_ref::<String>().map(|s| s.as_str()))
+                        .unwrap_or("background operation panicked");
+                    Err(gitloom_core::Error::Invalid(format!("Internal error: {msg}")))
+                });
+            Msg::Session(sid, Box::new(Msg::Op(op, Box::new(result.map_err(err)))))
         });
     }
 
@@ -1308,10 +1317,14 @@ impl GitLoomApp {
         let sid = self.session_id();
         self.note_spawn(sid);
         self.executor.spawn(0, move || {
-            Msg::Session(
-                sid,
-                Box::new(Msg::Cloned(Box::new(svc.clone_repo(&url, &dir).map_err(err)))),
-            )
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| svc.clone_repo(&url, &dir)))
+                .unwrap_or_else(|e| {
+                    let msg = e.downcast_ref::<&str>().copied()
+                        .or_else(|| e.downcast_ref::<String>().map(|s| s.as_str()))
+                        .unwrap_or("clone panicked");
+                    Err(gitloom_core::Error::Invalid(format!("Internal error: {msg}")))
+                });
+            Msg::Session(sid, Box::new(Msg::Cloned(Box::new(result.map_err(err)))))
         });
     }
 
@@ -1514,6 +1527,9 @@ impl GitLoomApp {
         self.diff.loading.clear();
         self.diff.blame.clear();
         self.diff.blame_loading.clear();
+        // Stash indices are positional (`stash@{n}`); after a stash is pushed/applied/dropped
+        // cached file lists would point at the wrong stash, so drop them too.
+        self.stash_files.clear();
         if full {
             self.log_gen += 1;
             let gen = self.log_gen;
@@ -1760,7 +1776,7 @@ impl GitLoomApp {
         let Some(stash) = self.stashes.iter().find(|s| s.index == index).cloned() else {
             return;
         };
-        let repo = self.repo();
+        let Some(repo) = self.repo() else { return; };
         self.task(
             0,
             move |s| s.stash_files(&repo, &stash),
@@ -2061,6 +2077,7 @@ impl GitLoomApp {
                 self.log.loading_files.remove(&hash);
                 match r {
                     Ok(files) => {
+                        if self.log.files.len() >= 512 { self.log.files.clear(); }
                         self.log.files.insert(hash, files);
                     }
                     Err(e) => self.notify(Notice::Error, e, None),
@@ -2068,12 +2085,13 @@ impl GitLoomApp {
             }
             Msg::DiffBlame(path, r) => {
                 self.diff.blame_loading.remove(&path);
-                if let Ok(lines) = *r { self.diff.blame.insert(path, lines); }
+                if let Ok(lines) = *r { if self.diff.blame.len() >= 512 { self.diff.blame.clear(); } self.diff.blame.insert(path, lines); }
             }
             Msg::Diff(req, r) => {
                 self.diff.loading.remove(&req);
                 match *r {
                     Ok(fd) => {
+                        if self.diff.cache.len() >= 512 { self.diff.cache.clear(); }
                         self.diff.cache.insert(req, fd);
                     }
                     Err(e) => self.notify(Notice::Error, e, None),
@@ -2100,6 +2118,7 @@ impl GitLoomApp {
             }
             Msg::StashFiles(index, r) => match *r {
                 Ok(v) => {
+                    if self.stash_files.len() >= 128 { self.stash_files.clear(); }
                     self.stash_files.insert(index, v);
                     if self.stash_view == Some(index) {
                         self.stash_view = None;
@@ -2332,7 +2351,7 @@ impl GitLoomApp {
         let title = format!("{} vs {}", a.chars().take(9).collect::<String>(), b.chars().take(9).collect::<String>());
         let left = a.chars().take(9).collect::<String>();
         self.pending_compare = Some((key.clone(), title, left, b.clone()));
-        let repo = self.repo.clone().unwrap();
+        let Some(repo) = self.repo.clone() else { return; };
         self.task(0, move |s| s.diff_names(&repo, &a, &b), move |r| Msg::Names(key, r.map_err(err)));
     }
 
@@ -2343,7 +2362,7 @@ impl GitLoomApp {
         let title = format!("HEAD vs {}", other);
         let left = a.get(..9).unwrap_or(&a).to_string();
         self.pending_compare = Some((key.clone(), title, left, other.to_string()));
-        let repo = self.repo();
+        let Some(repo) = self.repo() else { return; };
         let b = other.to_string();
         self.task(
             0,
@@ -2353,6 +2372,7 @@ impl GitLoomApp {
     }
 
     fn compare_ready(&mut self, key: String, files: Vec<FileChange>) {
+        if self.log.files.len() >= 512 { self.log.files.clear(); }
         self.log.files.insert(key.clone(), files);
         let pending = self.pending_compare.take().filter(|(k, ..)| *k == key);
         if let Some((k, title, left, right)) = pending {
@@ -2469,21 +2489,38 @@ impl GitLoomApp {
         }
     }
 
+    /// Re-probes the configured git version off the UI thread.
+    pub fn check_git_version(&self) {
+        let svc = self.service.clone();
+        self.executor
+            .spawn(0, move || Msg::Version(svc.version().map_err(err)));
+    }
+
+    /// Appends a console line, keeping the history bounded (low-memory guarantee).
+    fn console_line(&mut self, kind: LineKind, text: String) {
+        const MAX_CONSOLE: usize = 2000;
+        if self.console.len() >= MAX_CONSOLE {
+            let drop = MAX_CONSOLE / 4;
+            self.console.drain(..drop);
+        }
+        self.console.push((kind, text));
+    }
+
     fn log_output(&mut self, out: &CommandOutput) {
-        self.console.push((LineKind::Cmd, out.cmd.clone()));
+        self.console_line(LineKind::Cmd, out.cmd.clone());
         for l in out
             .stdout
             .lines()
             .filter(|l| !l.trim().is_empty() && !l.contains('%'))
         {
-            self.console.push((LineKind::Out, l.to_string()));
+            self.console_line(LineKind::Out, l.to_string());
         }
         for l in out
             .stderr
             .lines()
             .filter(|l| !l.trim().is_empty() && !l.contains('%'))
         {
-            self.console.push((LineKind::Err, l.to_string()));
+            self.console_line(LineKind::Err, l.to_string());
         }
     }
 
@@ -2515,7 +2552,7 @@ impl GitLoomApp {
             Op::NewBranch => tr("Branch created"),
             Op::DeleteBranch => tr("Branch deleted"),
             Op::RenameBranch => tr("Branch renamed"),
-            Op::Merge | Op::Rebase | Op::CherryPick | Op::Revert | Op::Progress => {
+            Op::Merge | Op::Rebase | Op::CherryPick | Op::Revert => {
                 tr("Completed successfully")
             }
             Op::Reset => tr("Reset completed"),
@@ -2573,7 +2610,7 @@ impl GitLoomApp {
     }
 
     fn op_failed(&mut self, e: String) {
-        self.console.push((LineKind::Err, e.clone()));
+        self.console_line(LineKind::Err, e.clone());
         if e == "DIVERGED" {
             if let Some(upstream) = self.diverged_upstream.take() {
                 if self.in_background() {
@@ -2670,7 +2707,13 @@ impl GitLoomApp {
             self.diverged_upstream = Some(upstream);
             self.run_op(Op::Update, move |svc, repo| {
                 match svc.fast_forward(&repo, &up) {
-                    Err(gitloom_core::Error::Git { code, .. }) if code == 128 => {
+                    // Exit code 128 is git's generic fatal error (network, auth, lock, bad
+                    // object...). Only classify as divergence when git actually says so.
+                    Err(gitloom_core::Error::Git { code: 128, stderr, .. })
+                        if stderr.contains("not possible to fast-forward")
+                            || stderr.contains("divergent branches")
+                            || stderr.contains("Need to specify how to reconcile") =>
+                    {
                         Err(gitloom_core::Error::Invalid("DIVERGED".into()))
                     }
                     other => other,

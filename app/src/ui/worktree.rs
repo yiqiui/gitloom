@@ -11,12 +11,15 @@ use crate::ui::{
 
 pub fn toolbar(app: &mut GitLoomApp, ui: &mut Ui) {
     if widgets::icon_button(ui, Icon::Plus, false, &tr("Add Worktree")) {
-        let repo = app.repo();
-        let default_dir = repo
-            .root
-            .parent()
-            .map(|p| p.join(format!("{}-wt", repo.name())))
-            .map(|p| p.display().to_string())
+        let default_dir = app
+            .repo()
+            .map(|repo| {
+                repo.root
+                    .parent()
+                    .map(|p| p.join(format!("{}-wt", repo.name())))
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            })
             .unwrap_or_default();
         app.dialogs.push(Dialog::Worktree {
             dir: default_dir,

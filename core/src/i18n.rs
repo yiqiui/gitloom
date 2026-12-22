@@ -611,6 +611,17 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("Font size:", "字体大小："),
     ("Font family:", "字体："),
     ("Monospace", "等宽字体"),
+    ("Keymap", "快捷键"),
+    ("Add a comment...", "添加评论..."),
+    ("At Revision", "指定版本"),
+    ("Comments", "评论"),
+    ("External diff opened", "已打开外部差异工具"),
+    ("Git identity saved", "Git 身份已保存"),
+    ("No repository is open", "未打开仓库"),
+    ("Operation updated", "操作已更新"),
+    ("Post Comment", "发表评论"),
+    ("I understand Hard reset permanently discards all uncommitted changes", "我理解硬重置会永久丢弃所有未提交的更改"),
+
 ];
 
 /// Compact core-UI translations for non-Chinese languages. Keys are English texts;
@@ -657,6 +668,13 @@ static CORE: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Create Patch...", "建立補丁...", "パッチを作成...", "패치 만들기...", "Créer un patch...", "Patch erstellen...", "Создать патч...", "Crear parche...", "Criar patch..."),
     ("Rollback...",  "復原...", "ロールバック...", "되돌리기...", "Annuler...", "Zurücksetzen...", "Откат...", "Revertir...", "Reverter..."),
     ("Undo Commit",  "撤銷提交", "コミットを取り消す", "커밋 취소", "Annuler le commit", "Commit rückgängig", "Отменить коммит", "Deshacer commit", "Desfazer commit"),
+
+    ("Keymap", "快捷鍵", "キーマップ", "단축키", "Raccourcis", "Tastenkürzel", "Горячие клавиши", "Atajos", "Atalhos"),
+    ("Add a comment...", "新增註解...", "コメントを追加...", "댓글 추가...", "Ajouter un commentaire...", "Kommentar hinzufügen...", "Добавить комментарий...", "Añadir comentario...", "Adicionar comentário..."),
+    ("At Revision", "指定版本", "指定リビジョン", "지정 리비전", "À la révision", "Bei Revision", "На ревизии", "En la revisión", "Na revisão"),
+    ("Comments", "註解", "コメント", "댓글", "Commentaires", "Kommentare", "Комментарии", "Comentarios", "Comentários"),
+    ("Post Comment", "發表評論", "コメントを投稿", "댓글 게시", "Publier le commentaire", "Kommentar senden", "Отправить комментарий", "Publicar comentario", "Publicar comentário"),
+    ("No repository is open", "未開啟儲存庫", "リポジトリが開かれていません", "열린 저장소가 없습니다", "Aucun dépôt ouvert", "Kein Repository geöffnet", "Репозиторий не открыт", "No hay repositorio abierto", "Nenhum repositório aberto"),
 ];
 
 pub fn tr(key: &str) -> String {
@@ -668,14 +686,15 @@ pub fn tr(key: &str) -> String {
             .map(|m| m.1.to_string())
             .unwrap_or_else(|| key.to_string()),
         other => {
-            let idx = match other {
-                Lang::ZhTw => 1, Lang::Ja => 2, Lang::Ko => 3, Lang::Fr => 4,
-                Lang::De => 5, Lang::Ru => 6, Lang::Es => 7, Lang::Pt => 8,
-                _ => 0,
+            // CORE columns: 0=zh-TW, 1=ja, 2=ko, 3=fr, 4=de, 5=ru, 6=es, 7=pt.
+            let col = match other {
+                Lang::ZhTw => 0, Lang::Ja => 1, Lang::Ko => 2, Lang::Fr => 3,
+                Lang::De => 4, Lang::Ru => 5, Lang::Es => 6, Lang::Pt => 7,
+                _ => return key.to_string(),
             };
             CORE.iter()
                 .find(|m| m.0 == key)
-                .map(|m| match idx {
+                .map(|m| match col {
                     0 => m.1, 1 => m.2, 2 => m.3, 3 => m.4,
                     4 => m.5, 5 => m.6, 6 => m.7, 7 => m.8,
                     _ => key,
@@ -757,6 +776,27 @@ mod tests {
                 "placeholder mismatch for {en}"
             );
         }
+    }
+
+    #[test]
+    fn core_table_uses_the_correct_column_for_every_language() {
+        // Each language must use its own column of CORE, not an adjacent one.
+        // Regression: an off-by-one made zh-TW show Japanese, ja show Korean, etc.
+        let expected: &[(Lang, &str)] = &[
+            (Lang::ZhTw, "設定"),   // Settings, col 0
+            (Lang::Ja, "設定"),     // Settings, col 1
+            (Lang::Ko, "설정"),     // Settings, col 2
+            (Lang::Fr, "Paramètres"), // col 3
+            (Lang::De, "Einstellungen"), // col 4
+            (Lang::Ru, "Настройки"), // col 5
+            (Lang::Es, "Ajustes"), // col 6
+            (Lang::Pt, "Configurações"), // col 7
+        ];
+        for (lang, want) in expected {
+            set_lang(*lang);
+            assert_eq!(tr("Settings"), *want, "wrong CORE column for {lang:?}");
+        }
+        set_lang(Lang::En);
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
         .id(egui::Id::new("merge_window"))
         .open(&mut open)
         .default_size([1200.0, 760.0])
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .min_width(640.0)
         .min_height(360.0)
         .vscroll(false)
