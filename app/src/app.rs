@@ -1495,12 +1495,16 @@ impl GitLoomApp {
             |r| Msg::Stashes(r.map_err(err)),
         );
         self.last_refresh = self.time;
+        // Working-tree diffs and blame are invalidated on every refresh (including watcher
+        // refreshes), otherwise edited files keep showing stale content indefinitely.
+        self.diff
+            .cache
+            .retain(|k, _| matches!(k.spec, DiffSpec::Revisions { .. }));
+        self.diff.loading.clear();
+        self.diff.blame.clear();
+        self.diff.blame_loading.clear();
         if full {
             self.log_gen += 1;
-            self.diff
-                .cache
-                .retain(|k, _| matches!(k.spec, DiffSpec::Revisions { .. }));
-            self.diff.loading.clear();
             let gen = self.log_gen;
             let (r1, r2) = (repo.clone(), repo.clone());
             self.task(

@@ -66,6 +66,9 @@ pub struct CommitOptions {
     pub stage_and_only: bool,
     /// Sign the commit with the configured GPG/SSH key (`-S`).
     pub gpg_sign: bool,
+    /// Optional hooks executed in the same background job as the commit.
+    pub pre_hook: Option<String>,
+    pub post_hook: Option<String>,
 }
 
 /// Options of IDEA's merge dialog.
@@ -486,7 +489,11 @@ impl GitCliService {
             a.push("--".into());
             a.extend(o.paths.iter().cloned());
         }
-        self.ok(&repo.root, &a)
+        let result = self.ok(&repo.root, &a)?;
+        if let Some(hook) = o.post_hook.as_deref().filter(|s| !s.trim().is_empty()) {
+            let _ = self.run_script(repo, hook);
+        }
+        Ok(result)
     }
 
     /// Discards local changes. Unversioned files are deleted, tracked files restored from HEAD.

@@ -313,6 +313,8 @@ impl GitLoomApp {
             stage_and_only: !(selected.is_empty() && finishing)
                 && !(all_staged_selected && all_index_covered),
             gpg_sign: self.settings.sign_commits,
+            pre_hook: self.settings.pre_commit_hook.clone(),
+            post_hook: self.settings.post_commit_hook.clone(),
         };
         // No file selected means the commit only finishes the interrupted operation.
         self.commit.last_count = selected.len();
@@ -1446,8 +1448,7 @@ impl GitLoomApp {
         let mut refresh = false;
         let mut escape = false;
         let mut find = false;
-        let mut custom_commit = false;
-        let mut custom_push = false;
+        let mut commit_push_hit = false;
         ctx.input(|i| {
             let m: Modifiers = i.modifiers;
             let ctrl = m.ctrl || m.command;
@@ -1484,8 +1485,7 @@ impl GitLoomApp {
         if self.settings.keymap.contains_key("rollback") { rollback = bound("rollback"); }
         if self.settings.keymap.contains_key("diff") { diff = bound("diff"); }
         if self.settings.keymap.contains_key("refresh") { refresh = bound("refresh"); }
-        custom_commit = false;
-        custom_push = false;
+        if self.settings.keymap.contains_key("commit_push") && bound("commit_push") { commit_push_hit = true; }
         if let Some(tab) = tab {
             self.select_tool(ctx, tab);
         }
@@ -1517,13 +1517,16 @@ impl GitLoomApp {
             self.ops_anchor = ctx.input(|i| i.screen_rect()).left_top() + egui::vec2(60.0, 34.0);
             self.ops_popup = true;
         }
-        if commit || custom_commit {
+        if commit {
             crate::ui::commit::focus_commit(self, ctx);
         }
         if commit_now {
             self.do_commit(false);
         }
-        if push || custom_push {
+        if commit_push_hit {
+            self.do_commit(true);
+        }
+        if push {
             self.open_push_dialog();
         }
         if update {

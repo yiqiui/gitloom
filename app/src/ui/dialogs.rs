@@ -901,25 +901,27 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         Dialog::About => {
             let p = pal();
             let mut close = false;
-            let still_open = form(ctx, "dlg_about", tr("About GitLoom"), 420.0, |ui| {
+            let still_open = form(ctx, "dlg_about", tr("About GitLoom"), 380.0, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(6.0);
-                    let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
+                    ui.add_space(10.0);
+                    let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
                     icons::draw(ui.painter(), Icon::Logo, rect, p.accent);
-                    ui.add_space(4.0);
-                    widgets::text(ui.painter(), pos2(rect.center().x, rect.bottom() + 18.0), Align2::CENTER_CENTER, "GitLoom", widgets::heading(), p.text);
-                    ui.add_space(24.0);
+                    ui.add_space(8.0);
+                    ui.strong("GitLoom");
+                    ui.add_space(6.0);
                     widgets::dim_label(ui, &tr("A Git client with the feel of IntelliJ IDEA"));
-                    ui.add_space(4.0);
-                    let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
-                    widgets::dim_label(ui, version);
-                    widgets::dim_label(ui, "Rust + egui  \u{b7}  Licensed under the Apache License 2.0");
-                });
-                ui.add_space(14.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::primary_button(ui, &tr("OK")) {
-                        close = true;
-                    }
+                    ui.add_space(10.0);
+                    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+                    ui.add(egui::Label::new(egui::RichText::new(version).monospace().color(p.accent)).selectable(false));
+                    ui.add_space(6.0);
+                    widgets::dim_label(ui, "Rust + egui  ·  Apache-2.0");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if widgets::text_button(ui, &tr("Keyboard Shortcuts")) { app.dialogs.push(Dialog::Shortcuts); }
+                        if widgets::text_button(ui, &tr("Settings...")) { app.dialogs.push(Dialog::Settings); }
+                    });
+                    ui.add_space(10.0);
+                    if ui.add_sized([88.0, 28.0], egui::Button::new(tr("OK"))).clicked() { close = true; }
                 });
             });
             if !close && still_open {
