@@ -5,6 +5,17 @@ All notable changes to GitLoom are documented here. The format follows
 [VERSIONING.md](VERSIONING.md).
 
 ## [0.1.10] - 2026-12-20
+### 2026-12-22 Multi-role review fixes
+
+- Settings dialog: tabbed two-pane layout (no more scrolling wall or language dropdown overlap);
+  fixed window sizing; common UI strings localized for 10 languages using a compact static table.
+- Font fallback: added Korean (Malgun Gothic), Japanese (Meiryo) and Cyrillic (Arial) system
+  font mappings so CJK/Korean/Russian text no longer renders as tofu.
+- i18n generator no longer overwrites the runtime translation tables (would have deleted 8 languages).
+- Commit hooks now actually execute around the commit in the background job.
+- Diff/blame caches are invalidated on every refresh (watcher-triggered included).
+- Commit-and-push keybinding now works; About dialog layout compacted; dark separator color fixed.
+
 ### 2026-12-21 Settings/i18n/font polish
 
 - Fixed the Settings dialog growing indefinitely: fixed window size, no feedback loop from

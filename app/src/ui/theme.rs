@@ -62,7 +62,7 @@ impl Palette {
             hover: hex("#343639"),
             selection: hex("#2E436E"),
             border: hex("#43454A"),
-            separator: hex("#1E1F22"),
+            separator: hex("#35373C"),
             text: hex("#DFE1E5"),
             text_dim: hex("#9DA0A8"),
             text_faint: hex("#6F737A"),

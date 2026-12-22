@@ -16,6 +16,12 @@ enum Slot {
     Mono,
     Cjk,
     CjkBold,
+    /// Extra fallback for Korean glyphs.
+    Intl,
+    /// Extra fallback for Cyrillic / Greek glyphs.
+    Cyrillic,
+    /// Extra fallback for Japanese kana/kanji.
+    Japanese,
 }
 
 /// Simplified Chinese faces are preferred inside CJK collections, which usually start with Japanese.
@@ -44,6 +50,9 @@ fn candidates() -> Vec<(PathBuf, Slot, &'static [&'static str])> {
             (r"C:\Windows\Fonts\msyh.ttc", Slot::Cjk, YAHEI),
             (r"C:\Windows\Fonts\msyhbd.ttc", Slot::CjkBold, YAHEI),
             (r"C:\Windows\Fonts\simhei.ttf", Slot::Cjk, &["SimHei"]),
+            (r"C:\Windows\Fonts\malgun.ttf", Slot::Intl, &["Malgun Gothic"]),
+            (r"C:\Windows\Fonts\meiryo.ttf", Slot::Japanese, &["Meiryo"]),
+            (r"C:\Windows\Fontsrial.ttf", Slot::Cyrillic, &["Arial"]),
         ]
     } else if cfg!(target_os = "macos") {
         vec![
@@ -273,12 +282,15 @@ pub fn install(ctx: &egui::Context) {
             .map(|(_, n)| n.clone())
             .unwrap_or_default()
     };
-    let (ui, bold, mono, cjk, cjk_bold) = (
+    let (ui, bold, mono, cjk, cjk_bold, intl, cyr, jp) = (
         name(Slot::Ui),
         name(Slot::Bold),
         name(Slot::Mono),
         name(Slot::Cjk),
         name(Slot::CjkBold),
+        name(Slot::Intl),
+        name(Slot::Cyrillic),
+        name(Slot::Japanese),
     );
     let some = |names: Vec<String>| -> Vec<String> {
         names.into_iter().filter(|n| !n.is_empty()).collect()
@@ -286,18 +298,18 @@ pub fn install(ctx: &egui::Context) {
     prepend(
         &mut fonts,
         FontFamily::Proportional,
-        some(vec![ui.clone(), cjk.clone()]),
+        some(vec![ui.clone(), cjk.clone(), intl.clone(), cyr.clone(), jp.clone()]),
     );
     prepend(
         &mut fonts,
         FontFamily::Monospace,
-        some(vec![mono, cjk.clone()]),
+        some(vec![mono, cjk.clone(), intl.clone(), cyr.clone(), jp.clone()]),
     );
     // Bold CJK glyphs come from the bold face, exactly like bold Latin ones.
     prepend(
         &mut fonts,
         FontFamily::Name("Bold".into()),
-        some(vec![bold, cjk_bold, cjk, ui]),
+        some(vec![bold, cjk_bold, cjk, intl, cyr, jp, ui]),
     );
     ctx.set_fonts(fonts);
 }
