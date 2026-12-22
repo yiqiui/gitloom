@@ -545,6 +545,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         }
         Dialog::Shortcuts => {
             let mut close = false;
+            let before = app.dialogs.len();
             let still_open = form(ctx, "dlg_shortcuts", tr("Keyboard Shortcuts"), 560.0, |ui| {
                 ui.columns(3, |cols| {
                     cols[0].strong(tr("Action"));
@@ -569,8 +570,9 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 }
                 close = ui.button(tr("Close")).clicked();
             });
-            if close || !still_open { /* closed */ }
-            else { app.dialogs.push(Dialog::Shortcuts); }
+            if should_repush(!close && still_open, before, app.dialogs.len()) {
+                app.dialogs.push(Dialog::Shortcuts);
+            }
         }
         Dialog::KeyRecorder { action, error } => {
             let p = pal();
@@ -923,8 +925,9 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         }
         Dialog::Settings => {
             let mut open = true;
+            let before = app.dialogs.len();
             settings_ui::dialog(app, ctx, &mut open);
-            if open {
+            if should_repush(open, before, app.dialogs.len()) {
                 app.dialogs.push(Dialog::Settings);
             }
         }
@@ -1063,6 +1066,16 @@ fn key_binding_name(k: egui::Key) -> &'static str {
     }
 }
 
+/// Decides whether a modal that re-pushes itself to stay open should do so.
+///
+/// A modal is popped before rendering. Children (e.g. the KeyRecorder opened by a
+/// "Change" button) are pushed onto the stack during rendering. If the parent then
+/// re-pushes itself, it lands on top of the child and hides it forever. So the parent
+/// must only re-push when no child was added this frame.
+fn should_repush(open: bool, stack_len_before: usize, stack_len_after: usize) -> bool {
+    open && stack_len_after == stack_len_before
+}
+
 fn default_binding(id: &str) -> String {
     match id {
         "commit" => "Ctrl+K", "commit_push" => "Ctrl+Shift+Enter", "push" => "Ctrl+Shift+K",
@@ -1079,5 +1092,28 @@ fn shortcut_action_name(id: &str) -> String {
         "refresh" => tr("Refresh"), "rollback" => tr("Rollback"), "diff" => tr("Show Diff"),
         "find" => tr("Find Action..."), "ops" => tr("Git Operations Popup"),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_repush;
+
+    #[test]
+    fn modal_repushes_itself_when_still_open_and_no_child() {
+        // Normal case: dialog is open, nothing else opened → stay open.
+        assert!(should_repush(true, 0, 0));
+    }
+
+    #[test]
+    fn modal_does_not_repush_over_a_child_dialog() {
+        // Regression: Settings/Shortcuts opened a KeyRecorder (stack grew by one).
+        // Re-pushing would bury the child and make "Change" appear to do nothing.
+        assert!(!should_repush(true, 1, 2));
+    }
+
+    #[test]
+    fn modal_does_not_repush_when_closed() {
+        assert!(!should_repush(false, 0, 0));
     }
 }

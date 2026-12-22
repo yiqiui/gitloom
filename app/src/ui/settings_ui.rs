@@ -284,14 +284,14 @@ fn clone_section(app: &mut GitLoomApp, ui: &mut Ui) {
 
 pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
     let mut still_open = *open;
+    let mut ok_clicked = false;
     egui::Window::new(tr("Settings"))
         .id(egui::Id::new("settings_window"))
         .open(&mut still_open)
         .collapsible(false)
-        .resizable(true)
-        .default_size([720.0, 520.0])
-        .min_size([600.0, 400.0])
-        .max_size([820.0, (ctx.screen_rect().height() - 80.0).max(400.0)])
+        // Fixed size: a resizable window whose ScrollArea height derives from
+        // available_height() feeds back into itself and grows every frame.
+        .fixed_size([720.0, 560.0])
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             let tabs = [
@@ -309,13 +309,11 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 }
             });
             ui.separator();
-            // Let the body take the remaining height so the OK footer stays pinned at the
-            // bottom of the window instead of floating in a sea of empty space.
-            let footer_h = 40.0;
-            let body_h = (ui.available_height() - footer_h).max(160.0);
+            // Scroll only the body. Height is a fixed fraction of the window, not derived
+            // from available_height(), so it cannot drive window growth.
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .max_height(body_h)
+                .max_height(430.0)
                 .show(ui, |ui| {
                     ui.set_max_width(640.0);
                     match tab.as_str() {
@@ -330,8 +328,11 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 });
             ui.separator();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::primary_button(ui, &tr("OK")) { *open = false; }
+                if widgets::primary_button(ui, &tr("OK")) {
+                    ok_clicked = true;
+                }
             });
         });
-    *open = still_open;
+    // OK must close for good; otherwise the dialog loop re-pushes Settings next frame.
+    *open = still_open && !ok_clicked;
 }
