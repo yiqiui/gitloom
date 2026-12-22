@@ -5,6 +5,16 @@ All notable changes to GitLoom are documented here. The format follows
 [VERSIONING.md](VERSIONING.md).
 
 ## [0.1.10] - 2026-12-20
+### 2026-12-22 Complete-fix round
+
+- Background task panics are caught inside `task()` and delivered as errors, so loading
+  indicators and pending counters are always cleared (no more stuck spinners).
+- Default keymap is pre-populated (commit/push/pull/fetch/update/refresh/rollback/diff/find/ops)
+  so the Keymap settings tab shows real bindings and all shortcuts work out of the box.
+- Settings footer OK button no longer clipped; window height increased.
+- i18n generator fixed to never overwrite the runtime language tables.
+- Commit hooks execute around the commit; diff/blame caches invalidate on every refresh.
+
 ### 2026-12-22 Multi-role review fixes
 
 - Settings dialog: tabbed two-pane layout (no more scrolling wall or language dropdown overlap);

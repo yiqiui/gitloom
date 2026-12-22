@@ -114,7 +114,7 @@ impl Default for Settings {
             file_changelists: HashMap::new(),
             commit_messages: Vec::new(),
             commit_checks: Vec::new(),
-            keymap: std::collections::HashMap::new(),
+            keymap: default_keymap(),
             proxy: None,
             ssh_key: None,
             custom_actions: std::collections::HashMap::new(),
@@ -207,4 +207,18 @@ mod tests {
         s.push_recent("a");
         assert_eq!(s.recent_repos, vec!["a", "b"]);
     }
+}
+
+/// Default key bindings (used to populate the keymap UI and runtime shortcuts).
+pub fn default_keymap() -> std::collections::HashMap<String, String> {
+    let mut m = std::collections::HashMap::new();
+    for (action, key) in [
+        ("commit", "Ctrl+K"), ("commit_push", "Ctrl+Shift+Enter"), ("push", "Ctrl+Shift+K"),
+        ("pull", "Ctrl+P"), ("fetch", "Ctrl+F"), ("update", "Ctrl+T"),
+        ("refresh", "Ctrl+Alt+Y"), ("rollback", "Ctrl+Alt+Z"), ("diff", "Ctrl+D"),
+        ("find", "Ctrl+Shift+A"), ("ops", "Alt+`"),
+    ] {
+        m.insert(action.to_string(), key.to_string());
+    }
+    m
 }
