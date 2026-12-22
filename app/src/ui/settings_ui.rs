@@ -1,7 +1,7 @@
 //! The Settings dialog: two-pane, IDEA-style, with a category rail.
 
 use egui::{Align, Layout, Ui};
-use gitloom_core::i18n::tr;
+use gitloom_core::i18n::{tr, trf};
 use gitloom_core::settings::{Lang, Theme, UpdatePolicy};
 
 use crate::app::GitLoomApp;
@@ -246,8 +246,18 @@ fn keymap_section(app: &mut GitLoomApp, ui: &mut Ui) {
     ids.sort();
     for id in ids {
         let binding = app.settings.keymap.get(&id).cloned().unwrap_or_default();
+        let conflict = gitloom_core::settings::conflicting_action(&app.settings.keymap, &id, &binding);
         ui.horizontal(|ui| {
             ui.set_min_width(360.0);
+            // ✅ when this shortcut is unique, ❌ (with the conflicting action) when not.
+            let (mark, color) = match &conflict {
+                Some(other) => (
+                    format!("❌ {}", trf("conflicts with {a}", &[("a", &action_name(other))])),
+                    pal().error,
+                ),
+                None => ("✅".to_string(), pal().success),
+            };
+            ui.label(egui::RichText::new(mark).color(color));
             ui.label(action_name(&id));
             ui.label(egui::RichText::new(binding).monospace().color(pal().text_dim));
             if ui.button(tr("Change")).clicked() {

@@ -216,6 +216,37 @@ mod tests {
     }
 }
 
+/// Normalizes a shortcut string for comparison: trims, lowercases and unifies the
+/// modifier spelling so "Ctrl+Shift+K", "ctrl+shift+k" and "Cmd+Shift+K" compare equal.
+pub fn normalize_binding(binding: &str) -> String {
+    binding
+        .split('+')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| match p.to_ascii_lowercase().as_str() {
+            "cmd" | "command" => "ctrl".to_string(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+/// Returns the action name that conflicts with `action`/`binding`, if any.
+pub fn conflicting_action(
+    keymap: &std::collections::HashMap<String, String>,
+    action: &str,
+    binding: &str,
+) -> Option<String> {
+    let want = normalize_binding(binding);
+    if want.is_empty() {
+        return None;
+    }
+    keymap
+        .iter()
+        .find(|(a, b)| a.as_str() != action && normalize_binding(b) == want)
+        .map(|(a, _)| a.clone())
+}
+
 /// Default key bindings (used to populate the keymap UI and runtime shortcuts).
 pub fn default_keymap() -> std::collections::HashMap<String, String> {
     let mut m = std::collections::HashMap::new();
@@ -228,4 +259,29 @@ pub fn default_keymap() -> std::collections::HashMap<String, String> {
         m.insert(action.to_string(), key.to_string());
     }
     m
+}
+
+#[cfg(test)]
+mod keymap_tests {
+    use super::*;
+
+    #[test]
+    fn normalize_unifies_case_cmd_and_spacing() {
+        assert_eq!(normalize_binding(" Ctrl+Shift+K "), normalize_binding("cmd+shift+k"));
+        assert_eq!(normalize_binding("Ctrl+K"), normalize_binding("ctrl + k"));
+    }
+
+    #[test]
+    fn detects_conflicts_but_not_self() {
+        let mut map = default_keymap();
+        // A duplicate binding on another action is a conflict.
+        assert_eq!(conflicting_action(&map, "push", "Ctrl+K"), Some("commit".to_string()));
+        // The action's own binding is not a conflict.
+        assert_eq!(conflicting_action(&map, "commit", "Ctrl+K"), None);
+        // A unique binding is fine.
+        assert_eq!(conflicting_action(&map, "commit", "Ctrl+Alt+Q"), None);
+        // Case-insensitive conflict detection.
+        map.insert("push".into(), "ctrl+k".into());
+        assert_eq!(conflicting_action(&map, "x", "CTRL+K").is_some(), true);
+    }
 }

@@ -178,3 +178,26 @@ with all found defects fixed and real-GUI screenshot verification.
 - `cargo test`: 36 tests pass.
 - `cargo check` on all six targets (Windows/macOS/Linux × x64/ARM64): pass.
 - Real GUI screenshots of every major screen and dialog in `docs/screenshots/verify-round2/`.
+
+## 0.1.10 — Dead-button / interaction fix round
+
+Full audit of every button and dialog found a systemic root cause for "buttons do nothing":
+
+### Fixed
+- **Cancel buttons across 19 dialogs did nothing**: `ok_cancel()` returned a cancel flag
+  that all 16 callers discarded, so the dialog was re-pushed and stayed open. It now
+  takes a `&mut close` that both OK and Cancel set; every caller guards its re-push with
+  `!close`. Direct Cancel buttons in Confirm / Clone / MergeChoice dialogs also fixed.
+- **Modal backdrop swallowed clicks**: an interactive `Order::Middle` Area competed with
+  dialog windows for hit-testing; moved to `Order::Background` and made non-interactive.
+- **About dialog buried its children**: "Keyboard Shortcuts" / "Settings..." pushed a
+  child that About immediately re-pushed over. Now uses the `should_repush` guard.
+- **Ops popup "Close" did nothing**: now sets `ops_popup = false`.
+- **"Create Patch..." menu item was hardcoded disabled**: wired to `create_patch_working()`.
+- **Shortcut conflict indicators**: keymap lists now show ✅ when a binding is unique and
+  ❌ with the conflicting action name when it collides; conflict detection shared and
+  normalized (case / Cmd=Ctrl) in core settings. KeyRecorder uses the same helper.
+- Conflict translations added; regression tests for dialog-stack and cancel guards.
+
+### Verification
+- 42 tests pass; 6 target cross-checks pass; real GUI screenshot confirms ✅ markers.

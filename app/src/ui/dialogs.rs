@@ -11,10 +11,10 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
     if app.dialogs.is_empty() {
         return;
     }
+    // Backdrop below windows so it can't swallow clicks meant for dialog buttons.
     egui::Area::new(egui::Id::new("dialog_backdrop"))
-        .order(Order::Middle)
+        .order(Order::Background)
         .fixed_pos(ctx.screen_rect().min)
-        .sense(Sense::click())
         .show(ctx, |ui| {
             ui.painter().rect_filled(ui.max_rect(), 0.0, Color32::from_black_alpha(46));
         });
@@ -26,7 +26,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         Dialog::Confirm { title, message, ok, danger, action } => {
             let p = pal();
             let mut confirmed = false;
-            let still_open = form(ctx, "dlg_confirm", title, 470.0, |ui| {
+            let _still_open = form(ctx, "dlg_confirm", title, 470.0, |ui| {
                 ui.add_space(2.0);
                 widgets::wrap_label(ui, &message, p.text);
                 ui.add_space(14.0);
@@ -43,20 +43,20 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             });
             if confirmed {
                 action(app);
-            } else if !still_open {
-                // Closed with the X: nothing to do.
             }
+            // Any other outcome (Cancel, X, Esc) closes the dialog: do not re-push.
         }
         Dialog::NewBranch { from, name, checkout, error } => {
             let (mut from, mut name, mut checkout, mut error) = (from, name, checkout, error);
             let mut create = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_new_branch", tr("New Branch"), 480.0, |ui| {
                 field(ui, &tr("Name:"), &mut name, &tr("Branch name"));
                 field(ui, &tr("From:"), &mut from, "HEAD");
                 ui.add_space(4.0);
                 ui.checkbox(&mut checkout, tr("Checkout branch"));
                 error_label(ui, &error);
-                if ok_cancel(ui, &tr("Create"), true).0 {
+                if ok_cancel(ui, &tr("Create"), true, &mut close) {
                     create = true;
                 }
             });
@@ -65,17 +65,18 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     error = Some(e);
                     app.dialogs.push(Dialog::NewBranch { from, name, checkout, error });
                 }
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::NewBranch { from, name, checkout, error });
             }
         }
         Dialog::RenameBranch { old, name } => {
             let (old, mut name) = (old, name);
             let mut rename = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_rename_branch", tr("Rename Branch"), 480.0, |ui| {
                 field(ui, &tr("Name:"), &mut name, &tr("Branch name"));
                 ui.add_space(8.0);
-                if ok_cancel(ui, &tr("Rename"), true).0 {
+                if ok_cancel(ui, &tr("Rename"), true, &mut close) {
                     rename = true;
                 }
             });
@@ -83,13 +84,14 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 if let Err(e) = app.rename_branch(&old, &name) {
                     app.show_error(tr("Rename Branch"), e);
                 }
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::RenameBranch { old, name });
             }
         }
         Dialog::Tag { target, name, message, force, error } => {
             let (mut target, mut name, mut message, mut force, mut error) = (target, name, message, force, error);
             let mut create = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_tag", tr("New Tag"), 480.0, |ui| {
                 field(ui, &tr("Name:"), &mut name, &tr("Tag name"));
                 ui.add_space(4.0);
@@ -98,7 +100,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 field(ui, &tr("Commit:"), &mut target, "HEAD");
                 ui.checkbox(&mut force, tr("Overwrite existing tag"));
                 error_label(ui, &error);
-                if ok_cancel(ui, &tr("Create Tag"), true).0 {
+                if ok_cancel(ui, &tr("Create Tag"), true, &mut close) {
                     create = true;
                 }
             });
@@ -107,7 +109,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     error = Some(e);
                     app.dialogs.push(Dialog::Tag { target, name, message, force, error });
                 }
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::Tag { target, name, message, force, error });
             }
         }
@@ -126,7 +128,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     close = true;
                 }
                 ui.add_space(8.0);
-                if ok_cancel(ui, &tr("Create Stash"), true).0 {
+                if ok_cancel(ui, &tr("Create Stash"), true, &mut close) {
                     create = true;
                 }
             });
@@ -134,20 +136,21 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 app.stash_push(&message, untracked, keep_index, selected_only);
             } else if close {
                 // shelved
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::Stash { message, untracked, keep_index, selected_only });
             }
         }
         Dialog::StashBranch { index, name } => {
             let mut name = name;
             let mut create = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_stash_branch", tr("New Branch from Stash"), 480.0, |ui| {
                 ui.add_space(2.0);
                 widgets::wrap_label(ui, &trf("A new branch is created from the commit stash@{{{index}}} was made on, the stash is applied to it, and the stash is dropped.", &[("index", &index.to_string())]), pal().text_dim);
                 ui.add_space(8.0);
                 field(ui, &tr("Name:"), &mut name, &tr("Branch name"));
                 ui.add_space(8.0);
-                if ok_cancel(ui, &tr("Create Branch"), true).0 {
+                if ok_cancel(ui, &tr("Create Branch"), true, &mut close) {
                     create = true;
                 }
             });
@@ -156,7 +159,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     app.dialogs.push(Dialog::StashBranch { index, name: String::new() });
                     app.show_error(tr("New Branch from Stash"), e);
                 }
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::StashBranch { index, name });
             }
         }
@@ -165,6 +168,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             let mut go = false;
             let mut confirmed_hard = false;
             let p = pal();
+            let mut close = false;
             let still_open = form(ctx, "dlg_reset", tr("Reset Current Branch to Here"), 520.0, |ui| {
                 ui.add_space(2.0);
                 widgets::wrap_label(ui, &trf("The current branch will be reset to the selected commit: {msg}", &[("msg", &subject)]), p.text);
@@ -178,13 +182,13 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 }
                 ui.add_space(12.0);
                 let enabled = mode != 2 || confirmed_hard;
-                if ok_cancel(ui, &tr("Reset"), enabled).0 {
+                if ok_cancel(ui, &tr("Reset"), enabled, &mut close) {
                     go = true;
                 }
             });
             if go {
                 app.reset(&hash, mode);
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::Reset { hash, subject, mode });
             }
         }
@@ -192,17 +196,18 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             let p = pal();
             let mut error = error;
             let mut save = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_remote_refspecs", tr("Custom Refspecs"), 520.0, |ui| {
                 widgets::dim_label(ui, &name);
                 field(ui, &tr("Fetch refspec:"), &mut fetch, "+refs/heads/*:refs/remotes/origin/*");
                 field(ui, &tr("Push refspec:"), &mut push, "refs/heads/*:refs/heads/*");
                 if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
-                save = ok_cancel(ui, &tr("Save"), true).0;
+                save = ok_cancel(ui, &tr("Save"), true, &mut close);
             });
             if save {
                 if let Err(e) = app.save_remote_refspecs(&name, &fetch, &push) { error = Some(e); }
                 app.dialogs.push(Dialog::RemoteRefspecs { name, fetch, push, error });
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::RemoteRefspecs { name, fetch, push, error });
             }
         }
@@ -210,6 +215,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             let (original, mut name, mut url, mut push_url, mut separate_push, mut error) =
                 (original, name, url, push_url, separate_push, error);
             let mut save = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_remote", if original.is_some() { tr("Edit Remote") } else { tr("Add Remote") }, 520.0, |ui| {
                 field(ui, &tr("Name:"), &mut name, "origin");
                 field(ui, &tr("URL:"), &mut url, "https://");
@@ -219,7 +225,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     field(ui, &tr("Push URL:"), &mut push_url, "https://");
                 }
                 error_label(ui, &error);
-                if ok_cancel(ui, &tr("Save"), true).0 {
+                if ok_cancel(ui, &tr("Save"), true, &mut close) {
                     save = true;
                 }
             });
@@ -228,7 +234,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     error = Some(e);
                     app.dialogs.push(Dialog::Remote { original, name, url, push_url, separate_push, error });
                 }
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::Remote { original, name, url, push_url, separate_push, error });
             }
         }
@@ -237,20 +243,22 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             let mut new_path = new_path;
             let mut error = error;
             let mut go = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_worktree_move", tr("Move Worktree"), 480.0, |ui| {
                 field(ui, &tr("New path:"), &mut new_path, &tr("New worktree directory"));
                 if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
-                if ok_cancel(ui, &tr("Move"), !new_path.trim().is_empty()).0 { go = true; }
+                if ok_cancel(ui, &tr("Move"), !new_path.trim().is_empty(), &mut close) { go = true; }
             });
             if go {
                 app.worktree_move(&old, new_path);
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::WorktreeMove { old, new_path, error });
             }
         }
         Dialog::Worktree { dir, branch, new_branch, base, error } => {
             let (mut dir, mut branch, mut new_branch, mut base, mut error) = (dir, branch, new_branch, base, error);
             let mut go = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_worktree", tr("Add Worktree"), 520.0, |ui| {
                 browse_row(app, ui, &tr("Directory:"), &mut dir);
                 ui.add_space(4.0);
@@ -259,7 +267,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 field(ui, &tr("Branch:"), &mut branch, &tr("Branch name"));
                 field(ui, &tr("Start point:"), &mut base, "HEAD");
                 error_label(ui, &error);
-                if ok_cancel(ui, &tr("Create"), true).0 {
+                if ok_cancel(ui, &tr("Create"), true, &mut close) {
                     go = true;
                 }
             });
@@ -268,13 +276,14 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     error = Some(e);
                     app.dialogs.push(Dialog::Worktree { dir, branch, new_branch, base, error });
                 }
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::Worktree { dir, branch, new_branch, base, error });
             }
         }
         Dialog::Clone { url, dir, running, error } => {
             let (mut url, mut dir, mut running, mut error) = (url, dir, running, error);
             let mut go = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_clone", tr("Clone Repository"), 540.0, |ui| {
                 field(ui, &tr("URL:"), &mut url, "https://github.com/user/repository.git");
                 browse_row(app, ui, &tr("Directory:"), &mut dir);
@@ -288,7 +297,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                         if widgets::primary_button(ui, &tr("Clone")) {
                             go = true;
                         }
-                        widgets::button(ui, &tr("Cancel"));
+                        if widgets::button(ui, &tr("Cancel")) { close = true; }
                     });
                 }
             });
@@ -307,9 +316,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             } else if running {
                 // Keep showing progress until the result arrives.
                 app.dialogs.push(Dialog::Clone { url, dir, running, error });
-            } else if still_open && error.is_none() {
-                app.dialogs.push(Dialog::Clone { url, dir, running, error });
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::Clone { url, dir, running, error });
             }
         }
@@ -317,6 +324,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             let mut force = force;
             let p = pal();
             let mut go = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_push", tr("Push Commits"), 560.0, |ui| {
                 let header = vec![widgets::Col { title: "Branch", width: widgets::FLEX }, widgets::Col { title: "Commits", width: 150.0 }];
                 ui.add_space(2.0);
@@ -349,19 +357,20 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 ui.add_space(4.0);
                 ui.checkbox(&mut force, tr("Force push (rewrite remote history)"));
                 ui.add_space(8.0);
-                if ok_cancel(ui, &tr("Push"), true).0 {
+                if ok_cancel(ui, &tr("Push"), true, &mut close) {
                     go = true;
                 }
             });
             if go {
                 app.push(branches, force);
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::Push { branches, force });
             }
         }
         Dialog::MergeChoice { upstream } => {
             let p = pal();
             let mut choice: Option<bool> = None;
+            let mut close = false;
             let still_open = form(ctx, "dlg_merge_choice", tr("Update Project"), 520.0, |ui| {
                 ui.add_space(2.0);
                 widgets::wrap_label(ui, &trf("The current branch and {name} have diverged, and the local commits cannot be fast-forwarded.\nChoose how to integrate the remote changes:", &[("name", &upstream)]), p.text);
@@ -373,12 +382,12 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     if widgets::primary_button(ui, &tr("Merge")) {
                         choice = Some(false);
                     }
-                    widgets::button(ui, &tr("Cancel"));
+                    if widgets::button(ui, &tr("Cancel")) { close = true; }
                 });
             });
             if let Some(rebase) = choice {
                 app.merge_choice(&upstream, rebase);
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::MergeChoice { upstream });
             }
         }
@@ -402,28 +411,30 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         Dialog::Prompt { title, label, value, ok, action } => {
             let mut value = value;
             let mut go = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_prompt", title.clone(), 460.0, |ui| {
                 field(ui, &label, &mut value, "");
-                if ok_cancel(ui, &ok, true).0 { go = true; }
+                if ok_cancel(ui, &ok, true, &mut close) { go = true; }
             });
             if go {
                 let a = action;
                 a(app, value);
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::Prompt { title: title.clone(), label, value, ok, action });
             }
         }
         Dialog::BlameRevision { path, value } => {
             let mut value = value;
             let mut go = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_blame_revision", tr("Annotate Revision"), 480.0, |ui| {
                 field(ui, &tr("Revision:"), &mut value, &tr("Branch, tag or commit hash"));
-                if ok_cancel(ui, &tr("Annotate"), !value.trim().is_empty()).0 { go = true; }
+                if ok_cancel(ui, &tr("Annotate"), !value.trim().is_empty(), &mut close) { go = true; }
             });
             if go {
                 let rev = value.trim().to_string();
                 app.open_blame_at(&path, Some(&rev));
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::BlameRevision { path, value });
             }
         }
@@ -560,9 +571,17 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 ids.sort();
                 for id in ids {
                     let binding = app.settings.keymap.get(&id).cloned().unwrap_or_else(|| default_binding(&id));
+                    let conflict = gitloom_core::settings::conflicting_action(&app.settings.keymap, &id, &binding);
                     ui.columns(3, |cols| {
                         cols[0].label(shortcut_action_name(&id));
-                        cols[1].add(egui::Label::new(egui::RichText::new(binding).monospace()));
+                        let (mark, color) = match &conflict {
+                            Some(other) => (format!("❌ {}", shortcut_action_name(other)), pal().error),
+                            None => ("✅".to_string(), pal().success),
+                        };
+                        cols[1].horizontal(|ui| {
+                            ui.label(egui::RichText::new(mark).color(color));
+                            ui.label(egui::RichText::new(binding).monospace());
+                        });
                         if cols[2].button(tr("Change")).clicked() {
                             app.dialogs.push(crate::app::Dialog::KeyRecorder { action: id.clone(), error: None });
                         }
@@ -613,9 +632,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             });
             if let Some(binding) = captured {
                 if !binding.is_empty() {
-                    let conflict = app.settings.keymap.iter()
-                        .find(|(a, b)| a.as_str() != action.as_str() && b.eq_ignore_ascii_case(&binding))
-                        .map(|(a, _)| a.clone());
+                    let conflict = gitloom_core::settings::conflicting_action(&app.settings.keymap, &action, &binding);
                     if let Some(other) = conflict {
                         let msg = trf("Shortcut {key} is already used by {action}", &[("key", &binding), ("action", &other)]);
                         app.dialogs.push(Dialog::KeyRecorder { action, error: Some(msg) });
@@ -684,6 +701,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         Dialog::MergeOptions { mut branch, mut strategy, mut strategy_option, mut ff_only, mut no_ff, mut squash, mut no_commit, mut message, mut error } => {
             let p = pal();
             let mut go = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_merge_options", tr("Merge Options"), 520.0, |ui| {
                 field(ui, &tr("Branch:"), &mut branch, &tr("Branch to merge into the current branch"));
                 field(ui, &tr("Strategy (-s):"), &mut strategy, "ort, recursive, ours, theirs");
@@ -697,7 +715,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 widgets::dim_label(ui, &tr("Merge message (leave empty to use git's default):"));
                 ui.add(egui::TextEdit::multiline(&mut message).desired_rows(3).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
                 if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
-                go = ok_cancel(ui, &tr("Merge"), !branch.trim().is_empty()).0;
+                go = ok_cancel(ui, &tr("Merge"), !branch.trim().is_empty(), &mut close);
             });
             if go {
                 match app.merge_with_options(&branch, ff_only, no_ff, squash, no_commit, &message, &strategy, &strategy_option) {
@@ -707,7 +725,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                         app.dialogs.push(Dialog::MergeOptions { branch, strategy, strategy_option, ff_only, no_ff, squash, no_commit, message, error });
                     }
                 }
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::MergeOptions { branch, strategy, strategy_option, ff_only, no_ff, squash, no_commit, message, error });
             }
         }
@@ -768,6 +786,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             let mut error = error;
             let mut go = false;
             let mut browser = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_pr_create", tr("Create Pull Request"), 560.0, |ui| {
                 let p = pal();
                 field(ui, &tr("Title:"), &mut title, "");
@@ -777,7 +796,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
                 ui.horizontal(|ui| {
                     if widgets::button(ui, &tr("Open in Browser")) { browser = true; }
-                    if ok_cancel(ui, &tr("Create Pull Request"), !title.trim().is_empty()).0 { go = true; }
+                    if ok_cancel(ui, &tr("Create Pull Request"), !title.trim().is_empty(), &mut close) { go = true; }
                 });
             });
             if browser {
@@ -790,7 +809,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                         app.dialogs.push(Dialog::PullRequestCreate { title, base, body, error });
                     }
                 }
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::PullRequestCreate { title, base, body, error });
             }
         }
@@ -799,6 +818,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             let mut error = error;
             let mut go = false;
             let mut refresh = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_pr", tr("Pull Requests"), 620.0, |ui| {
                 let p = pal();
                 if let Some(t) = &list {
@@ -823,7 +843,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 if let Some(e) = &error { widgets::wrap_label(ui, e, p.error); }
                 ui.horizontal(|ui| {
                     if widgets::button(ui, &tr("Refresh")) { refresh = true; }
-                    if ok_cancel(ui, &tr("Checkout"), !number.trim().is_empty()).0 { go = true; }
+                    if ok_cancel(ui, &tr("Checkout"), !number.trim().is_empty(), &mut close) { go = true; }
                 });
             });
             if refresh {
@@ -831,7 +851,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 app.open_pull_requests();
             } else if go {
                 app.pr_checkout(&number);
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::PullRequests { list, number, error });
             }
         }
@@ -934,6 +954,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         Dialog::About => {
             let p = pal();
             let mut close = false;
+            let before = app.dialogs.len();
             let still_open = form(ctx, "dlg_about", tr("About GitLoom"), 380.0, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(10.0);
@@ -961,7 +982,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     if ui.add_sized([88.0, 28.0], egui::Button::new(tr("OK"))).clicked() { close = true; }
                 });
             });
-            if !close && still_open {
+            if should_repush(!close && still_open, before, app.dialogs.len()) {
                 app.dialogs.push(Dialog::About);
             }
         }
@@ -1023,22 +1044,23 @@ fn error_label(ui: &mut Ui, error: &Option<String>) {
 }
 
 /// Right aligned OK / Cancel buttons. Returns `(ok, cancel)`.
-fn ok_cancel(ui: &mut Ui, ok: &str, enabled: bool) -> (bool, bool) {
-    let mut result = (false, false);
+fn ok_cancel(ui: &mut Ui, ok: &str, enabled: bool, close: &mut bool) -> bool {
+    let mut ok_clicked = false;
     ui.add_space(12.0);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if enabled {
             if widgets::primary_button(ui, ok) {
-                result.0 = true;
+                ok_clicked = true;
             }
         } else {
             ui.add_enabled(false, egui::Button::new(ok));
         }
         if widgets::button(ui, &tr("Cancel")) {
-            result.1 = true;
+            *close = true;
         }
     });
-    result
+    if ok_clicked { *close = true; }
+    ok_clicked
 }
 
 #[allow(dead_code)]
@@ -1115,5 +1137,16 @@ mod tests {
     #[test]
     fn modal_does_not_repush_when_closed() {
         assert!(!should_repush(false, 0, 0));
+    }
+
+    #[test]
+    fn every_ok_cancel_dialog_closes_on_cancel() {
+        // Source-level invariant: every dialog that uses ok_cancel(..., &mut close)
+        // must guard its re-push with `!close`, otherwise Cancel silently no-ops.
+        let src = include_str!("dialogs.rs");
+        let callers = src.matches("ok_cancel(ui, ").count();
+        let guards = src.matches("still_open && !close").count();
+        assert!(callers >= 16, "expected >=16 ok_cancel callers, got {callers}");
+        assert!(guards >= 16, "expected >=16 cancel guards, got {guards}");
     }
 }

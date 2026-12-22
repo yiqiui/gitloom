@@ -405,7 +405,7 @@ fn message_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
                 app.do_commit(false);
             }
             widgets::menu_sep(ui);
-            widgets::menu_item(ui, &tr("Create Patch..."), "", false);
+            if widgets::menu_item(ui, &tr("Create Patch..."), "", true) { app.create_patch_working(); }
         });
         widgets::dropdown_button(ui, &tr("Commit and Push"), |ui| {
             widgets::menu_start(ui);

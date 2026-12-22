@@ -405,7 +405,7 @@ fn ops_popup(app: &mut GitLoomApp, ctx: &egui::Context) {
                     ) {
                         app.open_conflicts();
                     }
-                    widgets::menu_item(ui, &tr("Close"), "Esc", true);
+                    if widgets::menu_item(ui, &tr("Close"), "Esc", true) { app.ops_popup = false; }
                 });
         });
     let pressed = ctx.input(|i| i.pointer.any_pressed());
