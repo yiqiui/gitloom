@@ -940,6 +940,7 @@ impl GitLoomApp {
         self.dev_do_at = self.time + 2.0;
         match name {
             "reanalyze" => self.reanalyze_commit(),
+            "settings_tab_keymap" => { self.settings.settings_tab = "keymap".to_string(); self.windows.tags = false; self.dialogs.push(crate::app::Dialog::Settings); }
             "stageall" => self.commit.checked.retain(|_, on| {
                 *on = true;
                 true
@@ -1225,8 +1226,18 @@ impl GitLoomApp {
         let svc = self.service.clone();
         let sid = self.session_id();
         self.note_spawn(sid);
-        self.executor
-            .spawn(gen, move || Msg::Session(sid, Box::new(wrap(job(svc)))));
+        // A panicking job must still deliver a result so loading flags and pending counters
+        // are cleared; otherwise the UI would spin forever on "Loading...".
+        self.executor.spawn(gen, move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(svc)))
+                .unwrap_or_else(|e| {
+                    let msg = e.downcast_ref::<&str>().copied()
+                        .or_else(|| e.downcast_ref::<String>().map(|s| s.as_str()))
+                        .unwrap_or("background task panicked");
+                    Err(gitloom_core::Error::Invalid(format!("Internal error: {msg}")))
+                });
+            Msg::Session(sid, Box::new(wrap(result)))
+        });
     }
 
     /// Runs a write operation. Its result is always accepted, whatever generation it started in.

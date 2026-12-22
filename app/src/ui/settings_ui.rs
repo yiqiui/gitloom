@@ -291,8 +291,8 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
         .open(&mut still_open)
         .collapsible(false)
         .resizable(false)
-        .default_size([680.0, 560.0])
-        .min_size([560.0, 440.0])
+        .default_size([680.0, 680.0])
+        .min_size([600.0, 560.0])
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             let tabs = [
@@ -322,7 +322,9 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                     _ => appearance(app, ctx, ui),
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(4.0);
+            ui.separator();
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::primary_button(ui, &tr("OK")) { *open = false; }
             });
