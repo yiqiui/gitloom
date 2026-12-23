@@ -1377,6 +1377,8 @@ mod tests {
 
     #[test]
     fn translates_or_falls_back() {
+        // Tests share a process-global language; always set the starting locale.
+        set_lang(Lang::En);
         assert_eq!(tr("Commit"), "Commit");
         set_lang(Lang::Zh);
         assert_eq!(tr("Commit"), "提交");
