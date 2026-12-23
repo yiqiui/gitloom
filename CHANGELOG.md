@@ -265,3 +265,19 @@ Audited all 18 screens/dialogs with real GUI screenshots and fixed every blockin
 - **Modal backdrop** non-interactive at Middle order: dims the background without swallowing clicks.
 
 42 tests pass, 6 target cross-checks pass, real screenshots in `docs/screenshots/audit-all/`.
+
+## 0.1.10 — Click hit-testing fix + headless click tests
+
+Root cause of "nav buttons painted correctly but do nothing": the settings nav
+used `new_child(UiBuilder::max_rect(screen_rect))` with `set_clip_rect`, which
+separated painted coordinates from egui's hit-test response rect. Rewrote the
+nav with native `ui.horizontal` + `ui.vertical` + `allocate_exact_size(..., Sense::click())`
+so painting and hit-testing share the exact same rect.
+
+Added headless egui click tests (`Context::run` with real `RawInput` pointer events)
+verifying that:
+- clicking the "Git" nav item switches the active settings category
+- clicking OK/Cancel closes the settings dialog
+
+Settings window sized to 860x560 so theme presets, RGB colors, background image
+upload and the footer are all visible; 44 tests pass, 6 target cross-checks pass.

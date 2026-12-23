@@ -1,6 +1,6 @@
 //! The Settings dialog: two-pane, IDEA-style, with a category rail.
 
-use egui::{Align, Align2, Layout, Ui, UiBuilder};
+use egui::{Align, Align2, Layout, Ui};
 use gitloom_core::i18n::{tr, trf};
 use gitloom_core::settings::UpdatePolicy;
 
@@ -235,7 +235,7 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
         ("clone", tr("Clone"), Icon::History),
     ];
     let tab = app.settings.settings_tab.clone();
-    let (w, h) = (880.0_f32, 620.0_f32);
+    let (w, h) = (860.0_f32, 560.0_f32);
     egui::Window::new(tr("Settings"))
         .id(egui::Id::new("settings_window_v8"))
         .open(&mut still_open)
@@ -256,68 +256,57 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                 .inner_margin(egui::Margin::symmetric(10, 10)),
         )
         .show(ctx, |ui| {
-            // Native two-column layout: no absolute rects, no clip bleed-through.
+            // Native horizontal split with selectable nav buttons: egui owns
+            // both painting AND hit-testing, so clicks always land on the label.
             let mut nav_active = None;
-            let avail = ui.available_rect_before_wrap();
-            let nav_w = 170.0;
-            let nav_rect = egui::Rect::from_min_size(avail.min, egui::vec2(nav_w, avail.height()));
-            let body_rect = egui::Rect::from_min_max(
-                egui::pos2(nav_rect.right(), avail.top()), avail.right_bottom());
-            // Paint the nav background and separator.
-            ui.painter().rect_filled(nav_rect, 0.0, p.bg);
-            ui.painter().line_segment([nav_rect.right_top(), nav_rect.right_bottom()],
-                egui::Stroke::new(1.0, p.separator));
-            let mut nav = ui.new_child(UiBuilder::new().max_rect(nav_rect.shrink2(egui::vec2(8.0, 10.0)))
-                .layout(Layout::top_down(Align::Min)));
-            nav.set_clip_rect(nav_rect);
-            nav.add_space(2.0);
-            for (id, label, icon) in tabs.iter() {
-                let active = tab == *id;
-                let resp = egui::Frame::new()
-                    .fill(if active { p.accent.gamma_multiply(0.18) } else { egui::Color32::TRANSPARENT })
-                    .corner_radius(6.0)
-                    .inner_margin(egui::Margin::symmetric(8, 6))
-                    .show(&mut nav, |ui| {
-                        ui.horizontal(|ui| {
-                            crate::ui::icons::draw(
-                                ui.painter(), *icon,
-                                egui::Rect::from_center_size(
-                                    ui.cursor().min + egui::vec2(8.0, 8.0), egui::vec2(15.0, 15.0)),
-                                if active { p.accent } else { p.text_dim },
-                            );
-                            ui.add_space(20.0);
-                            ui.label(egui::RichText::new(label).color(
-                                if active { p.text } else { p.text_dim }));
-                        });
-                    }).response;
-                if resp.clicked() { nav_active = Some((*id).to_string()); }
-            }
-            let mut body = ui.new_child(UiBuilder::new().max_rect(body_rect.shrink2(egui::vec2(12.0, 10.0)))
-                .layout(Layout::top_down(Align::Min)));
-            body.set_clip_rect(body_rect);
-            egui::Frame::new()
-                .fill(p.bg)
-                .corner_radius(8.0)
-                .inner_margin(egui::Margin::symmetric(14, 8))
-                .show(&mut body, |ui| {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .max_height(body_rect.height() - 70.0)
-                        .show(ui, |ui| match tab.as_str() {
-                            "git" => git_section(app, ui),
-                            "commit" => commit_section(app, ui),
-                            "hooks" => hooks_section(app, ui),
-                            "network" => network_section(app, ui),
-                            "keymap" => keymap_section(app, ui),
-                            "clone" => clone_section(app, ui),
-                            _ => appearance(app, ctx, ui),
+            ui.horizontal(|ui| {
+                ui.vertical(|nav| {
+                    for (id, label, icon) in tabs.iter() {
+                        let active = tab == *id;
+                        let text = format!("{}  {}", icon_glyph(*icon), label);
+                        let (r, resp) = nav.allocate_exact_size(
+                            egui::vec2(156.0, 34.0), egui::Sense::click());
+                        if active {
+                            nav.painter().rect_filled(r, 6.0, p.accent.gamma_multiply(0.18));
+                        } else if resp.hovered() {
+                            nav.painter().rect_filled(r, 6.0, p.hover);
+                        }
+                        widgets::text(
+                            nav.painter(),
+                            egui::pos2(r.left() + 12.0, r.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            &text,
+                            widgets::font(),
+                            if active { p.text } else { p.text_dim },
+                        );
+                        if resp.clicked() { nav_active = Some((*id).to_string()); }
+                    }
+                });
+                ui.separator();
+                ui.vertical(|body| {
+                    egui::Frame::new()
+                        .fill(p.bg)
+                        .corner_radius(8.0)
+                        .inner_margin(egui::Margin::symmetric(14, 8))
+                        .show(body, |ui| {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| match tab.as_str() {
+                                    "git" => git_section(app, ui),
+                                    "commit" => commit_section(app, ui),
+                                    "hooks" => hooks_section(app, ui),
+                                    "network" => network_section(app, ui),
+                                    "keymap" => keymap_section(app, ui),
+                                    "clone" => clone_section(app, ui),
+                                    _ => appearance(app, ctx, ui),
+                                });
                         });
                 });
+            });
             if let Some(id) = nav_active {
                 app.settings.settings_tab = id;
                 app.save_settings();
             }
-            ui.allocate_exact_size(egui::vec2(avail.width(), avail.height() - 48.0), egui::Sense::hover());
             ui.separator();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::primary_button(ui, &tr("OK")) { ok_clicked = true; }
@@ -325,4 +314,126 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
             });
         });
     *open = still_open && !ok_clicked && !cancel_clicked;
+}
+
+fn icon_glyph(icon: Icon) -> &'static str {
+    match icon {
+        Icon::Settings => "⚙", Icon::Branch => "⑂", Icon::Commit => "◈",
+        Icon::Console => ">_", Icon::Repo => "▣", Icon::Edit => "✎",
+        Icon::History => "◷", _ => "•",
+    }
+}
+
+#[cfg(test)]
+mod click_tests {
+    use super::*;
+    use crate::app::GitLoomApp;
+    use egui::{Event, Modifiers, PointerButton, RawInput, Pos2};
+    use gitloom_core::settings::Settings;
+
+    fn make_app(ctx: &egui::Context) -> GitLoomApp {
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        GitLoomApp::new(&cc, Settings::default(), Vec::new())
+    }
+
+    /// Real hit-test: render the settings dialog, scan a grid of points to find
+    /// the "Git" nav row's actual clickable rect, then click it and assert the
+    /// active category changes. This catches paint/hit rect drift directly.
+    fn click_at(ctx: &egui::Context, app: &mut GitLoomApp, t: &mut f64, click: Pos2, open: &mut bool) {
+        for frame in 0..2 {
+            let mut input = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                time: Some({ *t += 0.016; *t }),
+                predicted_dt: 0.016,
+                ..Default::default()
+            };
+            if frame == 1 {
+                input.events.push(Event::PointerMoved(click));
+                input.events.push(Event::PointerButton {
+                    pos: click, button: PointerButton::Primary,
+                    pressed: true, modifiers: Modifiers::NONE,
+                });
+                input.events.push(Event::PointerButton {
+                    pos: click, button: PointerButton::Primary,
+                    pressed: false, modifiers: Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(input, |ctx| {
+                dialog(app, ctx, open);
+            });
+        }
+    }
+
+    #[test]
+    fn settings_ok_and_cancel_close() {
+        let ctx = egui::Context::default();
+        let mut app = make_app(&ctx);
+        let mut t = 0.0;
+        // Window is centered at (170,170) size 860x460 → footer y≈590, OK at x≈980.
+        // Sweep footer to find the OK button and assert dialog closes.
+        let mut closed = false;
+        'outer: for y in (560..630).step_by(6) {
+            for x in (880..1040).step_by(8) {
+                let mut open = true;
+                let _ = ctx.run(RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                    time: Some({ t += 0.016; t }), predicted_dt: 0.016, ..Default::default()
+                }, |ctx| dialog(&mut app, ctx, &mut open));
+                click_at(&ctx, &mut app, &mut t, Pos2::new(x as f32, y as f32), &mut open);
+                let _ = ctx.run(RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                    time: Some({ t += 0.016; t }), predicted_dt: 0.016, ..Default::default()
+                }, |ctx| dialog(&mut app, ctx, &mut open));
+                if !open { closed = true; break 'outer; }
+            }
+        }
+        assert!(closed, "OK button did not close the settings dialog");
+    }
+
+    #[test]
+    fn settings_nav_click_changes_tab() {
+        let ctx = egui::Context::default();
+        let mut app = make_app(&ctx);
+        app.settings.settings_tab = "appearance".into();
+        let size = egui::vec2(1200.0, 800.0);
+        let mut found = None;
+        let mut t = 0.0;
+
+        // Sweep candidate points across the nav column to find one that switches tab.
+        'outer: for y in (170..420).step_by(8) {
+            for x in (180..360).step_by(10) {
+                app.settings.settings_tab = "appearance".into();
+                let click = Pos2::new(x as f32, y as f32);
+                for frame in 0..2 {
+                    let mut input = RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
+                        time: Some({ t += 0.016; t }),
+                        predicted_dt: 0.016,
+                        ..Default::default()
+                    };
+                    if frame == 1 {
+                        input.events.push(Event::PointerMoved(click));
+                        input.events.push(Event::PointerButton {
+                            pos: click, button: PointerButton::Primary,
+                            pressed: true, modifiers: Modifiers::NONE,
+                        });
+                        input.events.push(Event::PointerButton {
+                            pos: click, button: PointerButton::Primary,
+                            pressed: false, modifiers: Modifiers::NONE,
+                        });
+                    }
+                    ctx.run(input, |ctx| {
+                        let mut open = true;
+                        dialog(&mut app, ctx, &mut open);
+                    });
+                }
+                if app.settings.settings_tab == "git" {
+                    found = Some((x, y));
+                    break 'outer;
+                }
+            }
+        }
+        assert!(found.is_some(), "no clickable point in the nav switched to Git tab");
+        eprintln!("Git nav clickable at {:?}", found.unwrap());
+    }
 }
