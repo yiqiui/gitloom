@@ -166,17 +166,51 @@ fn changes_list(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
             app.commit.selected = next.and_then(|i| entries.get(i)).cloned().into_iter().collect();
         }
     }
+    let active = app.commit.active_cl.clone().unwrap_or_else(|| "Default".to_string());
     egui::ScrollArea::vertical().show(&mut c, |ui| {
+        // IDEA-style changelist bar at the top of the changes list.
+        let mut chosen: Option<String> = None;
+        ui.horizontal(|ui| {
+            ui.menu_button(&active, |ui| {
+                ui.set_min_width(160.0);
+                if ui.selectable_label(active == "Default", "Default").clicked() { chosen = Some("Default".into()); }
+                for cl in app.commit.changelists.clone() {
+                    if ui.selectable_label(active == cl, &cl).clicked() { chosen = Some(cl); }
+                }
+            });
+            if ui.small_button(tr("New Changelist")).clicked() { app.new_changelist_dialog(); }
+            if active != "Default" {
+                if ui.small_button(tr("Rename")).clicked() { app.rename_changelist_dialog(&active); }
+                if ui.small_button(tr("Delete")).clicked() { app.delete_changelist(&active); }
+            }
+        });
+        if let Some(cl) = chosen {
+            app.commit.active_cl = if cl == "Default" { None } else { Some(cl) };
+            app.save_settings();
+        }
+        ui.separator();
         ui.set_clip_rect(rect);
         ui.set_width(rect.width());
-        let entries = app.commit.entries.clone();
+        let entries: Vec<ChangeEntry> = app.commit.entries.iter()
+            .filter(|e| app.changelist_of(&e.path) == active)
+            .cloned()
+            .collect();
         if entries.is_empty() {
             ui.add_space(10.0);
             widgets::dim_label(ui, &tr("No changes to commit"));
             return;
         }
-        for key in GROUPS {
-            let items: Vec<ChangeEntry> = entries.iter().filter(|e| group_of(e) == key_position(key)).cloned().collect();
+        let groups: &[&str] = if app.settings.staging_area {
+            &GROUPS
+        } else {
+            &["Merge Conflicts", "Changes", "Unversioned Files"]
+        };
+        for key in groups {
+            let items: Vec<ChangeEntry> = entries.iter().filter(|e| {
+                if !app.settings.staging_area && group_of(e) == 1 { return false; }
+                let g = if group_of(e) == 1 && !app.settings.staging_area { 2 } else { group_of(e) };
+                g == key_position(key)
+            }).cloned().collect();
             if items.is_empty() {
                 continue;
             }
@@ -337,6 +371,22 @@ fn change_menu(app: &mut GitLoomApp, ui: &mut Ui, e: &ChangeEntry) {
     }
     if widgets::menu_item(ui, &tr("Copy File Name"), "", true) {
         app.copy_text(ui.ctx(), e.file_name());
+    }
+    widgets::menu_sep(ui);
+    let path = e.path.clone();
+    if widgets::menu_item(ui, &tr("Move to Default"), "", true) {
+        app.move_to_changelist(&[path.clone()], None);
+        app.save_settings();
+    }
+    for cl in app.commit.changelists.clone() {
+        let p = path.clone();
+        if widgets::menu_item(ui, &format!("{}: {}", tr("Move to Changelist..."), cl), "", true) {
+            app.move_to_changelist(&[p], Some(&cl));
+            app.save_settings();
+        }
+    }
+    if widgets::menu_item(ui, &tr("New Changelist..."), "", true) {
+        app.new_changelist_dialog();
     }
 }
 

@@ -684,10 +684,14 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             ];
             let needle = query.trim().to_lowercase();
             let mut chosen = None;
+            let mut all: Vec<(String, String)> = commands.iter()
+                .map(|(a, b)| ((*a).to_string(), (*b).to_string())).collect();
+            all.extend(app.settings.custom_actions.iter()
+                .map(|(k, v)| (format!("custom_action:{k}"), format!("{}: {k} ({v})", tr("Custom Actions")))));
             let still_open = form(ctx, "dlg_find_action", tr("Find Action"), 520.0, |ui| {
                 ui.add(egui::TextEdit::singleline(&mut query).hint_text(tr("Type a command name")).desired_width(f32::INFINITY));
                 ui.add_space(4.0);
-                let matches: Vec<_> = commands.iter().filter(|(_, label)| {
+                let matches: Vec<_> = all.iter().filter(|(_, label)| {
                     if needle.is_empty() {
                         return true;
                     }
@@ -697,7 +701,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 if matches.is_empty() { widgets::dim_label(ui, &tr("No matching actions")); }
                 for (id, label) in matches {
                     let shown = tr(label);
-                    if widgets::text_button(ui, &shown) { chosen = Some((*id).to_string()); }
+                    if widgets::text_button(ui, &shown) { chosen = Some(id.clone()); }
                 }
             });
             if let Some(id) = chosen { app.run_command(&id); }

@@ -1398,7 +1398,11 @@ impl GitLoomApp {
             "hook_pre" => self.run_hook("pre"),
             "hook_post" => self.run_hook("post"),
             "ops" => self.ops_popup = true,
-            _ => {}
+            other => {
+                if let Some(name) = other.strip_prefix("custom_action:") {
+                    self.run_custom_action(name);
+                }
+            }
         }
     }
 

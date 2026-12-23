@@ -152,6 +152,13 @@ fn hooks_section(app: &mut GitLoomApp, ui: &mut Ui) {
         app.settings.custom_actions = actions.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
         app.save_settings();
     }
+    ui.horizontal_wrapped(|ui| {
+        for name in app.settings.custom_actions.keys().cloned().collect::<Vec<_>>() {
+            if ui.button(format!("{} {}", tr("Run"), name)).clicked() {
+                app.run_custom_action(&name);
+            }
+        }
+    });
 }
 
 fn network_section(app: &mut GitLoomApp, ui: &mut Ui) {
@@ -262,9 +269,12 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
             // Native horizontal split with selectable nav buttons: egui owns
             // both painting AND hit-testing, so clicks always land on the label.
             let mut nav_active = None;
+            let body_h = h - 84.0;
             ui.horizontal(|ui| {
-                ui.vertical(|nav| {
-                    for (id, label, icon) in tabs.iter() {
+                let (nav_rect, _) = ui.allocate_exact_size(egui::vec2(170.0, body_h), egui::Sense::hover());
+                let mut nav = ui.new_child(UiBuilder::new().max_rect(nav_rect).layout(Layout::top_down(Align::Min)));
+                nav.set_clip_rect(nav_rect);
+                for (id, label, icon) in tabs.iter() {
                         let active = tab == *id;
                         let text = format!("{}  {}", icon_glyph(*icon), label);
                         let (r, resp) = nav.allocate_exact_size(
@@ -284,12 +294,10 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                         );
                         if resp.clicked() { nav_active = Some((*id).to_string()); }
                     }
-                });
                 ui.separator();
                 // Body fills the remaining height of the settings window; the
                 // ScrollArea scrolls inside it so all sections are reachable
                 // and the footer stays directly below with no empty void.
-                let body_h = h - 110.0;
                 let (body_rect, _) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), body_h), egui::Sense::hover());
                 let mut body = ui.new_child(

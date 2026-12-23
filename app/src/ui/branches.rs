@@ -99,7 +99,14 @@ fn visible_items(app: &GitLoomApp) -> Vec<(BranchSel, String)> {
         items.extend(app.tags.iter().filter(|t| t.name.to_lowercase().contains(&f)).map(|t| (BranchSel { name: t.name.clone(), remote: false, tag: true }, t.name.clone())));
     }
     let current = app.branches.iter().find(|b| b.current).map(|b| b.name.clone());
-    items.sort_by_key(|(s, _)| (s.tag, if s.remote { 1 } else { 0 }, current.as_deref() != Some(s.name.as_str()), s.name.clone()));
+    let favs = &app.settings.favorite_branches;
+    items.sort_by_key(|(s, _)| (
+        s.tag,
+        if s.remote { 1 } else { 0 },
+        !favs.contains(&s.name),
+        current.as_deref() != Some(s.name.as_str()),
+        s.name.clone(),
+    ));
     items
 }
 

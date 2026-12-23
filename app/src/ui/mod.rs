@@ -83,6 +83,31 @@ pub fn draw(app: &mut GitLoomApp, ctx: &egui::Context) {
 
 // ---- main menu -----------------------------------------------------------
 
+fn menu_with_icon(ui: &mut Ui, icon: Icon, label: &str, contents: impl FnOnce(&mut Ui)) {
+    let p = pal();
+    let w = 16.0 + widgets::text_w(ui.painter(), label, widgets::font()) + 14.0;
+    let resp = ui.add_sized([w, 24.0], egui::Button::new("")).on_hover_cursor(egui::CursorIcon::Default);
+    let popup = ui.id().with(("menu", label));
+    if resp.clicked() { ui.memory_mut(|m| m.toggle_popup(popup)); }
+    egui::popup_below_widget(ui, popup, &resp, egui::PopupCloseBehavior::CloseOnClick, contents);
+    // Draw icon + label inside the menu button's rect using painter text.
+    icons::draw(
+        ui.painter(), icon,
+        egui::Rect::from_center_size(
+            egui::pos2(resp.rect.left() + 10.0, resp.rect.center().y),
+            egui::vec2(13.0, 13.0)),
+        if resp.hovered() { p.text } else { p.text_dim },
+    );
+    widgets::text(
+        ui.painter(),
+        egui::pos2(resp.rect.left() + 21.0, resp.rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        widgets::font(),
+        if resp.hovered() { p.text } else { p.text_dim },
+    );
+}
+
 fn menu_bar(app: &mut GitLoomApp, ctx: &egui::Context) {
     egui::TopBottomPanel::top("menu_bar")
         .exact_height(30.0)
@@ -100,9 +125,9 @@ fn menu_bar(app: &mut GitLoomApp, ctx: &egui::Context) {
                     repo_widget(app, ui);
                     ui.add_space(10.0);
                 }
-                ui.menu_button(tr("Git"), |ui| git_menu(app, ui));
-                ui.menu_button(tr("View"), |ui| view_menu(app, ui));
-                ui.menu_button(tr("Help"), |ui| help_menu(app, ui));
+                menu_with_icon(ui, Icon::Branch, &tr("Git"), |ui| git_menu(app, ui));
+                menu_with_icon(ui, Icon::Split, &tr("View"), |ui| view_menu(app, ui));
+                menu_with_icon(ui, Icon::Info, &tr("Help"), |ui| help_menu(app, ui));
             });
         });
 }
