@@ -16,42 +16,56 @@ pub fn appearance(app: &mut GitLoomApp, ctx: &egui::Context, ui: &mut Ui) {
         // 3 cards per row via native columns: never overflows the content width.
         for chunk in crate::ui::theme::PRESETS.chunks(3) {
             ui.columns(chunk.len(), |cols| {
-                for (col, (id, label, accent, bg, panel, text, _btn, border, _dark)) in
+                for (col, (id, label, accent, bg, panel, text, button, border, _dark)) in
                     cols.iter_mut().zip(chunk.iter())
                 {
                     let active = ct.preset == *id;
-                    let card = egui::Frame::new()
-                        .fill(hex_color(bg))
-                        .stroke(egui::Stroke::new(
-                            if active { 2.0 } else { 1.0 },
+                    // Uniform fixed-size clickable card: allocate an explicit rect with
+                    // Sense::click() so hit-testing matches the painted card exactly.
+                    let (card_rect, resp) = col.allocate_exact_size(
+                        egui::vec2(col.available_width(), 56.0), egui::Sense::click());
+                    let painter = col.painter().with_clip_rect(card_rect);
+                    painter.rect_filled(card_rect, 8.0, hex_color(bg));
+                    painter.rect_stroke(
+                        card_rect, 8.0,
+                        egui::Stroke::new(
+                            if active { 2.0_f32 } else { 1.0_f32 },
                             if active { hex_color(accent) } else { hex_color(border) },
-                        ))
-                        .corner_radius(8.0)
-                        .inner_margin(egui::Margin::symmetric(7, 5));
-                    let resp = card.show(col, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.painter().circle_filled(
-                                ui.cursor().min + egui::vec2(5.0, 8.0), 4.0, hex_color(accent));
-                            ui.add_space(12.0);
-                            ui.label(egui::RichText::new(*label).size(12.0).color(hex_color(text)));
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            for c in [accent, panel, text, border] {
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_min_size(ui.cursor().min, egui::vec2(16.0, 8.0)),
-                                    2.0, hex_color(c));
-                                ui.add_space(18.0);
-                            }
-                        });
-                    }).response;
+                        ),
+                        egui::StrokeKind::Outside,
+                    );
+                    if resp.hovered() {
+                        painter.rect_stroke(card_rect, 8.0,
+                            egui::Stroke::new(2.0_f32, hex_color(accent)), egui::StrokeKind::Inside);
+                    }
+                    // Title + accent dot.
+                    let dot = egui::pos2(card_rect.left() + 14.0, card_rect.top() + 16.0);
+                    painter.circle_filled(dot, 4.0, hex_color(accent));
+                    widgets::text(
+                        &painter,
+                        egui::pos2(card_rect.left() + 26.0, dot.y),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        egui::FontId::proportional(12.0),
+                        hex_color(text),
+                    );
+                    // Four color swatches, evenly spaced.
+                    for (i, c) in [accent, panel, text, border].iter().enumerate() {
+                        let sw = egui::Rect::from_min_size(
+                            egui::pos2(card_rect.left() + 12.0 + i as f32 * 34.0, card_rect.top() + 32.0),
+                            egui::vec2(26.0, 10.0),
+                        );
+                        painter.rect_filled(sw, 2.0, hex_color(c));
+                        painter.rect_stroke(sw, 2.0, egui::Stroke::new(0.5_f32, hex_color(border)), egui::StrokeKind::Inside);
+                    }
+                    let resp = resp.on_hover_text(*label);
                     if resp.clicked() {
                         ct.preset = (*id).to_string();
                         ct.accent = (*accent).to_string();
                         ct.background = (*bg).to_string();
                         ct.panel = (*panel).to_string();
                         ct.text = (*text).to_string();
-                        ct.button = (*panel).to_string();
+                        ct.button = (*button).to_string();
                         ct.border = (*border).to_string();
                         changed = true;
                     }

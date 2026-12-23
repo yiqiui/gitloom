@@ -11,6 +11,9 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
     if app.dialogs.is_empty() {
         return;
     }
+    // Foreground popups must not stay above a newly opened modal dialog.
+    app.ops_popup = false;
+    app.branches_popup = false;
     // Dimming backdrop at Middle (above the main window, below/tooltip under dialogs).
     // Non-interactive so it never swallows clicks meant for dialog buttons.
     egui::Area::new(egui::Id::new("dialog_backdrop"))
@@ -395,12 +398,13 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         }
         Dialog::Conflicts { mut files, mut selected, mut error } => {
             let mut close = false;
+            let mut open = true;
             egui::Window::new(tr("Conflicts"))
                 .id(egui::Id::new("dlg_conflicts"))
+                .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
-                .constrain(false)
-                .frame(egui::Frame::new().fill(pal().panel).stroke(egui::Stroke::new(1.0, pal().border)).corner_radius(10.0))
+                        .frame(egui::Frame::new().fill(pal().panel).stroke(egui::Stroke::new(1.0_f32, pal().border)).corner_radius(10.0))
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.add_space(6.0);
@@ -408,7 +412,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                         close = true;
                     }
                 });
-            if !close {
+            if !close && open {
                 app.dialogs.push(Dialog::Conflicts { files, selected, error });
             }
         }
@@ -911,12 +915,16 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
         Dialog::GoToHash { value } => {
             let mut value = value;
             let mut go = false;
+            let mut close = false;
             let still_open = form(ctx, "dlg_goto_hash", tr("Go to Hash"), 480.0, |ui| {
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut value).desired_width(ui.available_width() - 80.0).hint_text(tr("Commit hash or its prefix")).margin(egui::Margin::symmetric(8, 4)));
+                    ui.add(egui::TextEdit::singleline(&mut value).desired_width(ui.available_width() - 140.0).hint_text(tr("Commit hash or its prefix")).margin(egui::Margin::symmetric(8, 4)));
                     if widgets::button(ui, &tr("Go")) {
                         go = true;
+                    }
+                    if widgets::button(ui, &tr("Cancel")) {
+                        close = true;
                     }
                 });
             });
@@ -924,7 +932,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             if go || (enter && !value.trim().is_empty()) {
                 app.select_tool(ctx, crate::app::ToolTab::Log);
                 app.go_to_hash(&value);
-            } else if still_open {
+            } else if still_open && !close {
                 app.dialogs.push(Dialog::GoToHash { value });
             }
         }
@@ -967,8 +975,7 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                     .open(&mut open)
                     .collapsible(false)
                     .resizable(false)
-                    .constrain(false)
-                    .fixed_size([520.0, 520.0])
+                                .fixed_size([520.0, 520.0])
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                     .frame(egui::Frame::new().fill(ap.panel)
                         .stroke(egui::Stroke::new(1.0, ap.border))
@@ -1056,7 +1063,6 @@ fn form(ctx: &egui::Context, id: &str, title: String, width: f32, body: impl FnO
         .collapsible(false)
         .resizable(false)
         .max_size([width + 40.0, max_h])
-        .constrain(false)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .frame(
             egui::Frame::new()

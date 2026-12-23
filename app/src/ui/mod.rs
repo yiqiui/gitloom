@@ -397,7 +397,8 @@ fn ops_popup(app: &mut GitLoomApp, ctx: &egui::Context) {
                     }
                     widgets::menu_sep(ui);
                     if widgets::menu_item(ui, &tr("Branches..."), "", open) {
-                        app.branches_anchor = pos + vec2(0.0, 150.0);
+                        app.ops_popup = false;
+                app.branches_anchor = pos + vec2(0.0, 460.0);
                         app.branches_popup = true;
                     }
                     if widgets::menu_item(ui, &tr("New Branch..."), "", open) {

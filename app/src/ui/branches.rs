@@ -317,7 +317,9 @@ fn actions_panel(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, sel: &BranchSel)
                     .iter()
                     .filter(|x| !x.is_remote && x.name != b.name && (x.ahead > 0 || x.upstream.is_none()))
                     .map(|x| {
-                        let remote = x.upstream.as_deref().and_then(|u| u.split('/').next()).unwrap_or("origin").to_string();
+                        let remote = x.upstream.as_deref().and_then(|u| u.split('/').next())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| app.default_remote());
                         crate::app::PushBranch { name: x.name.clone(), remote, upstream: x.upstream.clone(), ahead: x.ahead, behind: x.behind, include: false, gone: x.gone }
                     })
                     .collect();

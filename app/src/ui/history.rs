@@ -41,7 +41,6 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
         .id(egui::Id::new("history_window_v3"))
         .open(&mut open)
         .fixed_size([920.0, 560.0])
-        .constrain(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .vscroll(false)
         .frame(egui::Frame::new().fill(p.panel)

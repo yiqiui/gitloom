@@ -30,10 +30,10 @@ pub fn paint(ctx: &Context, path: Option<&str>, opacity: f32) {
     };
     let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
     if c.path.as_deref() != Some(path) {
-        c.path = Some(path.to_string());
         c.texture = None;
         if let Ok(bytes) = std::fs::read(PathBuf::from(path)) {
             if let Ok(img) = image::load_from_memory(&bytes) {
+                c.path = Some(path.to_string());
                 let img = img.to_rgba8();
                 let (w, h) = (img.width() as usize, img.height() as usize);
                 let color = ColorImage::from_rgba_unmultiplied([w, h], img.as_raw());

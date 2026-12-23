@@ -88,7 +88,7 @@ fn settings_menu(app: &mut GitLoomApp, ui: &mut Ui, prefs: DiffPrefs) {
     }
 }
 
-fn toolbar(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, req: &DiffRequest, can_rollback: bool, jump: &mut Option<i32>) {
+fn toolbar(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, req: &DiffRequest, can_rollback: bool) {
     let p = pal();
     widgets::line(ui.painter(), rect.left_bottom(), rect.right_bottom(), p.separator);
     let prefs = app.diff.prefs;
@@ -105,10 +105,10 @@ fn toolbar(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, req: &DiffRequest, can
         }
     }
     if widgets::icon_button(&mut c, Icon::Up, false, &tr("Previous Change")) {
-        *jump = Some(-1);
+        app.diff.jump = Some(-1);
     }
     if widgets::icon_button(&mut c, Icon::Down, false, &tr("Next Change")) {
-        *jump = Some(1);
+        app.diff.jump = Some(1);
     }
     if widgets::icon_button(&mut c, Icon::ExternalLink, false, &tr("External Diff")) {
         app.external_diff(req);
@@ -139,8 +139,8 @@ fn toolbar(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, req: &DiffRequest, can
 /// Shows one file's diff inside `rect`, loading it on demand.
 pub fn show(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, req: &DiffRequest, left: &str, right: &str, can_rollback: bool) {
     app.request_diff(req.clone());
-    let mut jump = app.diff.jump.take();
-    toolbar(app, ui, Rect::from_min_size(rect.min, vec2(rect.width(), 30.0)), req, can_rollback, &mut jump);
+    let jump = app.diff.jump.take();
+    toolbar(app, ui, Rect::from_min_size(rect.min, vec2(rect.width(), 30.0)), req, can_rollback);
     let title = Rect::from_min_size(pos2(rect.left(), rect.top() + 30.0), vec2(rect.width(), 24.0));
     let body = Rect::from_min_size(pos2(rect.left(), title.bottom()), vec2(rect.width(), rect.bottom() - title.bottom()));
     let p = pal();
@@ -278,7 +278,7 @@ fn render(ui: &mut Ui, rect: Rect, fd: &FileDiff, prefs: DiffPrefs, jump: Option
                     _ => changes.iter().rev().copied().find(|b| y_of(*b) < viewport.min.y - 2.0),
                 };
                 if let Some(b) = target {
-                    let top = origin.y + y_of(b) - viewport.min.y;
+                    let top = origin.y + y_of(b);
                     ui.scroll_to_rect(Rect::from_min_size(pos2(origin.x, top), vec2(total_w, LINE_H * 2.0)), Some(Align::Center));
                 }
             }

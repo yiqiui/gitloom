@@ -20,7 +20,6 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
         .id(egui::Id::new("stashes_window"))
         .collapsible(false)
         .fixed_size([780.0, 420.0])
-        .constrain(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .frame(egui::Frame::new().fill(p.panel)
             .stroke(egui::Stroke::new(1.0, p.border))

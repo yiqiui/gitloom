@@ -684,7 +684,8 @@ pub fn segmented(ui: &mut Ui, options: &[(&str, bool)], id_salt: &str) -> Option
     for (label, active) in options {
         let id = ui.id().with(id_salt).with(i);
         let w = text_w(ui.painter(), label, font()) + 20.0;
-        let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
+        let (rect, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
+        let resp = ui.interact(rect, id, Sense::click());
         let p = pal();
         if *active {
             ui.painter().rect_filled(rect, 11.0, p.selection);
@@ -699,7 +700,6 @@ pub fn segmented(ui: &mut Ui, options: &[(&str, bool)], id_salt: &str) -> Option
             font(),
             if *active { p.text } else { p.text_dim },
         );
-        let _ = id;
         if resp.clicked() {
             hit = Some(i);
         }

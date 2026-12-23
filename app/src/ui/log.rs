@@ -168,7 +168,7 @@ fn commit_list(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
             }
             if app.log.scroll_to {
                 if let Some(i) = app.log.selected {
-                    let top = origin.y + i as f32 * ROW_H - viewport.min.y;
+                    let top = origin.y + i as f32 * ROW_H;
                     ui.scroll_to_rect(Rect::from_min_size(pos2(origin.x, top), vec2(list.width(), ROW_H)), Some(Align::Center));
                 }
                 app.log.scroll_to = false;

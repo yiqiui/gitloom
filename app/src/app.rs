@@ -333,7 +333,7 @@ impl MergeState {
     pub fn unresolved(&self) -> usize {
         self.segments
             .iter()
-            .filter(|s| matches!(s, MergeSegment::Conflict { resolved: None, .. }))
+            .filter(|s| matches!(s, MergeSegment::Conflict { resolved: None, custom: None, .. }))
             .count()
     }
 }
@@ -1299,6 +1299,7 @@ impl GitLoomApp {
         self.active = self.active.min(self.sessions.len() - 1);
         self.routing = self.session_id();
         self.branch_filter.clear();
+        self.branch_sel = None;
         self.close_transient_ui();
         self.update_title();
         self.ensure_loaded();
@@ -1335,6 +1336,7 @@ impl GitLoomApp {
         self.routing = self.session_id();
         self.diff.prefs = prefs;
         self.branch_filter.clear();
+        self.branch_sel = None;
         self.close_transient_ui();
         if let Some(e) = self.error.take() {
             self.notify(Notice::Error, e, None);
@@ -1528,7 +1530,7 @@ impl GitLoomApp {
                 DiffSpec::Work { path, .. } | DiffSpec::Untracked { path } => path,
                 _ => return false,
             };
-            Self::file_signature(&root, path) == signatures.get(k).copied()
+            Self::file_signature(&root, &repo.git_dir, path) == signatures.get(k).copied()
         });
         let cache_keys: Vec<_> = self.diff.cache.keys().cloned().collect();
         self.diff.signatures.retain(|k, _| cache_keys.contains(k));
@@ -1701,13 +1703,19 @@ impl GitLoomApp {
 
     /// Cheap content-change signature for the VCS change index: (mtime_ns, file_size).
     /// Only used to decide whether a cached working-tree diff is still valid.
-    fn file_signature(root: &std::path::Path, path: &str) -> Option<(u64, u64)> {
+    fn file_signature(root: &std::path::Path, git_dir: &std::path::Path, path: &str) -> Option<(u64, u64)> {
         let meta = std::fs::metadata(root.join(path)).ok()?;
         let mtime = meta.modified().ok()?
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?
             .as_nanos() as u64;
-        Some((mtime, meta.len()))
+        // git add / reset / commit change the index without touching the worktree file;
+        // include the index mtime so staged/unstaged diffs invalidate correctly.
+        let index = std::fs::metadata(git_dir.join("index"))
+            .and_then(|m| m.modified())
+            .map(|t| t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64)
+            .unwrap_or(0);
+        Some((mtime ^ index, meta.len()))
     }
 
     pub fn request_diff(&mut self, req: DiffRequest) {
@@ -2120,8 +2128,8 @@ impl GitLoomApp {
                             DiffSpec::Work { path, .. } | DiffSpec::Untracked { path } => Some(path.as_str()),
                             _ => None,
                         };
-                        if let (Some(path), Some(root)) = (path, self.repo.as_ref().map(|r| r.root.clone())) {
-                            if let Some(sig) = Self::file_signature(&root, path) {
+                        if let (Some(path), Some((root, git_dir))) = (path, self.repo.as_ref().map(|r| (r.root.clone(), r.git_dir.clone()))) {
+                            if let Some(sig) = Self::file_signature(&root, &git_dir, path) {
                                 self.diff.signatures.insert(req.clone(), sig);
                             }
                         }

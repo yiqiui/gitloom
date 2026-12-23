@@ -281,3 +281,33 @@ verifying that:
 
 Settings window sized to 860x560 so theme presets, RGB colors, background image
 upload and the footer are all visible; 44 tests pass, 6 target cross-checks pass.
+
+## 0.1.10 — Three-role review: code / product / UI acceptance
+
+Full code review, product acceptance and UI acceptance performed; all confirmed
+BLOCKER/MAJOR defects fixed:
+
+### UI / clickability
+- Theme preset cards: uniform 56px height, real `Sense::click()` hit rects,
+  preset button color applied, `StrokeKind::Inside`, contrast-aware `on_accent`.
+- Settings body: explicit full-height container so RGB/Background sections are
+  visible, no giant void, Cancel + OK pinned to footer.
+- Removed `.constrain(false)` from fixed-size windows so buttons stay on-screen.
+- Conflicts window now has a real title-bar X.
+- Previous/Next Change buttons in diff viewer now actually write `app.diff.jump`.
+- GoToHash dialog gained a Cancel button; popup stacking and branch selection
+  state cleared when opening dialogs / switching repos.
+- `scroll_to_rect` drift fixed in log/diff/merge; `segmented()` uses stable IDs.
+
+### Correctness / safety
+- Removed `panic = "abort"` so `catch_unwind` job guards actually work in release.
+- VCS diff index signature now includes `.git/index` mtime so staged/unstaged
+  diffs invalidate on `git add`/`reset`/`commit`.
+- `Ctrl+K` focuses the commit message editor; Git "Check" uses the pending path.
+- Merge editor counts custom line-edits as resolved; branch Actions uses
+  `default_remote()`; background image doesn't cache failed decodes.
+
+### Verification
+- 45 tests pass, including 3 headless egui `RawInput` pointer-click tests
+  (settings nav, OK/Cancel, theme preset cards).
+- 6 target cross-checks pass; real GUI screenshots verified.

@@ -20,7 +20,6 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
         .id(egui::Id::new("tags_window"))
         .collapsible(false)
         .fixed_size([780.0, 420.0])
-        .constrain(false)
         .frame(egui::Frame::new().fill(p.panel)
             .stroke(egui::Stroke::new(1.0, p.border))
             .corner_radius(10.0)

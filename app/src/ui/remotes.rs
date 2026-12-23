@@ -16,7 +16,6 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
         .id(egui::Id::new("remotes_window"))
         .collapsible(false)
         .fixed_size([760.0, 400.0])
-        .constrain(false)
         .frame(egui::Frame::new().fill(p.panel)
             .stroke(egui::Stroke::new(1.0, p.border))
             .corner_radius(10.0)

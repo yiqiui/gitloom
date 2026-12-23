@@ -139,7 +139,7 @@ fn content(_app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, m: &mut MergeState, l
                     _ => conflicts.iter().rev().copied().find(|b| y_of(*b) < viewport.min.y - 2.0),
                 };
                 if let Some(b) = target {
-                    let top = origin.y + y_of(b) - viewport.min.y;
+                    let top = origin.y + y_of(b);
                     ui.scroll_to_rect(Rect::from_min_size(pos2(origin.x, top), vec2(total_w, LINE_H)), Some(Align::Center));
                 }
             }

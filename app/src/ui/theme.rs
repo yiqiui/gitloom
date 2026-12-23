@@ -207,6 +207,11 @@ pub fn from_custom(c: &gitloom_core::settings::CustomTheme) -> Palette {
     Palette {
         dark,
         accent,
+        on_accent: if accent.r() as u32 * 299 + accent.g() as u32 * 587 + accent.b() as u32 * 114 > 155000 {
+            Color32::from_rgb(20, 22, 26)
+        } else {
+            Color32::WHITE
+        },
         accent_hover: accent.gamma_multiply(0.90),
         accent_pressed: accent.gamma_multiply(0.78),
         bg: rgb(&c.background, base.bg),

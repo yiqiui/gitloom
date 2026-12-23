@@ -1,6 +1,6 @@
 //! The Settings dialog: two-pane, IDEA-style, with a category rail.
 
-use egui::{Align, Align2, Layout, Ui};
+use egui::{Align, Align2, Layout, Ui, UiBuilder};
 use gitloom_core::i18n::{tr, trf};
 use gitloom_core::settings::UpdatePolicy;
 
@@ -51,7 +51,11 @@ fn git_section(app: &mut GitLoomApp, ui: &mut Ui) {
     row(ui, &tr("Git executable:"), |ui| {
         ui.add(egui::TextEdit::singleline(&mut git_path).desired_width(ui.available_width() - 80.0).hint_text("git").margin(egui::Margin::symmetric(8, 4)));
         if ui.button(tr("Check")).clicked() {
+            // Commit the typed path before checking so the version reflects the new git.
+            app.settings.git_path = if git_path.trim().is_empty() { None } else { Some(git_path.trim().to_string()) };
+            rebuild_service(app);
             app.check_git_version();
+            app.save_settings();
         }
     });
     if git_path.trim().is_empty() {
@@ -242,7 +246,6 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
         .collapsible(false)
         .resizable(false)
         .fixed_size([w, h])
-        .constrain(false)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .frame(
             egui::Frame::new()
@@ -283,25 +286,33 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                     }
                 });
                 ui.separator();
-                ui.vertical(|body| {
-                    egui::Frame::new()
-                        .fill(p.bg)
-                        .corner_radius(8.0)
-                        .inner_margin(egui::Margin::symmetric(14, 8))
-                        .show(body, |ui| {
-                            egui::ScrollArea::vertical()
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| match tab.as_str() {
-                                    "git" => git_section(app, ui),
-                                    "commit" => commit_section(app, ui),
-                                    "hooks" => hooks_section(app, ui),
-                                    "network" => network_section(app, ui),
-                                    "keymap" => keymap_section(app, ui),
-                                    "clone" => clone_section(app, ui),
-                                    _ => appearance(app, ctx, ui),
-                                });
-                        });
-                });
+                // Body fills the remaining height of the settings window; the
+                // ScrollArea scrolls inside it so all sections are reachable
+                // and the footer stays directly below with no empty void.
+                let body_h = h - 110.0;
+                let (body_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), body_h), egui::Sense::hover());
+                let mut body = ui.new_child(
+                    UiBuilder::new().max_rect(body_rect).layout(Layout::top_down(Align::Min)));
+                body.set_clip_rect(body_rect);
+                egui::Frame::new()
+                    .fill(p.bg)
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .show(&mut body, |ui| {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .max_height(body_h - 20.0)
+                            .show(ui, |ui| match tab.as_str() {
+                                "git" => git_section(app, ui),
+                                "commit" => commit_section(app, ui),
+                                "hooks" => hooks_section(app, ui),
+                                "network" => network_section(app, ui),
+                                "keymap" => keymap_section(app, ui),
+                                "clone" => clone_section(app, ui),
+                                _ => appearance(app, ctx, ui),
+                            });
+                    });
             });
             if let Some(id) = nav_active {
                 app.settings.settings_tab = id;
@@ -372,8 +383,8 @@ mod click_tests {
         // Window is centered at (170,170) size 860x460 → footer y≈590, OK at x≈980.
         // Sweep footer to find the OK button and assert dialog closes.
         let mut closed = false;
-        'outer: for y in (560..630).step_by(6) {
-            for x in (880..1040).step_by(8) {
+        'outer: for y in (450..760).step_by(6) {
+            for x in (700..1180).step_by(8) {
                 let mut open = true;
                 let _ = ctx.run(RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 800.0))),
@@ -435,5 +446,50 @@ mod click_tests {
         }
         assert!(found.is_some(), "no clickable point in the nav switched to Git tab");
         eprintln!("Git nav clickable at {:?}", found.unwrap());
+    }
+}
+
+#[cfg(test)]
+mod preset_click_tests {
+    use super::*;
+    use crate::app::GitLoomApp;
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput};
+    use gitloom_core::settings::Settings;
+
+    #[test]
+    fn theme_preset_card_click_applies_preset() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = GitLoomApp::new(&cc, Settings::default(), Vec::new());
+        app.settings.settings_tab = "appearance".into();
+        let mut t = 0.0;
+        let mut hit = None;
+        // Sweep the theme preset area to find a card that switches from idea-dark.
+        'outer: for y in (120..520).step_by(8) {
+            for x in (280..1200).step_by(12) {
+                app.settings.custom_theme.preset = "idea-dark".into();
+                app.settings.settings_tab = "appearance".into();
+                let click = Pos2::new(x as f32, y as f32);
+                for frame in 0..2 {
+                    let mut input = RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1320.0, 860.0))),
+                        time: Some({ t += 0.016; t }), predicted_dt: 0.016, ..Default::default()
+                    };
+                    if frame == 1 {
+                        input.events.push(Event::PointerMoved(click));
+                        input.events.push(Event::PointerButton { pos: click, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+                        input.events.push(Event::PointerButton { pos: click, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+                    }
+                    let mut open = true;
+                    let _ = ctx.run(input, |ctx| dialog(&mut app, ctx, &mut open));
+                }
+                if app.settings.custom_theme.preset != "idea-dark" {
+                    hit = Some((x, y, app.settings.custom_theme.preset.clone()));
+                    break 'outer;
+                }
+            }
+        }
+        assert!(hit.is_some(), "no theme preset card was clickable");
+        eprintln!("theme card clicked at {:?}", hit.unwrap());
     }
 }

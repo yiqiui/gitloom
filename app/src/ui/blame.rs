@@ -23,7 +23,6 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
         .id(egui::Id::new("blame_window_v2"))
         .open(&mut open)
         .fixed_size([1040.0, 620.0])
-        .constrain(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .vscroll(false)
         .frame(egui::Frame::new().fill(p.panel)

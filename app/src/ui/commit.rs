@@ -466,4 +466,6 @@ fn right_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
 /// Keyboard shortcut target: focus the commit tool window.
 pub fn focus_commit(app: &mut GitLoomApp, ctx: &egui::Context) {
     app.select_tool(ctx, ToolTab::Commit);
+    app.commit.message_focused = true;
+    ctx.memory_mut(|m| m.request_focus(egui::Id::new("commit_message_edit")));
 }
