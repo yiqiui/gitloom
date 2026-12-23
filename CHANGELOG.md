@@ -332,3 +332,17 @@ Completed all remaining product-acceptance gaps:
 
 46 tests pass (including 3 real pointer-click tests and full i18n coverage),
 6 target cross-checks pass, real GUI screenshots in `docs/screenshots/audit-all/`.
+
+## 0.1.10 — Vector icons & native-feel Settings layout
+
+- Replaced Unicode glyph icons in the Settings nav (which rendered as missing-glyph
+  boxes on some systems) with the app's painter-drawn vector `Icon` set.
+- Settings window uses `.title_bar(false)` with a custom full-width header + X,
+  exact screen-space two-pane layout (nav rail + content card + footer), and
+  `.fixed_pos` centering. No empty footer void, no stray collapse dot.
+- Top menu bar (Git / View / Help) uses vector icons with non-overlapping labels.
+- Replaced slow brute-force grid-sweep click tests with exact rect-based tests
+  (0.19s for all 3 real pointer-click tests).
+- Fixed test-order dependence on process-global i18n language (CI Linux failure).
+
+46 tests pass, 6 target cross-checks pass.
