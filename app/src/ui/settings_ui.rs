@@ -2,18 +2,12 @@
 
 use egui::{Align, Layout, Ui};
 use gitloom_core::i18n::{tr, trf};
-use gitloom_core::settings::{Lang, Theme, UpdatePolicy};
+use gitloom_core::settings::UpdatePolicy;
 
 use crate::app::GitLoomApp;
+use crate::ui::appearance::row;
+use crate::ui::icons::Icon;
 use crate::ui::widgets::{self, pal};
-
-fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.add_sized([120.0, 22.0], egui::Label::new(
-            egui::RichText::new(label).font(widgets::font()).color(pal().text_dim)));
-        ui.with_layout(Layout::left_to_right(Align::Center), add);
-    });
-}
 
 fn field_row(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> bool {
     let mut changed = false;
@@ -34,15 +28,6 @@ fn rebuild_service(app: &mut GitLoomApp) {
         .with_ssh_key(app.settings.ssh_key.clone());
 }
 
-fn lang_label(lang: Lang) -> String {
-    match lang {
-        Lang::En => "English", Lang::Zh => "简体中文", Lang::ZhTw => "繁體中文",
-        Lang::Ja => "日本語", Lang::Ko => "한국어", Lang::Fr => "Français",
-        Lang::De => "Deutsch", Lang::Ru => "Русский", Lang::Es => "Español",
-        Lang::Pt => "Português",
-    }.to_string()
-}
-
 fn action_name(id: &str) -> String {
     match id {
         "commit" => tr("Commit"), "commit_push" => tr("Commit and Push"),
@@ -56,64 +41,7 @@ fn action_name(id: &str) -> String {
 }
 
 fn appearance(app: &mut GitLoomApp, ctx: &egui::Context, ui: &mut Ui) {
-    ui.add(egui::Label::new(egui::RichText::new(tr("Appearance")).font(widgets::bold()).color(pal().text)));
-    ui.separator();
-    let mut theme = app.settings.theme;
-    row(ui, &tr("Theme:"), |ui| {
-        ui.radio_value(&mut theme, Theme::System, tr("System"));
-        ui.radio_value(&mut theme, Theme::Dark, tr("Dark"));
-        ui.radio_value(&mut theme, Theme::Light, tr("Light"));
-    });
-    if theme != app.settings.theme {
-        app.settings.theme = theme;
-        app.apply_theme(ctx);
-        app.save_settings();
-    }
-    let mut lang = app.settings.lang;
-    ui.horizontal(|ui| {
-        ui.add_sized([120.0, 22.0], egui::Label::new(
-            egui::RichText::new(tr("Language:")).font(widgets::font()).color(pal().text_dim)));
-        let mut chosen: Option<Lang> = None;
-        ui.menu_button(lang_label(lang), |ui| {
-            ui.set_min_width(160.0);
-            for l in [Lang::En, Lang::Zh, Lang::ZhTw, Lang::Ja, Lang::Ko,
-                      Lang::Fr, Lang::De, Lang::Ru, Lang::Es, Lang::Pt] {
-                if ui.selectable_label(lang == l, lang_label(l)).clicked() { chosen = Some(l); }
-            }
-        });
-        if let Some(l) = chosen { lang = l; }
-    });
-    if lang != app.settings.lang {
-        app.settings.lang = lang;
-        gitloom_core::i18n::set_lang(lang);
-        app.save_settings();
-    }
-    let mut size = app.settings.font_size;
-    row(ui, &tr("Font size:"), |ui| {
-        ui.add(egui::Slider::new(&mut size, 10.0..=18.0).suffix(" pt"));
-    });
-    if (size - app.settings.font_size).abs() > 0.01 {
-        app.settings.font_size = size;
-        app.apply_theme(ctx);
-        app.save_settings();
-    }
-    let mut side = app.diff.prefs.side_by_side;
-    row(ui, &tr("Diff viewer:"), |ui| {
-        ui.radio_value(&mut side, true, tr("Side-by-side"));
-        ui.radio_value(&mut side, false, tr("Unified"));
-    });
-    if side != app.diff.prefs.side_by_side {
-        app.diff.prefs.side_by_side = side;
-        app.save_settings();
-    }
-    let mut blame = app.diff.prefs.inline_blame;
-    row(ui, &tr("Inline blame:"), |ui| {
-        ui.checkbox(&mut blame, tr("Show author and time beside code lines"));
-    });
-    if blame != app.diff.prefs.inline_blame {
-        app.diff.prefs.inline_blame = blame;
-        app.save_settings();
-    }
+    crate::ui::appearance::appearance(app, ctx, ui);
 }
 
 fn git_section(app: &mut GitLoomApp, ui: &mut Ui) {
@@ -295,37 +223,107 @@ fn clone_section(app: &mut GitLoomApp, ui: &mut Ui) {
 pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
     let mut still_open = *open;
     let mut ok_clicked = false;
+    let mut cancel_clicked = false;
+    let p = pal();
+    let tabs = [
+        ("appearance", tr("Appearance"), Icon::Settings),
+        ("git", tr("Git"), Icon::Branch),
+        ("commit", tr("Commit"), Icon::Commit),
+        ("hooks", tr("Hooks & Actions"), Icon::Console),
+        ("network", tr("Network"), Icon::Repo),
+        ("keymap", tr("Keymap"), Icon::Edit),
+        ("clone", tr("Clone"), Icon::History),
+    ];
+    let tab = app.settings.settings_tab.clone();
+    // Explicit frame: without it egui's default window frame can drift from the
+    // active palette (producing the white dialog over a dark main window bug).
     egui::Window::new(tr("Settings"))
-        .id(egui::Id::new("settings_window"))
+        .id(egui::Id::new("settings_window_v2"))
         .open(&mut still_open)
         .collapsible(false)
-        // Fixed size: a resizable window whose ScrollArea height derives from
-        // available_height() feeds back into itself and grows every frame.
-        .fixed_size([720.0, 560.0])
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .resizable(false)
+        .fixed_size([820.0, 620.0])
+        .constrain(false)
+        .fixed_pos(egui::pos2(
+            ((ctx.screen_rect().width() - 820.0) / 2.0).max(8.0),
+            ((ctx.screen_rect().height() - 620.0) / 2.0).max(8.0),
+        ))
+        .frame(
+            egui::Frame::new()
+                .fill(p.panel)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(10.0)
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 12],
+                    blur: 28,
+                    spread: 0,
+                    color: egui::Color32::from_black_alpha(120),
+                })
+                .inner_margin(0.0),
+        )
         .show(ctx, |ui| {
-            let tabs = [
-                ("appearance", tr("Appearance")), ("git", tr("Git")), ("commit", tr("Commit")),
-                ("hooks", tr("Hooks & Actions")), ("network", tr("Network")),
-                ("keymap", tr("Keymap")), ("clone", tr("Clone")),
-            ];
-            let mut tab = app.settings.settings_tab.clone();
-            ui.horizontal_wrapped(|ui| {
-                for (id, label) in tabs.iter() {
-                    if ui.selectable_value(&mut tab, id.to_string(), label).clicked() {
-                        app.settings.settings_tab = id.to_string();
-                        app.save_settings();
-                    }
+            let full = ui.max_rect();
+            // Left navigation rail (motty / IDEA Settings style).
+            let nav_w = 184.0;
+            let nav = egui::Rect::from_min_size(full.min, egui::vec2(nav_w, full.height()));
+            ui.painter().rect_filled(nav, 0.0, p.bg);
+            ui.painter().line_segment([nav.right_top(), nav.right_bottom()], egui::Stroke::new(1.0, p.separator));
+            let mut nav_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(nav.shrink2(egui::vec2(10.0, 12.0)))
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            nav_ui.add_space(8.0);
+            for (id, label, icon) in tabs.iter() {
+                let active = tab == *id;
+                let (rect, resp) = nav_ui.allocate_exact_size(
+                    egui::vec2(nav_ui.available_width(), 34.0),
+                    egui::Sense::click(),
+                );
+                if active {
+                    nav_ui.painter().rect_filled(rect, 6.0, p.accent.gamma_multiply(0.18));
+                    nav_ui.painter().rect_filled(
+                        egui::Rect::from_min_size(rect.left_top(), egui::vec2(3.0, rect.height())),
+                        0.0, p.accent);
+                } else if resp.hovered() {
+                    nav_ui.painter().rect_filled(rect, 6.0, p.hover);
                 }
-            });
-            ui.separator();
-            // Scroll only the body. Height is a fixed fraction of the window, not derived
-            // from available_height(), so it cannot drive window growth.
+                crate::ui::icons::draw(
+                    nav_ui.painter(), *icon,
+                    egui::Rect::from_center_size(
+                        egui::pos2(rect.left() + 18.0, rect.center().y), egui::vec2(15.0, 15.0)),
+                    if active { p.accent } else { p.text_dim },
+                );
+                widgets::text(
+                    nav_ui.painter(),
+                    egui::pos2(rect.left() + 34.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    label,
+                    widgets::font(),
+                    if active { p.text } else { p.text_dim },
+                );
+                if resp.clicked() {
+                    app.settings.settings_tab = (*id).to_string();
+                    app.save_settings();
+                }
+            }
+            // Right content area.
+            let body = egui::Rect::from_min_size(
+                egui::pos2(nav.right(), full.top()),
+                egui::vec2(full.width() - nav_w, full.height() - 48.0),
+            );
+            let mut body_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(body)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            body_ui.set_clip_rect(body);
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .max_height(430.0)
-                .show(ui, |ui| {
-                    ui.set_max_width(640.0);
+                .max_height(body.height() - 12.0)
+                .show(&mut body_ui, |ui| {
+                    ui.set_width(body.width() - 36.0);
+                    ui.add_space(6.0);
                     match tab.as_str() {
                         "git" => git_section(app, ui),
                         "commit" => commit_section(app, ui),
@@ -336,13 +334,20 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
                         _ => appearance(app, ctx, ui),
                     }
                 });
-            ui.separator();
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::primary_button(ui, &tr("OK")) {
-                    ok_clicked = true;
-                }
-            });
+            // Footer bar with Cancel + OK.
+            let footer = egui::Rect::from_min_max(
+                egui::pos2(nav.right(), full.bottom() - 48.0),
+                full.right_bottom(),
+            );
+            ui.painter().line_segment([footer.left_top(), footer.right_top()], egui::Stroke::new(1.0, p.separator));
+            let mut foot = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(footer)
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
+            foot.add_space(14.0);
+            if widgets::primary_button(&mut foot, &tr("OK")) { ok_clicked = true; }
+            if widgets::button(&mut foot, &tr("Cancel")) { cancel_clicked = true; }
         });
-    // OK must close for good; otherwise the dialog loop re-pushes Settings next frame.
-    *open = still_open && !ok_clicked;
+    *open = still_open && !ok_clicked && !cancel_clicked;
 }

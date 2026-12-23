@@ -31,6 +31,44 @@ pub enum Lang {
     Pt,
 }
 
+/// User-customizable RGB colors for the UI (hex strings like "#2B2D30").
+/// Kept as strings so settings stay readable and forward-compatible.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct CustomTheme {
+    pub accent: String,
+    pub background: String,
+    pub panel: String,
+    pub text: String,
+    pub button: String,
+    pub border: String,
+    /// Optional background image file (PNG/JPG). Painted behind the main window
+    /// with `background_opacity` so it never hurts text legibility.
+    pub background_image: Option<String>,
+    pub background_opacity: f32,
+    /// Overall window transparency (1.0 = opaque).
+    pub window_opacity: f32,
+    /// Named preset (e.g. "midnight", "forest", "solarized", "custom").
+    pub preset: String,
+}
+
+impl Default for CustomTheme {
+    fn default() -> Self {
+        CustomTheme {
+            accent: "#3574F0".into(),
+            background: "#1E1F22".into(),
+            panel: "#2B2D30".into(),
+            text: "#DFE1E5".into(),
+            button: "#2B2D30".into(),
+            border: "#43454A".into(),
+            background_image: None,
+            background_opacity: 0.22,
+            window_opacity: 1.0,
+            preset: "idea-dark".into(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UpdatePolicy {
@@ -95,6 +133,8 @@ pub struct Settings {
     /// Let git prompt for HTTPS credentials (off by default to avoid hangs).
     pub credential_prompt: bool,
     pub window_size: Option<[f32; 2]>,
+    /// Custom RGB theme colors and optional background image.
+    pub custom_theme: CustomTheme,
 }
 
 impl Default for Settings {
@@ -132,6 +172,7 @@ impl Default for Settings {
             tool_float: false,
             credential_prompt: false,
             window_size: None,
+            custom_theme: CustomTheme::default(),
         }
     }
 }

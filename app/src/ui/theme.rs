@@ -174,6 +174,50 @@ impl Palette {
     }
 }
 
+/// Named theme presets, inspired by IDEA / popular editor themes.
+/// Each entry: (id, accent, bg, panel, text, button, border, dark).
+pub const PRESETS: &[(&str, &str, &str, &str, &str, &str, &str, &str, bool)] = &[
+    ("idea-dark", "IDEA Dark", "#3574F0", "#1E1F22", "#2B2D30", "#DFE1E5", "#2B2D30", "#43454A", true),
+    ("midnight", "Midnight Ocean", "#2DD4BF", "#0F1B24", "#162733", "#DCEAF0", "#1D3342", "#2C4857", true),
+    ("forest", "Everforest", "#A7C080", "#2D353B", "#333C42", "#D3C6AA", "#3B464C", "#4B575E", true),
+    ("solarized", "Solarized", "#268BD2", "#002B36", "#073642", "#EEE8D5", "#0B3D49", "#1B4E5B", true),
+    ("monokai", "Monokai", "#F92672", "#272822", "#34352F", "#F8F8F2", "#3E3F32", "#494A3E", true),
+    ("dracula", "Dracula", "#BD93F9", "#282A36", "#343746", "#F8F8F2", "#44475A", "#50546A", true),
+    ("nord", "Nord", "#88C0D0", "#2E3440", "#3B4252", "#ECEFF4", "#434C5E", "#4C566A", true),
+    ("idea-light", "IDEA Light", "#3574F0", "#FFFFFF", "#F4F5F7", "#2B2D30", "#FFFFFF", "#DFE1E5", false),
+    ("solarized-light", "Solarized Light", "#268BD2", "#FDF6E3", "#EEE8D5", "#586E75", "#FDF6E3", "#D3CBB8", false),
+];
+
+fn rgb(s: &str, fallback: Color32) -> Color32 {
+    let s = s.trim();
+    if s.len() == 7 && s.starts_with('#') {
+        if let Ok(v) = u32::from_str_radix(&s[1..], 16) {
+            return Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+        }
+    }
+    fallback
+}
+
+/// Builds a palette from a preset plus optional user RGB overrides.
+pub fn from_custom(c: &gitloom_core::settings::CustomTheme) -> Palette {
+    let preset = PRESETS.iter().find(|p| p.0 == c.preset).unwrap_or(&PRESETS[0]);
+    let dark = preset.8;
+    let base = if dark { Palette::dark() } else { Palette::light() };
+    let accent = rgb(&c.accent, base.accent);
+    Palette {
+        dark,
+        accent,
+        accent_hover: accent.gamma_multiply(0.90),
+        accent_pressed: accent.gamma_multiply(0.78),
+        bg: rgb(&c.background, base.bg),
+        panel: rgb(&c.panel, base.panel),
+        text: rgb(&c.text, base.text),
+        button_bg: rgb(&c.button, base.button_bg),
+        border: rgb(&c.border, base.border),
+        ..base
+    }
+}
+
 static CURRENT: OnceLock<Mutex<Palette>> = OnceLock::new();
 
 fn slot() -> &'static Mutex<Palette> {

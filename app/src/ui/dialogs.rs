@@ -397,6 +397,8 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
                 .id(egui::Id::new("dlg_conflicts"))
                 .collapsible(false)
                 .resizable(false)
+                .constrain(false)
+                .frame(egui::Frame::new().fill(pal().panel).stroke(egui::Stroke::new(1.0, pal().border)).corner_radius(10.0))
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.add_space(6.0);
@@ -955,33 +957,83 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
             let p = pal();
             let mut close = false;
             let before = app.dialogs.len();
-            let still_open = form(ctx, "dlg_about", tr("About GitLoom"), 380.0, |ui| {
+            let ap = pal();
+            let still_open = {
+                let mut open = true;
+                egui::Window::new(tr("About GitLoom"))
+                    .id(egui::Id::new("dlg_about"))
+                    .open(&mut open)
+                    .collapsible(false)
+                    .resizable(false)
+                    .constrain(false)
+                    .fixed_size([520.0, 520.0])
+                    .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                    .frame(egui::Frame::new().fill(ap.panel)
+                        .stroke(egui::Stroke::new(1.0, ap.border))
+                        .corner_radius(10.0)
+                        .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(110) })
+                        .inner_margin(egui::Margin::symmetric(14, 10)))
+                    .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(10.0);
-                    let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
+                    ui.add_space(6.0);
+                    let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
                     icons::draw(ui.painter(), Icon::Logo, rect, p.accent);
-                    ui.add_space(8.0);
-                    ui.strong("GitLoom");
                     ui.add_space(6.0);
+                    ui.strong(egui::RichText::new("GitLoom").size(18.0).color(p.text));
+                    ui.add_space(2.0);
                     widgets::dim_label(ui, &tr("A Git client with the feel of IntelliJ IDEA"));
-                    ui.add_space(10.0);
-                    let version = concat!("v", env!("CARGO_PKG_VERSION"));
-                    ui.add(egui::Label::new(egui::RichText::new(version).monospace().color(p.accent)).selectable(false));
-                    ui.add_space(6.0);
-                    widgets::dim_label(ui, "Rust + egui  ·  Apache-2.0");
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        // horizontal() left-aligns its children; wrap each in a centered scope.
-                        let w = ui.available_width();
-                        ui.add_space((w - 260.0).max(0.0) / 2.0);
-                        if widgets::text_button(ui, &tr("Keyboard Shortcuts")) { app.dialogs.push(Dialog::Shortcuts); }
-                        ui.add_space(10.0);
-                        if widgets::text_button(ui, &tr("Settings...")) { app.dialogs.push(Dialog::Settings); }
-                    });
+                    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+                    ui.label(egui::RichText::new(version).monospace().color(p.accent));
+                    ui.label(egui::RichText::new("Rust + egui  ·  Apache-2.0").small().color(p.text_dim));
                     ui.add_space(10.0);
-                    if ui.add_sized([88.0, 28.0], egui::Button::new(tr("OK"))).clicked() { close = true; }
                 });
-            });
+                ui.separator();
+                ui.add_space(6.0);
+                // Project links (GitHub repo, releases, changelog).
+                ui.horizontal(|ui| {
+                    let links = [
+                        (tr("GitHub Repository"), "https://github.com/yiqiui/gitloom"),
+                        (tr("Releases"), "https://github.com/yiqiui/gitloom/releases"),
+                        (tr("Changelog"), "https://github.com/yiqiui/gitloom/blob/main/CHANGELOG.md"),
+                    ];
+                    for (label, url) in links {
+                        if ui.link(label).on_hover_text(url).clicked() {
+                            app.open_url(url);
+                        }
+                        ui.add_space(10.0);
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &tr("Keyboard Shortcuts")) { app.dialogs.push(Dialog::Shortcuts); }
+                    if widgets::button(ui, &tr("Settings...")) { app.dialogs.push(Dialog::Settings); }
+                });
+                ui.add_space(8.0);
+                ui.separator();
+                ui.label(egui::RichText::new(tr("Recent Changes")).strong().color(p.text));
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .max_height(90.0)
+                    .show(ui, |ui| {
+                        let notes = [
+                            "0.1.10: IDEA-style VCS change index (mtime+size diff cache), status bar, M/A/D/R/U/! badges",
+                            "0.1.10: Fixed Cancel buttons across 19 dialogs, modal backdrop click swallowing, shortcut conflict ✅/❌",
+                            "0.1.10: Fixed 10-language i18n column offset, Tags/Remotes/Stashes window layouts, pre-commit hook",
+                            "0.1.10: Six target support (Windows/macOS/Linux x64+ARM64), ~40 automated tests",
+                        ];
+                        for n in notes {
+                            ui.label(egui::RichText::new(format!("• {n}")).small().color(p.text_dim));
+                        }
+                    });
+                ui.separator();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::primary_button(ui, &tr("OK")) { close = true; }
+                    if widgets::button(ui, &tr("Cancel")) { close = true; }
+                });
+                    });
+                open
+            };
             if should_repush(!close && still_open, before, app.dialogs.len()) {
                 app.dialogs.push(Dialog::About);
             }
@@ -996,22 +1048,41 @@ fn form(ctx: &egui::Context, id: &str, title: String, width: f32, body: impl FnO
     // shortcuts, PR lists) never clip their action buttons off-screen.
     let screen_h = ctx.screen_rect().height();
     let max_h = (screen_h - 80.0).max(240.0);
+    let p = pal();
     egui::Window::new(title)
         .id(egui::Id::new(id))
         .collapsible(false)
         .resizable(false)
         .max_size([width + 40.0, max_h])
+        .constrain(false)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .frame(
+            egui::Frame::new()
+                .fill(p.panel)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(10.0)
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 10],
+                    blur: 24,
+                    spread: 0,
+                    color: egui::Color32::from_black_alpha(110),
+                })
+                .inner_margin(egui::Margin::symmetric(14, 10)),
+        )
         .open(&mut open)
         .show(ctx, |ui| {
             ui.set_width(width);
             ui.add_space(4.0);
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .max_height(max_h - 60.0)
-                .show(ui, |ui| {
-                    body(ui);
-                });
+            // Only scroll when the body actually exceeds the available height;
+            // otherwise the footer sits flush inside the window.
+            let available = ui.available_height();
+            if available < max_h - 110.0 {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| body(ui));
+            } else {
+                body(ui);
+            }
         });
     open
 }

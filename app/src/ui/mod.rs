@@ -1,5 +1,7 @@
 //! The application frame: main menu, tool window stripe, status bar and the active tool window.
 
+pub mod appearance;
+pub mod backdrop;
 pub mod blame;
 pub mod branches;
 pub mod commit;
@@ -31,6 +33,11 @@ use icons::Icon;
 use widgets::pal;
 
 pub fn draw(app: &mut GitLoomApp, ctx: &egui::Context) {
+    backdrop::paint(
+        ctx,
+        app.settings.custom_theme.background_image.as_deref(),
+        app.settings.custom_theme.background_opacity,
+    );
     menu_bar(app, ctx);
     if app.repo.is_none() {
         welcome::show(app, ctx);

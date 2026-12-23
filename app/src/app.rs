@@ -1120,16 +1120,8 @@ impl GitLoomApp {
     }
 
     pub fn apply_theme(&mut self, ctx: &Context) {
-        let dark = match self.settings.theme {
-            Theme::System => ui::theme::system_is_dark(),
-            Theme::Dark => true,
-            Theme::Light => false,
-        };
-        let pal = if dark {
-            ui::theme::Palette::dark()
-        } else {
-            ui::theme::Palette::light()
-        };
+        let pal = ui::theme::from_custom(&self.settings.custom_theme);
+        let dark = pal.dark;
         ui::theme::install(ctx, pal);
         // Scale the whole UI with the font-size setting (no extra fonts/payload).
         ctx.set_zoom_factor((self.settings.font_size / 13.0).clamp(0.8, 1.6));

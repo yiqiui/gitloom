@@ -625,6 +625,24 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("Refreshing...", "正在刷新..."),
     ("{n} changes", "{n} 个更改"),
     ("{n} conflicts", "{n} 个冲突"),
+    ("GitHub Repository", "GitHub 仓库"),
+    ("Releases", "版本发布"),
+    ("Changelog", "更新记录"),
+    ("Recent Changes", "最近更新"),
+    ("Theme Presets", "主题预设"),
+    ("General Settings", "常规设置"),
+    ("Custom Colors (RGB)", "自定义颜色 (RGB)"),
+    ("Background Image", "背景图"),
+    ("Accent:", "强调色："),
+    ("Background:", "背景色："),
+    ("Panel:", "面板色："),
+    ("Text:", "文字色："),
+    ("Button:", "按钮色："),
+    ("Border:", "边框色："),
+    ("Opacity:", "不透明度："),
+    ("Remove Image", "移除背景图"),
+    ("Theme mode:", "明暗模式："),
+
 
 
 ];

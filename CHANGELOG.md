@@ -221,3 +221,24 @@ Guided by IDEA Git's core advantages (VCS change index + consistent visual affor
 
 Verification: 42 tests pass, 6 target cross-checks pass, real GUI screenshot confirms
 the change badges, status bar count, and full change row.
+
+## 0.1.10 — Visual redesign & theme studio
+
+Redesigned settings and About dialogs from a senior product/UI perspective (motty / IDEA inspired):
+
+- **Two-pane Settings**: left icon navigation rail, right scrollable content area,
+  explicit frame with rounded corners and soft shadow, Cancel + OK footer.
+- **Theme studio**: 9 curated presets (IDEA Dark/Light, Midnight Ocean, Everforest,
+  Solarized, Monokai, Dracula, Nord, Solarized Light) with live color swatch cards;
+  RGB color pickers + hex inputs for accent/background/panel/text/button/border;
+  optional background image (PNG/JPG/WebP) with adjustable opacity, cached texture.
+- **About dialog**: version, Apache-2.0, GitHub repository / Releases / Changelog
+  links, bundled recent-changes list, Shortcuts / Settings buttons, Cancel + OK.
+- **Root cause fix for white/mismatched dialogs**: all `egui::Window` instances now
+  set an explicit `Frame` from the active palette instead of relying on egui's
+  default window frame, eliminating the light-dialog-over-dark-UI bug.
+- **All normal dialogs have Cancel + top-right X**; About uses a fixed-size window
+  so its footer is never clipped.
+
+Verification: 42 tests pass, 6 target cross-checks pass, real GUI screenshots of
+Settings and About verified (`docs/screenshots/verify-round2/`).
