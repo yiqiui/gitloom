@@ -18,9 +18,14 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
     let mut close = false;
     egui::Window::new(tr("Tags"))
         .id(egui::Id::new("tags_window"))
-        .default_size([840.0, 460.0])
-        .min_size([640.0, 320.0])
-        .max_size([900.0, 640.0])
+        .collapsible(false)
+        .fixed_size([780.0, 420.0])
+        .constrain(false)
+        .frame(egui::Frame::new().fill(p.panel)
+            .stroke(egui::Stroke::new(1.0, p.border))
+            .corner_radius(10.0)
+            .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(110) })
+            .inner_margin(egui::Margin::symmetric(12, 10)))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             let sel = app.tag_sel.clone();

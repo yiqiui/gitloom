@@ -14,9 +14,14 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
     let mut close = false;
     egui::Window::new(tr("Remotes"))
         .id(egui::Id::new("remotes_window"))
-        .default_size([760.0, 380.0])
-        .min_size([600.0, 260.0])
-        .max_size([900.0, 640.0])
+        .collapsible(false)
+        .fixed_size([760.0, 400.0])
+        .constrain(false)
+        .frame(egui::Frame::new().fill(p.panel)
+            .stroke(egui::Stroke::new(1.0, p.border))
+            .corner_radius(10.0)
+            .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(110) })
+            .inner_margin(egui::Margin::symmetric(12, 10)))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             let remotes = app.remotes.clone();

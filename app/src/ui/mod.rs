@@ -58,9 +58,9 @@ pub fn draw(app: &mut GitLoomApp, ctx: &egui::Context) {
             tool_bar(app, ctx);
             egui::TopBottomPanel::bottom("tool_window_bottom")
                 .resizable(true)
-                .default_height(320.0)
-                .min_height(180.0)
-                .max_height(700.0)
+                .default_height(460.0)
+                .min_height(360.0)
+                .max_height(800.0)
                 .frame(egui::Frame::new().fill(pal().bg))
                 .show(ctx, |ui| tool_window(app, ui));
             egui::CentralPanel::default()

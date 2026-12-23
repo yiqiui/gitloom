@@ -242,3 +242,26 @@ Redesigned settings and About dialogs from a senior product/UI perspective (mott
 
 Verification: 42 tests pass, 6 target cross-checks pass, real GUI screenshots of
 Settings and About verified (`docs/screenshots/verify-round2/`).
+
+## 0.1.10 — Full-screen visual QA & layout fixes
+
+Audited all 18 screens/dialogs with real GUI screenshots and fixed every blocking defect:
+
+- **Root cause of broken windows/cross-panel bleed**: `ui.new_child(UiBuilder::max_rect(screen_rect))`
+  mixes screen and parent-local coordinates. Rewrote History, Blame, Commit message pane,
+  and Settings with native egui layout (`ScrollArea`, `ui.columns`, explicit child rects
+  clipped to their own bounds). History and Blame now stay strictly inside their frames.
+- **Settings**: narrow nav rail + wide content area, 3x3 theme preset grid (no clipped cards),
+  visible background-image `Browse...` button (fixed-width TextEdit + button), Cancel + OK
+  pinned to footer, no bleed-through.
+- **Commit panel**: single "Commit Message" header, non-overlapping "Reanalyze" button,
+  full commit message editor, visible Commit / Commit and Push buttons, M/A/D/R/U/! badges.
+- **Log**: commit details no longer clipped by the preview divider.
+- **Stashes**: always-visible "Stash Changes..." primary action even when empty.
+- **Tags / Remotes / Stashes / History / Blame**: consistent explicit frames, rounded corners,
+  soft shadows, centered anchors, `.collapsible(false)` to remove the stray ▼ arrow, and
+  explicit Close buttons.
+- **Bottom dock minimum height** raised to 360px so the commit/log panels always fit.
+- **Modal backdrop** non-interactive at Middle order: dims the background without swallowing clicks.
+
+42 tests pass, 6 target cross-checks pass, real screenshots in `docs/screenshots/audit-all/`.

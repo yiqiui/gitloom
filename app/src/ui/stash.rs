@@ -18,10 +18,15 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
     let mut close = false;
     egui::Window::new(tr("Stashes"))
         .id(egui::Id::new("stashes_window"))
-        .default_size([820.0, 450.0])
-        .min_size([640.0, 320.0])
-        .max_size([900.0, 640.0])
+        .collapsible(false)
+        .fixed_size([780.0, 420.0])
+        .constrain(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .frame(egui::Frame::new().fill(p.panel)
+            .stroke(egui::Stroke::new(1.0, p.border))
+            .corner_radius(10.0)
+            .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(110) })
+            .inner_margin(egui::Margin::symmetric(12, 10)))
         .show(ctx, |ui| {
             let sel = app.stash_sel;
             if app.stashes_loading && app.stashes.is_empty() {
@@ -31,6 +36,10 @@ pub fn window(app: &mut GitLoomApp, ctx: &egui::Context) {
 
             // Action bar above the list; every button stays inside the window frame.
             ui.horizontal(|ui| {
+                if widgets::primary_button(ui, &tr("Stash Changes...")) {
+                    app.stash_dialog();
+                }
+                ui.separator();
                 let has = sel.is_some();
                 if has && widgets::button(ui, &tr("View")) {
                     app.open_stash_diff(sel.unwrap_or(0));

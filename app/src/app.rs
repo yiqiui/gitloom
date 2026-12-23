@@ -946,6 +946,7 @@ impl GitLoomApp {
             "shortcuts" => self.dialogs.push(crate::app::Dialog::Shortcuts),
             "about" => self.dialogs.push(crate::app::Dialog::About),
             "find" => self.open_find_action(),
+            "settings_tab_appearance" => { self.settings.settings_tab = "appearance".to_string(); self.dialogs.push(crate::app::Dialog::Settings); }
             "settings_tab_keymap" => { self.settings.settings_tab = "keymap".to_string(); self.windows.tags = false; self.dialogs.push(crate::app::Dialog::Settings); }
             "stageall" => self.commit.checked.retain(|_, on| {
                 *on = true;

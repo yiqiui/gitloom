@@ -122,21 +122,29 @@ fn banner(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, kind: InProgress) {
 fn left_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
     let p = pal();
     let total = rect.height();
-    // Keep both panes usable even when the tool window is short: scale the minimum
-    // heights down proportionally instead of letting min > max in clamp(), which
-    // used to collapse the changes list to a few pixels.
     let min_list = 90.0_f32.min(total * 0.45);
-    let min_msg = 120.0_f32.min(total * 0.40);
+    let min_msg = 140.0_f32.min(total * 0.42);
     let max_msg = (total - min_list - 5.0).max(min_msg);
     let msg_h = widgets::clampf(app.commit.msg_h * total, min_msg, max_msg);
-    let list = Rect::from_min_size(rect.min, vec2(rect.width(), total - msg_h - 5.0));
+    let list_h = total - msg_h - 5.0;
+    // Paint the changes list and message pane into explicit screen rects via
+    // separate children, both clipped to their own rect so nothing overlaps.
+    let list = Rect::from_min_size(rect.min, vec2(rect.width(), list_h));
     let handle = Rect::from_min_size(pos2(rect.left(), list.bottom()), vec2(rect.width(), 5.0));
+    let msg = Rect::from_min_size(pos2(rect.left(), handle.bottom()), vec2(rect.width(), total - list_h - 5.0));
     let d = widgets::drag_handle(ui, egui::Id::new("commit_vsplit"), handle, false);
     app.commit.msg_h = ((msg_h + d) / total.max(1.0)).clamp(0.2, 0.85);
-    let msg = Rect::from_min_size(pos2(rect.left(), handle.bottom()), vec2(rect.width(), rect.height() - handle.height() - list.height()));
-    changes_list(app, ui, list);
+    {
+        let mut c = ui.new_child(UiBuilder::new().max_rect(list).layout(Layout::top_down(Align::Min)));
+        c.set_clip_rect(list);
+        changes_list(app, &mut c, list);
+    }
     widgets::line(ui.painter(), pos2(handle.left(), handle.center().y), pos2(handle.right(), handle.center().y), p.separator);
-    message_pane(app, ui, msg);
+    {
+        let mut c = ui.new_child(UiBuilder::new().max_rect(msg).layout(Layout::top_down(Align::Min)));
+        c.set_clip_rect(msg);
+        message_pane(app, &mut c, msg);
+    }
 }
 
 fn changes_list(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
@@ -334,123 +342,109 @@ fn change_menu(app: &mut GitLoomApp, ui: &mut Ui, e: &ChangeEntry) {
 
 fn message_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
     let p = pal();
-    widgets::line(ui.painter(), rect.left_top(), rect.right_top(), p.separator);
-    let mut c = ui.new_child(
-        UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(10.0, 8.0)))
-            .layout(Layout::top_down(Align::Min)),
-    );
-    c.set_clip_rect(rect);
-    c.spacing_mut().item_spacing.y = 6.0;
-    c.horizontal(|ui| {
-        widgets::dim_label(ui, &tr("Commit Message"));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if widgets::button(ui, &tr("Reanalyze")) {
-                app.reanalyze_commit();
-            }
-            let mut recent: Vec<String> = app.settings.commit_messages.clone();
-            for k in app.log.commits.iter().take(15) {
-                if !recent.contains(&k.subject) { recent.push(k.subject.clone()); }
-            }
-            recent.truncate(15);
-            widgets::icon_menu(ui, Icon::History, &tr("Recent commit messages"), |ui| {
-                widgets::menu_start(ui);
-                if recent.is_empty() {
-                    widgets::menu_item(ui, &tr("No recent messages"), "", false);
+    // Native vertical flow: header, checks, editor, options, buttons — no manual
+    // height subtraction or screen-space child rects that could overlap or clip.
+    {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            widgets::dim_label(ui, &tr("Commit Message"));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, &tr("Reanalyze")) {
+                    app.reanalyze_commit();
                 }
-                for s in &recent {
-                    if widgets::menu_item(ui, s, "", true) {
-                        app.commit.message = s.clone();
+                let mut recent: Vec<String> = app.settings.commit_messages.clone();
+                for k in app.log.commits.iter().take(15) {
+                    if !recent.contains(&k.subject) { recent.push(k.subject.clone()); }
+                }
+                recent.truncate(15);
+                widgets::icon_menu(ui, Icon::History, &tr("Recent commit messages"), |ui| {
+                    widgets::menu_start(ui);
+                    if recent.is_empty() {
+                        widgets::menu_item(ui, &tr("No recent messages"), "", false);
                     }
-                }
+                    for s in &recent {
+                        if widgets::menu_item(ui, s, "", true) {
+                            app.commit.message = s.clone();
+                        }
+                    }
+                });
             });
         });
-    });
-    // Reanalyze results: a compact, bounded panel under the message header, never overlapping the list.
-    let check_h = if app.commit.checks_run {
-        let failed = app.commit.checks.iter().filter(|c| !c.ok).count();
-        let summary = if failed == 0 {
-            tr("Commit checks passed")
-        } else {
-            trf("{n} commit check(s) failed", &[("n", &failed.to_string())])
-        };
-        let panel = Rect::from_min_size(
-            pos2(c.cursor().min.x, c.cursor().min.y),
-            vec2(c.available_width(), 62.0),
+        if app.commit.checks_run {
+            let failed = app.commit.checks.iter().filter(|c| !c.ok).count();
+            let summary = if failed == 0 {
+                tr("Commit checks passed")
+            } else {
+                trf("{n} commit check(s) failed", &[("n", &failed.to_string())])
+            };
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
+            ui.painter().rect_filled(r, 4.0, p.field_bg);
+            widgets::outline(ui.painter(), r, p.field_border);
+            let painter = ui.painter().with_clip_rect(r);
+            widgets::text(&painter, pos2(r.left() + 8.0, r.top() + 12.0), egui::Align2::LEFT_CENTER,
+                &summary, widgets::small(), if failed == 0 { p.success } else { p.error });
+            if let Some(check) = app.commit.checks.first() {
+                let color = if check.ok { p.success } else { p.error };
+                widgets::text(&painter, pos2(r.left() + 8.0, r.top() + 28.0), egui::Align2::LEFT_CENTER,
+                    &format!("{} {}", if check.ok { "✓" } else { "✗" }, check.message), widgets::small(), color);
+            }
+        }
+        // Editor fills the remaining height, bounded by a minimum so it never vanishes.
+        let remaining = (ui.available_height() - 76.0).max(44.0);
+        let resp = ui.add_sized(
+            [ui.available_width(), remaining],
+            egui::TextEdit::multiline(&mut app.commit.message)
+                .font(egui::TextStyle::Monospace)
+                .desired_rows(1)
+                .frame(true),
         );
-        c.painter().rect_filled(panel, 4.0, p.field_bg);
-        widgets::outline(c.painter(), panel, p.field_border);
-        // Draw with explicit Y coordinates: widgets::row_text always centers on the clip rect
-        // and would overlap every line when used in a loop.
-        let painter = c.painter().with_clip_rect(panel);
-        widgets::text(&painter, pos2(panel.left() + 8.0, panel.top() + 11.0), egui::Align2::LEFT_CENTER, &summary, widgets::small(), if failed == 0 { p.success } else { p.error });
-        let mut y = panel.top() + 27.0;
-        for check in app.commit.checks.iter().take(2) {
-            let color = if check.ok { p.success } else { p.error };
-            let icon = if check.ok { "✓" } else { "✗" };
-            widgets::text(&painter, pos2(panel.left() + 8.0, y), egui::Align2::LEFT_CENTER, &format!("{} {}", icon, check.message), widgets::small(), color);
-            y += 15.0;
+        app.commit.message_focused = resp.has_focus();
+        let cw = widgets::text_w(ui.painter(), "M", widgets::mono());
+        let x = resp.rect.left() + 6.0 + 72.0 * cw;
+        let inner = resp.rect.shrink2(vec2(6.0, 3.0));
+        if x < inner.right() {
+            widgets::line(&ui.painter().with_clip_rect(inner), pos2(x, inner.top()), pos2(x, inner.bottom()), p.text_faint);
         }
-        62.0
-    } else {
-        0.0
-    };
-    let reserved = (if app.commit.author.is_some() { 132.0 } else { 96.0 }) + check_h;
-    let h = (c.available_rect_before_wrap().height() - reserved).max(48.0);
-    let resp = c.add_sized(
-        [c.available_width(), h],
-        egui::TextEdit::multiline(&mut app.commit.message)
-            .font(egui::TextStyle::Monospace)
-            .desired_rows(1)
-            .hint_text(tr("Commit message"))
-            .frame(true),
-    );
-    app.commit.message_focused = resp.has_focus();
-    // Ruler at column 72, like IDEA's commit message editor.
-    let cw = widgets::text_w(c.painter(), "M", widgets::mono());
-    let x = resp.rect.left() + 6.0 + 72.0 * cw;
-    let inner = resp.rect.shrink2(vec2(6.0, 3.0));
-    if x < inner.right() {
-        widgets::line(&c.painter().with_clip_rect(inner), pos2(x, inner.top()), pos2(x, inner.bottom()), p.text_faint);
-    }
-    c.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 14.0;
-        let mut author = app.commit.author.is_some();
-        if ui.checkbox(&mut author, tr("Author")).changed() {
-            app.commit.author = if author { Some((String::new(), String::new())) } else { None };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let mut author = app.commit.author.is_some();
+            if ui.checkbox(&mut author, tr("Author")).changed() {
+                app.commit.author = if author { Some((String::new(), String::new())) } else { None };
+            }
+            ui.checkbox(&mut app.commit.amend, tr("Amend commit"));
+            if ui.checkbox(&mut app.commit.signoff, tr("Sign off")).changed() {
+                app.save_settings();
+            }
+        });
+        if let Some((name, email)) = app.commit.author.as_mut() {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(name).hint_text(tr("Author name")).desired_width(170.0));
+                ui.add(egui::TextEdit::singleline(email).hint_text(tr("Author email")).desired_width(220.0));
+            });
         }
-        ui.checkbox(&mut app.commit.amend, tr("Amend commit"));
-        if ui.checkbox(&mut app.commit.signoff, tr("Sign off")).changed() {
-            app.save_settings();
-        }
-    });
-    if let Some((name, email)) = app.commit.author.as_mut() {
-        c.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(name).hint_text(tr("Author name")).desired_width(170.0));
-            ui.add(egui::TextEdit::singleline(email).hint_text(tr("Author email")).desired_width(220.0));
+        ui.horizontal(|ui| {
+            widgets::dropdown_button(ui, &tr("Commit"), |ui| {
+                widgets::menu_start(ui);
+                if widgets::menu_item(ui, &tr("Commit"), "Ctrl+Enter", true) {
+                    app.do_commit(false);
+                }
+                widgets::menu_sep(ui);
+                if widgets::menu_item(ui, &tr("Create Patch..."), "", true) { app.create_patch_working(); }
+            });
+            widgets::dropdown_button(ui, &tr("Commit and Push"), |ui| {
+                widgets::menu_start(ui);
+                if widgets::menu_item(ui, &tr("Commit and Push..."), "", true) {
+                    app.do_commit(true);
+                }
+                widgets::menu_item(ui, &tr("Commit and Push (Active Changelist)"), "", false);
+            });
+            if app.commit.amend && widgets::button(ui, &tr("Cancel")) {
+                app.commit.message.clear();
+                app.commit.amend = false;
+            }
         });
     }
-    c.with_layout(Layout::left_to_right(Align::Center), |ui| {
-        widgets::dropdown_button(ui, &tr("Commit"), |ui| {
-            widgets::menu_start(ui);
-            if widgets::menu_item(ui, &tr("Commit"), "Ctrl+Enter", true) {
-                app.do_commit(false);
-            }
-            widgets::menu_sep(ui);
-            if widgets::menu_item(ui, &tr("Create Patch..."), "", true) { app.create_patch_working(); }
-        });
-        widgets::dropdown_button(ui, &tr("Commit and Push"), |ui| {
-            widgets::menu_start(ui);
-            if widgets::menu_item(ui, &tr("Commit and Push..."), "", true) {
-                app.do_commit(true);
-            }
-            widgets::menu_item(ui, &tr("Commit and Push (Active Changelist)"), "", false);
-        });
-        if app.commit.amend && widgets::button(ui, &tr("Cancel")) {
-            app.commit.message.clear();
-            app.commit.amend = false;
-        }
-    });
+    let _ = rect;
 }
 
 fn right_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {

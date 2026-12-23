@@ -13,49 +13,51 @@ pub fn appearance(app: &mut GitLoomApp, ctx: &egui::Context, ui: &mut Ui) {
     let mut changed = false;
 
     section(ui, &tr("Theme Presets"), |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.set_width(ui.available_width().max(300.0));
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-            for (id, label, accent, bg, panel, text, _btn, border, _dark) in crate::ui::theme::PRESETS {
-                let active = ct.preset == *id;
-                let card = egui::Frame::new()
-                    .fill(hex_color(bg))
-                    .stroke(egui::Stroke::new(
-                        if active { 2.0 } else { 1.0 },
-                        if active { hex_color(accent) } else { hex_color(border) },
-                    ))
-                    .corner_radius(8.0)
-                    .inner_margin(egui::Margin::symmetric(10, 7));
-                let resp = card.show(ui, |ui| {
-                    ui.set_min_width(132.0);
-                    ui.horizontal(|ui| {
-                        ui.painter().circle_filled(
-                            ui.cursor().min + egui::vec2(5.0, 8.0), 4.0, hex_color(accent));
-                        ui.add_space(12.0);
-                        ui.label(egui::RichText::new(*label).size(12.0).color(hex_color(text)));
-                    });
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        for c in [accent, panel, text, border] {
-                            ui.painter().rect_filled(
-                                egui::Rect::from_min_size(ui.cursor().min, egui::vec2(18.0, 8.0)),
-                                2.0, hex_color(c));
-                            ui.add_space(20.0);
-                        }
-                    });
-                }).response;
-                if resp.clicked() {
-                    ct.preset = (*id).to_string();
-                    ct.accent = (*accent).to_string();
-                    ct.background = (*bg).to_string();
-                    ct.panel = (*panel).to_string();
-                    ct.text = (*text).to_string();
-                    ct.button = (*panel).to_string();
-                    ct.border = (*border).to_string();
-                    changed = true;
+        // 3 cards per row via native columns: never overflows the content width.
+        for chunk in crate::ui::theme::PRESETS.chunks(3) {
+            ui.columns(chunk.len(), |cols| {
+                for (col, (id, label, accent, bg, panel, text, _btn, border, _dark)) in
+                    cols.iter_mut().zip(chunk.iter())
+                {
+                    let active = ct.preset == *id;
+                    let card = egui::Frame::new()
+                        .fill(hex_color(bg))
+                        .stroke(egui::Stroke::new(
+                            if active { 2.0 } else { 1.0 },
+                            if active { hex_color(accent) } else { hex_color(border) },
+                        ))
+                        .corner_radius(8.0)
+                        .inner_margin(egui::Margin::symmetric(7, 5));
+                    let resp = card.show(col, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.painter().circle_filled(
+                                ui.cursor().min + egui::vec2(5.0, 8.0), 4.0, hex_color(accent));
+                            ui.add_space(12.0);
+                            ui.label(egui::RichText::new(*label).size(12.0).color(hex_color(text)));
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            for c in [accent, panel, text, border] {
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_size(ui.cursor().min, egui::vec2(16.0, 8.0)),
+                                    2.0, hex_color(c));
+                                ui.add_space(18.0);
+                            }
+                        });
+                    }).response;
+                    if resp.clicked() {
+                        ct.preset = (*id).to_string();
+                        ct.accent = (*accent).to_string();
+                        ct.background = (*bg).to_string();
+                        ct.panel = (*panel).to_string();
+                        ct.text = (*text).to_string();
+                        ct.button = (*panel).to_string();
+                        ct.border = (*border).to_string();
+                        changed = true;
+                    }
                 }
-            }
-        });
+            });
+        }
     });
 
     section(ui, &tr("Custom Colors (RGB)"), |ui| {
@@ -94,12 +96,14 @@ pub fn appearance(app: &mut GitLoomApp, ctx: &egui::Context, ui: &mut Ui) {
 
     section(ui, &tr("Background Image"), |ui| {
         let mut path = ct.background_image.clone().unwrap_or_default();
-        row(ui, &tr("Image:"), |ui| {
-            ui.add(egui::TextEdit::singleline(&mut path)
-                .desired_width(ui.available_width() - 76.0)
+        ui.horizontal(|ui| {
+            ui.add_sized([110.0, 22.0], egui::Label::new(
+                egui::RichText::new(tr("Image:")).font(widgets::font()).color(p.text_dim)));
+            // Fixed widths so Browse is always visible regardless of available width.
+            ui.add_sized([240.0, 24.0], egui::TextEdit::singleline(&mut path)
                 .hint_text("PNG / JPG")
                 .margin(egui::Margin::symmetric(8, 4)));
-            if ui.button(tr("Browse...")).clicked() {
+            if ui.add_sized([88.0, 24.0], egui::Button::new(tr("Browse..."))).clicked() {
                 if let Some(f) = rfd::FileDialog::new()
                     .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
                     .pick_file()

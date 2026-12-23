@@ -1,6 +1,6 @@
 //! The Settings dialog: two-pane, IDEA-style, with a category rail.
 
-use egui::{Align, Layout, Ui};
+use egui::{Align, Align2, Layout, Ui, UiBuilder};
 use gitloom_core::i18n::{tr, trf};
 use gitloom_core::settings::UpdatePolicy;
 
@@ -235,119 +235,94 @@ pub fn dialog(app: &mut GitLoomApp, ctx: &egui::Context, open: &mut bool) {
         ("clone", tr("Clone"), Icon::History),
     ];
     let tab = app.settings.settings_tab.clone();
-    // Explicit frame: without it egui's default window frame can drift from the
-    // active palette (producing the white dialog over a dark main window bug).
+    let (w, h) = (880.0_f32, 620.0_f32);
     egui::Window::new(tr("Settings"))
-        .id(egui::Id::new("settings_window_v2"))
+        .id(egui::Id::new("settings_window_v8"))
         .open(&mut still_open)
         .collapsible(false)
         .resizable(false)
-        .fixed_size([820.0, 620.0])
+        .fixed_size([w, h])
         .constrain(false)
-        .fixed_pos(egui::pos2(
-            ((ctx.screen_rect().width() - 820.0) / 2.0).max(8.0),
-            ((ctx.screen_rect().height() - 620.0) / 2.0).max(8.0),
-        ))
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .frame(
             egui::Frame::new()
                 .fill(p.panel)
                 .stroke(egui::Stroke::new(1.0, p.border))
                 .corner_radius(10.0)
                 .shadow(egui::epaint::Shadow {
-                    offset: [0, 12],
-                    blur: 28,
-                    spread: 0,
+                    offset: [0, 12], blur: 28, spread: 0,
                     color: egui::Color32::from_black_alpha(120),
                 })
-                .inner_margin(0.0),
+                .inner_margin(egui::Margin::symmetric(10, 10)),
         )
         .show(ctx, |ui| {
-            let full = ui.max_rect();
-            // Left navigation rail (motty / IDEA Settings style).
-            let nav_w = 184.0;
-            let nav = egui::Rect::from_min_size(full.min, egui::vec2(nav_w, full.height()));
-            ui.painter().rect_filled(nav, 0.0, p.bg);
-            ui.painter().line_segment([nav.right_top(), nav.right_bottom()], egui::Stroke::new(1.0, p.separator));
-            let mut nav_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(nav.shrink2(egui::vec2(10.0, 12.0)))
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            nav_ui.add_space(8.0);
+            // Native two-column layout: no absolute rects, no clip bleed-through.
+            let mut nav_active = None;
+            let avail = ui.available_rect_before_wrap();
+            let nav_w = 170.0;
+            let nav_rect = egui::Rect::from_min_size(avail.min, egui::vec2(nav_w, avail.height()));
+            let body_rect = egui::Rect::from_min_max(
+                egui::pos2(nav_rect.right(), avail.top()), avail.right_bottom());
+            // Paint the nav background and separator.
+            ui.painter().rect_filled(nav_rect, 0.0, p.bg);
+            ui.painter().line_segment([nav_rect.right_top(), nav_rect.right_bottom()],
+                egui::Stroke::new(1.0, p.separator));
+            let mut nav = ui.new_child(UiBuilder::new().max_rect(nav_rect.shrink2(egui::vec2(8.0, 10.0)))
+                .layout(Layout::top_down(Align::Min)));
+            nav.set_clip_rect(nav_rect);
+            nav.add_space(2.0);
             for (id, label, icon) in tabs.iter() {
                 let active = tab == *id;
-                let (rect, resp) = nav_ui.allocate_exact_size(
-                    egui::vec2(nav_ui.available_width(), 34.0),
-                    egui::Sense::click(),
-                );
-                if active {
-                    nav_ui.painter().rect_filled(rect, 6.0, p.accent.gamma_multiply(0.18));
-                    nav_ui.painter().rect_filled(
-                        egui::Rect::from_min_size(rect.left_top(), egui::vec2(3.0, rect.height())),
-                        0.0, p.accent);
-                } else if resp.hovered() {
-                    nav_ui.painter().rect_filled(rect, 6.0, p.hover);
-                }
-                crate::ui::icons::draw(
-                    nav_ui.painter(), *icon,
-                    egui::Rect::from_center_size(
-                        egui::pos2(rect.left() + 18.0, rect.center().y), egui::vec2(15.0, 15.0)),
-                    if active { p.accent } else { p.text_dim },
-                );
-                widgets::text(
-                    nav_ui.painter(),
-                    egui::pos2(rect.left() + 34.0, rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    label,
-                    widgets::font(),
-                    if active { p.text } else { p.text_dim },
-                );
-                if resp.clicked() {
-                    app.settings.settings_tab = (*id).to_string();
-                    app.save_settings();
-                }
+                let resp = egui::Frame::new()
+                    .fill(if active { p.accent.gamma_multiply(0.18) } else { egui::Color32::TRANSPARENT })
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(&mut nav, |ui| {
+                        ui.horizontal(|ui| {
+                            crate::ui::icons::draw(
+                                ui.painter(), *icon,
+                                egui::Rect::from_center_size(
+                                    ui.cursor().min + egui::vec2(8.0, 8.0), egui::vec2(15.0, 15.0)),
+                                if active { p.accent } else { p.text_dim },
+                            );
+                            ui.add_space(20.0);
+                            ui.label(egui::RichText::new(label).color(
+                                if active { p.text } else { p.text_dim }));
+                        });
+                    }).response;
+                if resp.clicked() { nav_active = Some((*id).to_string()); }
             }
-            // Right content area.
-            let body = egui::Rect::from_min_size(
-                egui::pos2(nav.right(), full.top()),
-                egui::vec2(full.width() - nav_w, full.height() - 48.0),
-            );
-            let mut body_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(body)
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            body_ui.set_clip_rect(body);
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .max_height(body.height() - 12.0)
-                .show(&mut body_ui, |ui| {
-                    ui.set_width(body.width() - 36.0);
-                    ui.add_space(6.0);
-                    match tab.as_str() {
-                        "git" => git_section(app, ui),
-                        "commit" => commit_section(app, ui),
-                        "hooks" => hooks_section(app, ui),
-                        "network" => network_section(app, ui),
-                        "keymap" => keymap_section(app, ui),
-                        "clone" => clone_section(app, ui),
-                        _ => appearance(app, ctx, ui),
-                    }
+            let mut body = ui.new_child(UiBuilder::new().max_rect(body_rect.shrink2(egui::vec2(12.0, 10.0)))
+                .layout(Layout::top_down(Align::Min)));
+            body.set_clip_rect(body_rect);
+            egui::Frame::new()
+                .fill(p.bg)
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(14, 8))
+                .show(&mut body, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .max_height(body_rect.height() - 70.0)
+                        .show(ui, |ui| match tab.as_str() {
+                            "git" => git_section(app, ui),
+                            "commit" => commit_section(app, ui),
+                            "hooks" => hooks_section(app, ui),
+                            "network" => network_section(app, ui),
+                            "keymap" => keymap_section(app, ui),
+                            "clone" => clone_section(app, ui),
+                            _ => appearance(app, ctx, ui),
+                        });
                 });
-            // Footer bar with Cancel + OK.
-            let footer = egui::Rect::from_min_max(
-                egui::pos2(nav.right(), full.bottom() - 48.0),
-                full.right_bottom(),
-            );
-            ui.painter().line_segment([footer.left_top(), footer.right_top()], egui::Stroke::new(1.0, p.separator));
-            let mut foot = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(footer)
-                    .layout(Layout::right_to_left(Align::Center)),
-            );
-            foot.add_space(14.0);
-            if widgets::primary_button(&mut foot, &tr("OK")) { ok_clicked = true; }
-            if widgets::button(&mut foot, &tr("Cancel")) { cancel_clicked = true; }
+            if let Some(id) = nav_active {
+                app.settings.settings_tab = id;
+                app.save_settings();
+            }
+            ui.allocate_exact_size(egui::vec2(avail.width(), avail.height() - 48.0), egui::Sense::hover());
+            ui.separator();
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::primary_button(ui, &tr("OK")) { ok_clicked = true; }
+                if widgets::button(ui, &tr("Cancel")) { cancel_clicked = true; }
+            });
         });
     *open = still_open && !ok_clicked && !cancel_clicked;
 }

@@ -11,12 +11,14 @@ pub fn show(app: &mut GitLoomApp, ctx: &egui::Context) {
     if app.dialogs.is_empty() {
         return;
     }
-    // Backdrop below windows so it can't swallow clicks meant for dialog buttons.
+    // Dimming backdrop at Middle (above the main window, below/tooltip under dialogs).
+    // Non-interactive so it never swallows clicks meant for dialog buttons.
     egui::Area::new(egui::Id::new("dialog_backdrop"))
-        .order(Order::Background)
+        .order(Order::Middle)
+        .interactable(false)
         .fixed_pos(ctx.screen_rect().min)
         .show(ctx, |ui| {
-            ui.painter().rect_filled(ui.max_rect(), 0.0, Color32::from_black_alpha(46));
+            ui.painter().rect_filled(ui.max_rect(), 0.0, Color32::from_black_alpha(70));
         });
     // Only the top dialog takes part in the layout.
     let Some(d) = app.dialogs.pop() else {
