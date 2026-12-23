@@ -259,6 +259,9 @@ pub struct DiffPrefs {
 #[derive(Default)]
 pub struct DiffState {
     pub cache: HashMap<DiffRequest, FileDiff>,
+    /// IDEA-style VCS content index: file signature (mtime + size) used to keep
+    /// working-tree diffs warm across refreshes and invalidate only edited files.
+    pub signatures: HashMap<DiffRequest, (u64, u64)>,
     pub loading: HashSet<DiffRequest>,
     /// Per-file blame data for GitLens-style inline annotations.
     pub blame: HashMap<String, Vec<BlameLine>>,
@@ -1519,12 +1522,25 @@ impl GitLoomApp {
             |r| Msg::Stashes(r.map_err(err)),
         );
         self.last_refresh = self.time;
-        // Working-tree diffs and blame are invalidated on every refresh (including watcher
-        // refreshes), otherwise edited files keep showing stale content indefinitely.
-        self.diff
-            .cache
-            .retain(|k, _| matches!(k.spec, DiffSpec::Revisions { .. }));
+        // IDEA-style change index: keep working-tree diffs whose file signature
+        // (mtime + size) is unchanged; invalidate only files that actually changed.
+        // Historical revision diffs are immutable and stay cached.
+        let root = repo.root.clone();
+        let signatures = self.diff.signatures.clone();
+        self.diff.cache.retain(|k, _| {
+            if matches!(k.spec, DiffSpec::Revisions { .. }) {
+                return true;
+            }
+            let path = match &k.spec {
+                DiffSpec::Work { path, .. } | DiffSpec::Untracked { path } => path,
+                _ => return false,
+            };
+            Self::file_signature(&root, path) == signatures.get(k).copied()
+        });
+        let cache_keys: Vec<_> = self.diff.cache.keys().cloned().collect();
+        self.diff.signatures.retain(|k, _| cache_keys.contains(k));
         self.diff.loading.clear();
+        // Blame is HEAD-only and can change whenever any file is edited; drop on refresh.
         self.diff.blame.clear();
         self.diff.blame_loading.clear();
         // Stash indices are positional (`stash@{n}`); after a stash is pushed/applied/dropped
@@ -1688,6 +1704,17 @@ impl GitLoomApp {
         let p = path.clone();
         let key = path.clone();
         self.task(0, move |s| s.blame(&repo, &p, None), move |r| Msg::DiffBlame(key, Box::new(r.map_err(err))));
+    }
+
+    /// Cheap content-change signature for the VCS change index: (mtime_ns, file_size).
+    /// Only used to decide whether a cached working-tree diff is still valid.
+    fn file_signature(root: &std::path::Path, path: &str) -> Option<(u64, u64)> {
+        let meta = std::fs::metadata(root.join(path)).ok()?;
+        let mtime = meta.modified().ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos() as u64;
+        Some((mtime, meta.len()))
     }
 
     pub fn request_diff(&mut self, req: DiffRequest) {
@@ -2091,7 +2118,20 @@ impl GitLoomApp {
                 self.diff.loading.remove(&req);
                 match *r {
                     Ok(fd) => {
-                        if self.diff.cache.len() >= 512 { self.diff.cache.clear(); }
+                        if self.diff.cache.len() >= 512 {
+                            self.diff.cache.clear();
+                            self.diff.signatures.clear();
+                        }
+                        // Record the content signature so refresh can keep this diff warm.
+                        let path = match &req.spec {
+                            DiffSpec::Work { path, .. } | DiffSpec::Untracked { path } => Some(path.as_str()),
+                            _ => None,
+                        };
+                        if let (Some(path), Some(root)) = (path, self.repo.as_ref().map(|r| r.root.clone())) {
+                            if let Some(sig) = Self::file_signature(&root, path) {
+                                self.diff.signatures.insert(req.clone(), sig);
+                            }
+                        }
                         self.diff.cache.insert(req, fd);
                     }
                     Err(e) => self.notify(Notice::Error, e, None),

@@ -622,6 +622,10 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("Post Comment", "发表评论"),
     ("I understand Hard reset permanently discards all uncommitted changes", "我理解硬重置会永久丢弃所有未提交的更改"),
     ("conflicts with {a}", "与 {a} 冲突"),
+    ("Refreshing...", "正在刷新..."),
+    ("{n} changes", "{n} 个更改"),
+    ("{n} conflicts", "{n} 个冲突"),
+
 
 ];
 

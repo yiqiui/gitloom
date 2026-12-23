@@ -24,7 +24,7 @@ pub mod widgets;
 pub mod worktree;
 
 use egui::{pos2, vec2, Layout, Rect, Sense, Stroke, Ui, UiBuilder};
-use gitloom_core::i18n::tr;
+use gitloom_core::i18n::{tr, trf};
 
 use crate::app::{Dialog, GitLoomApp, ToolTab};
 use icons::Icon;
@@ -105,7 +105,9 @@ fn repo_widget(app: &mut GitLoomApp, ui: &mut Ui) {
     let p = pal();
     let name = app.repo.as_ref().map(|r| r.name()).unwrap_or_default();
     let several = app.sessions.iter().filter(|s| s.repo.is_some()).count() > 1;
+    // Cap the repo widget width so a long directory name cannot push the menus away.
     let w = widgets::text_w(ui.painter(), &name, widgets::font())
+        .min(180.0)
         + 32.0
         + if several { 14.0 } else { 0.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
@@ -118,11 +120,12 @@ fn repo_widget(app: &mut GitLoomApp, ui: &mut Ui) {
         Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(14.0, 14.0)),
         p.accent,
     );
+    let shown = widgets::elide(ui.painter(), &name, widgets::font(), (w - 36.0).max(40.0));
     let tw = widgets::text(
         ui.painter(),
         pos2(rect.left() + 24.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        &name,
+        &shown,
         widgets::font(),
         p.text,
     );
@@ -428,18 +431,18 @@ fn tool_bar(app: &mut GitLoomApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.add_space(6.0);
             let r = ui.max_rect();
-            tool_button(app, ui, Icon::Commit, "Commit", Some(ToolTab::Commit), r);
+            tool_button(app, ui, Icon::Commit, &tr("Commit"), Some(ToolTab::Commit), r);
             tool_button(app, ui, Icon::Log, "Git", Some(ToolTab::Log), r);
-            tool_button(app, ui, Icon::Branch, "Branches", None, r);
+            tool_button(app, ui, Icon::Branch, &tr("Branches"), None, r);
             tool_button(
                 app,
                 ui,
                 Icon::Worktree,
-                "Worktree",
+                &tr("Worktree"),
                 Some(ToolTab::Worktree),
                 r,
             );
-            tool_button(app, ui, Icon::Console, "Console", Some(ToolTab::Console), r);
+            tool_button(app, ui, Icon::Console, &tr("Console"), Some(ToolTab::Console), r);
             // The bottom slot holds settings.
             let y = r.bottom() - 52.0;
             let rect = Rect::from_min_size(pos2(r.left(), y), vec2(66.0, 46.0));
@@ -543,6 +546,42 @@ fn status_bar(app: &mut GitLoomApp, ctx: &egui::Context) {
             ui.horizontal_centered(|ui| {
                 ui.add_space(8.0);
                 branch_widget(app, ui);
+                ui.add_space(16.0);
+                // IDEA-style status bar: pending background work, in-progress operation
+                // and the indexed working-tree change count at a glance.
+                let busy = app.executor.running() > 0
+                    || app.status_loading
+                    || app.branches_loading
+                    || app.log.loading;
+                if busy {
+                    ui.add(egui::Spinner::new().size(12.0));
+                    ui.label(egui::RichText::new(tr("Refreshing...")).small().color(pal().text_dim));
+                    ui.add_space(12.0);
+                }
+                if let Some(kind) = app.status.in_progress {
+                    let label = match kind {
+                        gitloom_core::model::InProgress::Merge => tr("Merge in progress"),
+                        gitloom_core::model::InProgress::Rebase => tr("Rebase in progress"),
+                        gitloom_core::model::InProgress::CherryPick => tr("Cherry-pick in progress"),
+                        gitloom_core::model::InProgress::Revert => tr("Revert in progress"),
+                    };
+                    ui.label(egui::RichText::new(label).small().color(pal().warning));
+                    ui.add_space(12.0);
+                }
+                if !app.status_loading {
+                    let n = app.commit.entries.len();
+                    let conflicts = app.status.conflicts().len();
+                    let label = if conflicts > 0 {
+                        trf("{n} conflicts", &[("n", &conflicts.to_string())])
+                    } else {
+                        trf("{n} changes", &[("n", &n.to_string())])
+                    };
+                    ui.label(
+                        egui::RichText::new(label)
+                            .small()
+                            .color(if conflicts > 0 { pal().error } else { pal().text_dim }),
+                    );
+                }
             });
         });
 }

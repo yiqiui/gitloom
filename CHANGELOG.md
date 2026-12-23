@@ -201,3 +201,23 @@ Full audit of every button and dialog found a systemic root cause for "buttons d
 
 ### Verification
 - 42 tests pass; 6 target cross-checks pass; real GUI screenshot confirms ✅ markers.
+
+## 0.1.10 — IDEA-index / UX polish round
+
+Guided by IDEA Git's core advantages (VCS change index + consistent visual affordances):
+
+- **VCS change index**: working-tree diffs are now cached with a cheap file signature
+  (mtime + size). Refresh keeps diffs for unchanged files warm and invalidates only
+  edited files; historical revision diffs stay immutable. Reduces repeated `git diff`
+  process spawns while preserving correctness.
+- **IDEA-style status bar**: background refresh spinner ("Refreshing..."), in-progress
+  operation state (merge/rebase/cherry-pick/revert), and indexed change/conflict count.
+- **Commit list status badges**: right-aligned M/A/D/R/U/! status letters with matching
+  status colors, path elision to preserve the badge, and removal of a dead color branch.
+- **Translated tool stripe**: all tool-window labels now respect the selected language.
+- **Repo name elision**: long repository names no longer push the Git/View/Help menus off-screen.
+- **Splitter robustness**: commit and log panes scale their minimum sizes on short
+  windows instead of crossing clamp bounds (which collapsed the changes list to ~13px).
+
+Verification: 42 tests pass, 6 target cross-checks pass, real GUI screenshot confirms
+the change badges, status bar count, and full change row.

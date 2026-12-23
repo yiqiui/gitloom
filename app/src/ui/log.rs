@@ -80,7 +80,13 @@ pub fn show(app: &mut GitLoomApp, ui: &mut Ui) {
     let area = Rect::from_min_size(pos2(full.left(), bar.bottom()), vec2(full.width(), full.bottom() - bar.bottom()));
     // IDEA's diff preview is a strip along the bottom of the whole log.
     let preview_on = app.log.preview && app.log.selected.is_some();
-    let top_h = if preview_on { widgets::clampf(app.log.preview_split * area.height(), 160.0, area.height() - 120.0) } else { area.height() };
+    let top_h = if preview_on {
+        let min_top = 160.0_f32.min(area.height() * 0.6);
+        let max_top = (area.height() - 120.0_f32.min(area.height() * 0.35)).max(min_top);
+        widgets::clampf(app.log.preview_split * area.height(), min_top, max_top)
+    } else {
+        area.height()
+    };
     let top = Rect::from_min_size(area.min, vec2(area.width(), top_h));
     // In narrow layouts (bottom dock / floating window) give the whole area to the
     // commit list instead of squeezing the details pane into a negative width.

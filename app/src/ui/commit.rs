@@ -122,11 +122,17 @@ fn banner(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect, kind: InProgress) {
 fn left_pane(app: &mut GitLoomApp, ui: &mut Ui, rect: Rect) {
     let p = pal();
     let total = rect.height();
-    let msg_h = widgets::clampf(app.commit.msg_h * total, 170.0, total - 110.0);
+    // Keep both panes usable even when the tool window is short: scale the minimum
+    // heights down proportionally instead of letting min > max in clamp(), which
+    // used to collapse the changes list to a few pixels.
+    let min_list = 90.0_f32.min(total * 0.45);
+    let min_msg = 120.0_f32.min(total * 0.40);
+    let max_msg = (total - min_list - 5.0).max(min_msg);
+    let msg_h = widgets::clampf(app.commit.msg_h * total, min_msg, max_msg);
     let list = Rect::from_min_size(rect.min, vec2(rect.width(), total - msg_h - 5.0));
     let handle = Rect::from_min_size(pos2(rect.left(), list.bottom()), vec2(rect.width(), 5.0));
     let d = widgets::drag_handle(ui, egui::Id::new("commit_vsplit"), handle, false);
-    app.commit.msg_h = ((msg_h + d) / total).clamp(0.2, 0.85);
+    app.commit.msg_h = ((msg_h + d) / total.max(1.0)).clamp(0.2, 0.85);
     let msg = Rect::from_min_size(pos2(rect.left(), handle.bottom()), vec2(rect.width(), rect.height() - handle.height() - list.height()));
     changes_list(app, ui, list);
     widgets::line(ui.painter(), pos2(handle.left(), handle.center().y), pos2(handle.right(), handle.center().y), p.separator);
@@ -201,8 +207,6 @@ fn status_color(e: &ChangeEntry) -> egui::Color32 {
         p.deleted
     } else if e.renamed {
         p.renamed
-    } else if e.untracked {
-        p.untracked
     } else {
         p.modified
     }
@@ -230,9 +234,37 @@ fn change_row(app: &mut GitLoomApp, ui: &mut Ui, e: &ChangeEntry) {
     let color = status_color(e);
     icons::draw(ui.painter(), Icon::File, Rect::from_center_size(pos2(rect.left() + 40.0, rect.center().y), vec2(15.0, 15.0)), color);
     let x = rect.left() + 54.0;
-    let w = widgets::row_text(ui.painter(), rect, x, e.file_name(), widgets::font(), color);
+    // IDEA-style right-aligned status badge (M/A/D/R/U/!) so state is scannable
+    // even at a glance, with the path elided to leave room for it.
+    let badge = if e.conflicted {
+        "!"
+    } else if e.untracked {
+        "U"
+    } else if e.added {
+        "A"
+    } else if e.deleted {
+        "D"
+    } else if e.renamed {
+        "R"
+    } else {
+        "M"
+    };
+    let badge_x = rect.right() - 20.0;
+    widgets::text(
+        ui.painter(),
+        pos2(badge_x, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        badge,
+        widgets::small(),
+        color,
+    );
+    let path_w = (badge_x - 12.0 - x).max(40.0);
+    let w = widgets::row_text(ui.painter(), rect, x, &widgets::elide(ui.painter(), e.file_name(), widgets::font(), path_w), widgets::font(), color);
     if !e.parent_dir().is_empty() {
-        widgets::row_text(ui.painter(), rect, x + w + 6.0, &e.parent_dir(), widgets::font(), p.text_dim);
+        let dir_w = (badge_x - 12.0 - x - w - 6.0).max(0.0);
+        if dir_w > 20.0 {
+            widgets::row_text(ui.painter(), rect, x + w + 6.0, &widgets::elide(ui.painter(), &e.parent_dir(), widgets::font(), dir_w), widgets::font(), p.text_dim);
+        }
     }
     let resp = resp.on_hover_text(e.display_path());
     if resp.clicked() || resp.secondary_clicked() {
