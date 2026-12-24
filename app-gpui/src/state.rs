@@ -94,7 +94,16 @@ pub struct GitLoomState {
 
 impl GitLoomState {
     pub fn new(_cx: &mut App, dirty: Arc<AtomicBool>) -> Self {
-        let settings = Settings::load();
+        let mut settings = Settings::load();
+        if settings.custom_theme.preset == "midnight" && settings.custom_theme.background.eq_ignore_ascii_case("#0F1B24") {
+            settings.custom_theme.preset = "idea-dark".into();
+            settings.custom_theme.background = "#2B2D30".into();
+            settings.custom_theme.panel = "#3C3F41".into();
+            settings.custom_theme.accent = "#4C8BF5".into();
+            settings.custom_theme.text = "#BBBBBB".into();
+            settings.custom_theme.button = "#3C3F41".into();
+            settings.custom_theme.border = "#4B4E51".into();
+        }
         gitloom_core::i18n::set_lang(settings.lang);
         let service = Self::make_service(&settings);
         let (executor, _rx) = Executor::channel(move || dirty.store(true, Ordering::Release));
@@ -245,6 +254,11 @@ impl GitLoomState {
                                 self.changes = change_entries(&status);
                                 self.conflicts = status.conflicts();
                                 self.status = status;
+                                if self.selected_change.is_none() {
+                                    if let Some(first) = self.changes.first().cloned() {
+                                        self.select_change(first);
+                                    }
+                                }
                             }
                             Err(e) => self.error = Some(e.to_string()),
                         }

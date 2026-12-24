@@ -55,12 +55,12 @@ pub struct CustomTheme {
 impl Default for CustomTheme {
     fn default() -> Self {
         CustomTheme {
-            accent: "#3574F0".into(),
-            background: "#1E1F22".into(),
-            panel: "#2B2D30".into(),
-            text: "#DFE1E5".into(),
-            button: "#2B2D30".into(),
-            border: "#43454A".into(),
+            accent: "#4C8BF5".into(),
+            background: "#2B2D30".into(),
+            panel: "#3C3F41".into(),
+            text: "#BBBBBB".into(),
+            button: "#3C3F41".into(),
+            border: "#4B4E51".into(),
             background_image: None,
             background_opacity: 0.22,
             window_opacity: 1.0,
