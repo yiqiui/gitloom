@@ -8,9 +8,9 @@ jobs:
   check:
     strategy:
       fail-fast: false
-      # GitHub macOS runners are frequently cancelled when multiple macOS jobs run
-      # concurrently; serializing the matrix avoids queue-induced cancellations.
-      max-parallel: 1
+      # Run a few targets in parallel so the matrix completes quickly while
+      # staying under GitHub's concurrent-runner limits.
+      max-parallel: 3
       matrix:
         include:
           - os: windows-latest
@@ -61,8 +61,7 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
-      # Avoid concurrent macOS release jobs (recurring runner cancellations).
-      max-parallel: 1
+      max-parallel: 3
       matrix:
         include:
           - os: windows-latest
