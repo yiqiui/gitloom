@@ -1,0 +1,16 @@
+[package]
+name = "gitloom-gpui"
+description = "GPUI frontend for GitLoom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "gitloom-gpui"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = { version = "1.1.0", features = ["x11"] }
+gitloom-core = { path = "../core" }
