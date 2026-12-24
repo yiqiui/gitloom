@@ -13,7 +13,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::gpui::{
-    App, Bounds, Context, ElementId, Entity, Hsla, IntoElement, MouseButton, Render, Rgba, SharedString, Window,
+    App, Bounds, Context, DispatchPhase, ElementId, Entity, Hsla, IntoElement, KeyDownEvent, MouseButton, Render, Rgba, SharedString, Window,
     WindowBounds, WindowOptions, div, hsla, px, size,
 };
 use gpui_kit::prelude::*;
@@ -152,7 +152,7 @@ impl GitLoomApp {
             .child(div().flex_1().into_any_element())
             .child(self.state.notice.clone().unwrap_or_default().into_any_element())
             .into_any_element();
-        let prompt: gpui_kit::gpui::AnyElement = if let Some((title, _, _)) = self.state.prompt.clone() {
+        let dialog: gpui_kit::gpui::AnyElement = if let Some((title, _, _)) = self.state.prompt.clone() {
             div().absolute().inset_0().flex().items_center().justify_center()
                 .bg(Hsla { a: 0.65, ..bg })
                 .child(div().w(px(460.)).rounded_lg().border_1().border_color(border)
@@ -166,6 +166,20 @@ impl GitLoomApp {
                         .child(self.btn("prompt-ok", tr("OK"), cx, |this| { this.state.submit_prompt() }).into_any_element())
                         .into_any_element()))
                 .into_any_element()
+        } else if let Some((title, body, _)) = self.state.confirm.clone() {
+            div().absolute().inset_0().flex().items_center().justify_center()
+                .bg(Hsla { a: 0.65, ..bg })
+                .child(div().w(px(460.)).rounded_lg().border_1().border_color(border)
+                    .bg(panel).p_4().flex().flex_col().gap_3()
+                    .child(div().flex().items_center()
+                        .child(div().flex_1().child(title).into_any_element())
+                        .child(self.btn("confirm-x", "X", cx, |this| { this.state.confirm = None }).compact().into_any_element()).into_any_element())
+                    .child(div().text_sm().child(body).into_any_element())
+                    .child(div().flex().gap_2().justify_end()
+                        .child(self.btn("confirm-cancel", tr("Cancel"), cx, |this| { this.state.confirm = None }).into_any_element())
+                        .child(self.btn("confirm-yes", tr("OK"), cx, |this| { this.state.confirm_yes() }).into_any_element())
+                        .into_any_element()))
+                .into_any_element()
         } else {
             div().into_any_element()
         };
@@ -173,7 +187,7 @@ impl GitLoomApp {
             .child(header)
             .child(body)
             .child(status)
-            .child(prompt)
+            .child(dialog)
             .into_any_element()
     }
 }
@@ -875,9 +889,11 @@ impl GitLoomApp {
                     div().flex_1().rounded_lg().border_1().border_color(border).bg(panel).p_3()
                         .child(div().flex().flex_col().gap_2().children(
                             self.state.settings.keymap.iter().map(|(k, v)| {
+                                let conflict = gitloom_core::settings::conflicting_action(&self.state.settings.keymap, k, v);
                                 div().flex().items_center().gap_3().h(px(28.))
-                                    .child(div().flex_1().child(k.clone()))
-                                    .child(div().w(px(140.)).text_color(accent).child(v.clone()))
+                                    .child(div().flex_1().child(k.clone()).into_any_element())
+                                    .child(div().w(px(140.)).text_color(accent).child(v.clone()).into_any_element())
+                                    .child(div().w(px(24.)).child(if conflict.is_some() { "X" } else { "OK" }).into_any_element())
                             })
                         )),
                 )
@@ -982,6 +998,7 @@ fn main() {
             Theme::change(ThemeMode::Dark, None, cx);
             let dirty = Arc::new(AtomicBool::new(false));
             let wake = dirty.clone();
+            let watch_dirty = dirty.clone();
             let bounds = Bounds::centered(None, size(px(1400.), px(880.)), cx);
             cx.open_window(
                 WindowOptions {
@@ -1026,15 +1043,49 @@ fn main() {
                             }
                         }
                     }).detach();
+                    let weak = app.downgrade();
+                    window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Bubble { return; }
+                        let k = &event.keystroke;
+                        let mut parts = Vec::<String>::new();
+                        if k.modifiers.control || k.modifiers.platform { parts.push("Ctrl".into()); }
+                        if k.modifiers.shift { parts.push("Shift".into()); }
+                        if k.modifiers.alt { parts.push("Alt".into()); }
+                        if !k.key.is_empty() { parts.push(k.key.to_uppercase()); }
+                        let binding = gitloom_core::settings::normalize_binding(&parts.join("+"));
+                        let Some(app) = weak.upgrade() else { return };
+                        let action = app.read(cx).state.settings.keymap.iter()
+                            .find(|(_, v)| gitloom_core::settings::normalize_binding(v) == binding)
+                            .map(|(a, _)| a.clone());
+                        if let Some(action) = action {
+                            app.update(cx, |this, _| this.state.action(&action));
+                        }
+                    });
                     app
                 },
             )
             .detach_and_log_err(cx);
             cx.activate(true);
-            // Only refresh windows when a background Git job signals completion (no idle work).
+
+            // Only refresh windows when a background Git job or file watcher signals a change.
+            let git_dir = std::env::var("GITLOOM_REPOS")
+                .ok()
+                .and_then(|v| v.split(',').next().map(str::trim).filter(|s| !s.is_empty()).map(std::path::PathBuf::from))
+                .map(|p| p.join(".git"));
             cx.spawn(async move |cx| {
+                let mut last_mtime: Option<std::time::SystemTime> = None;
                 loop {
                     cx.background_executor().timer(Duration::from_millis(80)).await;
+                    if let Some(ref gd) = git_dir {
+                        if let Ok(meta) = std::fs::metadata(gd.join("index")) {
+                            if let Ok(mt) = meta.modified() {
+                                if last_mtime.is_some_and(|prev| prev != mt) {
+                                    watch_dirty.store(true, Ordering::Release);
+                                }
+                                last_mtime = Some(mt);
+                            }
+                        }
+                    }
                     if wake.swap(false, Ordering::AcqRel) {
                         cx.refresh();
                     }

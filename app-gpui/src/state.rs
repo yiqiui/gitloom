@@ -79,6 +79,7 @@ pub struct GitLoomState {
     pub loading: bool,
     pub changelists: HashMap<String, String>,
     pub prompt: Option<(String, String, String)>,
+    pub confirm: Option<(String, String, String)>,
     pub input: String,
     /// Settings sub-page: appearance, git, languages, keymap, hooks, about
     pub settings_tab: String,
@@ -116,6 +117,7 @@ impl GitLoomState {
             loading: false,
             changelists: HashMap::new(),
             prompt: None,
+            confirm: None,
             input: String::new(),
             settings_tab: "appearance".to_string(),
             events: Arc::new(Mutex::new(Vec::new())),
@@ -431,14 +433,7 @@ impl GitLoomState {
             return;
         }
         if let Some(name) = key.strip_prefix("delete_branch:") {
-            let n = name.to_string();
-            self.run_op(move |s, r| {
-                let b = s.branches(r)?.branches.into_iter().find(|b| b.name == n);
-                match b {
-                    Some(b) => s.delete_branch(r, &b, true),
-                    None => Err(gitloom_core::Error::Invalid(format!("Branch not found: {n}"))),
-                }
-            });
+            self.confirm = Some((tr("Delete Branch"), trf("Delete branch {name}?", &[("name", name)]), key.to_string()));
             return;
         }
         if let Some(idx) = key.strip_prefix("stash_apply:") {
@@ -452,18 +447,15 @@ impl GitLoomState {
             return;
         }
         if let Some(idx) = key.strip_prefix("stash_drop:") {
-            let i: usize = idx.parse().unwrap_or(0);
-            self.run_op(move |s, r| s.stash_drop(r, i));
+            self.confirm = Some((tr("Drop Stash"), tr("Drop this stash? This cannot be undone."), key.to_string()));
             return;
         }
         if let Some(name) = key.strip_prefix("delete_tag:") {
-            let n = name.to_string();
-            self.run_op(move |s, r| s.delete_tag(r, &n));
+            self.confirm = Some((tr("Delete Tag"), trf("Delete tag {name}?", &[("name", name)]), key.to_string()));
             return;
         }
         if let Some(p) = key.strip_prefix("worktree_remove:") {
-            let path = p.to_string();
-            self.run_op(move |s, r| s.worktree_remove(r, &path, true));
+            self.confirm = Some((tr("Remove Worktree"), trf("Remove worktree {path}?", &[("path", p)]), key.to_string()));
             return;
         }
         if let Some(remote) = key.strip_prefix("remote_fetch:") {
@@ -472,8 +464,7 @@ impl GitLoomState {
             return;
         }
         if let Some(remote) = key.strip_prefix("remote_remove:") {
-            let rname = remote.to_string();
-            self.run_op(move |s, r| s.remote_remove(r, &rname));
+            self.confirm = Some((tr("Remove Remote"), trf("Remove remote {name}?", &[("name", remote)]), key.to_string()));
             return;
         }
         if let Some(remote) = key.strip_prefix("tag_push:") {
@@ -545,6 +536,32 @@ impl GitLoomState {
             "submodule_update" => self.run_op(|s, r| s.submodule_update(r, None)),
             "submodule_init" => self.run_op(|s, r| s.submodule_sync(r)),
             _ => {}
+        }
+    }
+
+    pub fn confirm_yes(&mut self) {
+        let Some((_, _, key)) = self.confirm.take() else { return };
+        if let Some(name) = key.strip_prefix("delete_branch:") {
+            let n = name.to_string();
+            self.run_op(move |s, r| {
+                let b = s.branches(r)?.branches.into_iter().find(|b| b.name == n);
+                match b {
+                    Some(b) => s.delete_branch(r, &b, true),
+                    None => Err(gitloom_core::Error::Invalid(format!("Branch not found: {n}"))),
+                }
+            });
+        } else if let Some(idx) = key.strip_prefix("stash_drop:") {
+            let i: usize = idx.parse().unwrap_or(0);
+            self.run_op(move |s, r| s.stash_drop(r, i));
+        } else if let Some(name) = key.strip_prefix("delete_tag:") {
+            let n = name.to_string();
+            self.run_op(move |s, r| s.delete_tag(r, &n));
+        } else if let Some(path) = key.strip_prefix("worktree_remove:") {
+            let p = path.to_string();
+            self.run_op(move |s, r| s.worktree_remove(r, &p, true));
+        } else if let Some(remote) = key.strip_prefix("remote_remove:") {
+            let name = remote.to_string();
+            self.run_op(move |s, repo| s.remote_remove(repo, &name));
         }
     }
 
