@@ -68,6 +68,8 @@ pub struct GitLoomState {
     pub tags: Vec<gitloom_core::model::Tag>,
     pub remotes: Vec<gitloom_core::model::Remote>,
     pub submodules: Vec<Submodule>,
+    pub pr_list: String,
+    pub log_filter: String,
     pub active_tab: Tab,
     pub selected_change: Option<ChangeEntry>,
     pub diff: Option<FileDiff>,
@@ -80,6 +82,9 @@ pub struct GitLoomState {
     pub changelists: HashMap<String, String>,
     pub prompt: Option<(String, String, String)>,
     pub confirm: Option<(String, String, String)>,
+    pub menu: Option<String>,
+    pub conflicts: Vec<String>,
+    pub conflict_text: String,
     pub input: String,
     /// Settings sub-page: appearance, git, languages, keymap, hooks, about
     pub settings_tab: String,
@@ -106,6 +111,8 @@ impl GitLoomState {
             tags: Vec::new(),
             remotes: Vec::new(),
             submodules: Vec::new(),
+            pr_list: String::new(),
+            log_filter: String::new(),
             active_tab: Tab::Commit,
             selected_change: None,
             diff: None,
@@ -118,6 +125,9 @@ impl GitLoomState {
             changelists: HashMap::new(),
             prompt: None,
             confirm: None,
+            menu: std::env::var("GITLOOM_MENU").ok(),
+            conflicts: Vec::new(),
+            conflict_text: String::new(),
             input: String::new(),
             settings_tab: "appearance".to_string(),
             events: Arc::new(Mutex::new(Vec::new())),
@@ -233,6 +243,7 @@ impl GitLoomState {
                         match *v {
                             Ok(status) => {
                                 self.changes = change_entries(&status);
+                                self.conflicts = status.conflicts();
                                 self.status = status;
                             }
                             Err(e) => self.error = Some(e.to_string()),
@@ -292,6 +303,11 @@ impl GitLoomState {
                         if let Ok(v) = *v {
                             self.submodules = v;
                         }
+                    }
+                }
+                "pr_list" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<String>>() {
+                        if let Ok(text) = *v { self.pr_list = text; }
                     }
                 }
                 "diff" => {
@@ -361,15 +377,18 @@ impl GitLoomState {
     pub fn refresh(&mut self) {
         self.error = None;
         self.spawn("status", |s, r| s.status(r));
-        self.spawn(
-            "log",
-            |s, r| s.log(r, &LogQuery { limit: 150, ..Default::default() }),
-        );
+        let grep = self.log_filter.clone();
+        self.spawn("log", move |s, r| s.log(r, &LogQuery {
+            limit: 150,
+            grep: (!grep.trim().is_empty()).then_some(grep),
+            ..Default::default()
+        }));
         self.spawn("branches", |s, r| s.branches(r));
         self.spawn("stashes", |s, r| s.stashes(r));
         self.spawn("tags", |s, r| s.tags(r));
         self.spawn("remotes", |s, r| s.remotes(r));
         self.spawn("submodules", |s, r| s.submodules(r));
+        self.spawn("pr_list", |s, r| s.pr_list(r));
     }
 
     pub fn select_change(&mut self, c: ChangeEntry) {
@@ -421,10 +440,35 @@ impl GitLoomState {
                 "checkout_rev" => (tr("Checkout Revision"), String::new()),
                 "new_changelist" => (tr("New Changelist"), String::new()),
                 "open_repo" => (tr("Open Repository"), String::new()),
+                "custom_action" => (tr("Custom Action"), String::new()),
+                "hook_pre" => (tr("Pre-commit hook"), String::new()),
+                "hook_post" => (tr("Post-commit hook"), String::new()),
+                "git_path" => (tr("Git executable:"), self.settings.git_path.clone().unwrap_or_else(|| "git".into())),
+                "proxy" => (tr("Proxy:"), self.settings.proxy.clone().unwrap_or_default()),
+                "ssh_key" => (tr("SSH key:"), self.settings.ssh_key.clone().unwrap_or_default()),
+                "keymap_edit" => (tr("Keymap"), String::new()),
+                "changelist_move" => (tr("Move to Changelist"), String::new()),
+                "log_filter" => (tr("Search"), String::new()),
+                "find_action" => (tr("Find Action"), String::new()),
                 _ => return,
             };
             self.prompt = Some((title, init, what.to_string()));
             self.input.clear();
+            return;
+        }
+        if let Some(branch) = key.strip_prefix("merge_branch:") {
+            let b = branch.to_string();
+            self.run_op(move |s, r| s.merge(r, &b));
+            return;
+        }
+        if let Some(branch) = key.strip_prefix("rebase_onto:") {
+            let b = branch.to_string();
+            self.run_op(move |s, r| s.rebase(r, Some(&b)));
+            return;
+        }
+        if key == "log_filter_clear" {
+            self.log_filter.clear();
+            self.refresh();
             return;
         }
         if let Some(branch) = key.strip_prefix("checkout:") {
@@ -492,6 +536,85 @@ impl GitLoomState {
             self.run_op(move |s, r| s.checkout_detached(r, &h));
             return;
         }
+        if let Some(side) = key.strip_prefix("resolve:") {
+            if let Some(path) = self.conflicts.first().cloned() {
+                let s = side.to_string();
+                self.run_op(move |svc, r| match s.as_str() {
+                    "ours" => svc.resolve(r, &path, gitloom_core::model::Side::Ours),
+                    "theirs" => svc.resolve(r, &path, gitloom_core::model::Side::Theirs),
+                    _ => svc.resolve_both(r, &path),
+                });
+                self.conflicts.remove(0);
+            }
+            return;
+        }
+        if let Some(flag) = key.strip_prefix("toggle:") {
+            match flag {
+                "staging_area" => {
+                    self.settings.staging_area = !self.settings.staging_area;
+                    self.save_settings();
+                }
+                "side_by_side" => {
+                    self.settings.side_by_side = !self.settings.side_by_side;
+                    self.save_settings();
+                }
+                "syntax_highlight" => {
+                    self.settings.syntax_highlight = !self.settings.syntax_highlight;
+                    self.save_settings();
+                }
+                "inline_blame" => {
+                    self.settings.inline_blame = !self.settings.inline_blame;
+                    self.save_settings();
+                }
+                "credential_prompt" => {
+                    self.settings.credential_prompt = !self.settings.credential_prompt;
+                    self.rebuild_service();
+                    self.save_settings();
+                }
+                "sign_off" => {
+                    self.settings.sign_off = !self.settings.sign_off;
+                    self.save_settings();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if let Some(fav) = key.strip_prefix("favorite_branch:") {
+            let name = fav.to_string();
+            if self.settings.favorite_branches.contains(&name) {
+                self.settings.favorite_branches.retain(|b| b != &name);
+            } else {
+                self.settings.favorite_branches.push(name);
+            }
+            self.save_settings();
+            return;
+        }
+        if let Some(cl) = key.strip_prefix("changelist_commit:") {
+            let name = cl.to_string();
+            let paths: Vec<String> = self.changelists.iter()
+                .filter(|(_, v)| v.as_str() == name).map(|(p, _)| p.clone()).collect();
+            let msg = self.commit_message.clone();
+            if msg.trim().is_empty() {
+                self.error = Some(tr("Please enter a commit message"));
+                return;
+            }
+            self.commit_message.clear();
+            if paths.is_empty() {
+                self.error = Some(tr("No local changes"));
+                return;
+            }
+            let sign_off = self.settings.sign_off;
+            self.run_op(move |s, r| s.commit(r, &CommitOptions {
+                message: msg, signoff: sign_off, paths: paths.clone(), stage_and_only: true,
+                ..Default::default()
+            }));
+            return;
+        }
+        if let Some(action) = key.strip_prefix("run_script:") {
+            let cmd = self.settings.custom_actions.get(action).cloned().unwrap_or_default();
+            self.run_op(move |s, r| s.run_script(r, &cmd));
+            return;
+        }
         let selected = self.selected_change.as_ref().map(|c| c.path.clone());
         match key {
             "stage" => {
@@ -535,6 +658,13 @@ impl GitLoomState {
             "worktree_prune" => self.run_op(|s, r| s.worktree_prune(r)),
             "submodule_update" => self.run_op(|s, r| s.submodule_update(r, None)),
             "submodule_init" => self.run_op(|s, r| s.submodule_sync(r)),
+            "rollback" => {
+                if let Some(c) = self.selected_change.clone() {
+                    let tracked = if c.untracked { vec![] } else { vec![c.path.clone()] };
+                    let untracked = if c.untracked { vec![c.path.clone()] } else { vec![] };
+                    self.run_op(move |s, r| s.rollback(r, &tracked, &untracked));
+                }
+            }
             _ => {}
         }
     }
@@ -586,6 +716,53 @@ impl GitLoomState {
             "worktree_add" => self.run_op(move |s, r| s.worktree_add(r, &value, None, None, None)),
             "checkout_rev" => self.run_op(move |s, r| s.checkout_detached(r, &value)),
             "open_repo" => self.open_repo(PathBuf::from(&value)),
+            "custom_action" => {
+                if !self.settings.custom_actions.contains_key(&value) {
+                    self.settings.custom_actions.insert(value.clone(), "echo".into());
+                    self.save_settings();
+                }
+            }
+            "hook_pre" => { self.settings.pre_commit_hook = Some(value); self.save_settings(); }
+            "hook_post" => { self.settings.post_commit_hook = Some(value); self.save_settings(); }
+            "git_path" => { self.settings.git_path = Some(value); self.rebuild_service(); self.save_settings(); }
+            "proxy" => { self.settings.proxy = Some(value); self.rebuild_service(); self.save_settings(); }
+            "ssh_key" => { self.settings.ssh_key = Some(value); self.rebuild_service(); self.save_settings(); }
+            "keymap_edit" => {
+                let parts: Vec<&str> = value.splitn(2, '=').collect();
+                if parts.len() == 2 {
+                    let action = parts[0].trim().to_string();
+                    let binding = parts[1].trim().to_string();
+                    if let Some(conflict) = gitloom_core::settings::conflicting_action(&self.settings.keymap, &action, &binding) {
+                        self.error = Some(format!("Shortcut conflicts with {conflict}"));
+                    } else {
+                        self.settings.keymap.insert(action, binding);
+                        self.save_settings();
+                    }
+                }
+            }
+            "log_filter" => {
+                self.log_filter = value;
+                self.refresh();
+            }
+            "find_action" => {
+                let q = value.to_ascii_lowercase();
+                let actions = [
+                    ("commit", "Commit"), ("commit_push", "Commit and Push"), ("push", "Push"),
+                    ("pull", "Pull"), ("fetch", "Fetch"), ("sync", "Sync"), ("refresh", "Refresh"),
+                    ("prompt:new_branch", "New Branch"), ("prompt:new_tag", "New Tag"),
+                    ("prompt:stash", "Stash"), ("stash_pop", "Stash Pop"),
+                    ("stage_all", "Stage All"), ("unstage_all", "Unstage All"),
+                    ("toggle:staging_area", "Toggle Staging Area"),
+                ];
+                if let Some((key, _)) = actions.iter().find(|(_, label)| label.to_ascii_lowercase().contains(&q)) {
+                    self.action(key);
+                }
+            }
+            "changelist_move" => {
+                if let Some(c) = self.selected_change.clone() {
+                    self.changelists.insert(c.path, value);
+                }
+            }
             "new_changelist" => {
                 if !self.settings.changelists.contains(&value) {
                     self.settings.changelists.push(value.clone());

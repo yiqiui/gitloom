@@ -2562,6 +2562,7 @@ version = "0.2.0"
 dependencies = [
  "gitloom-core",
  "gpui-kit",
+ "rfd",
 ]
 
 [[package]]

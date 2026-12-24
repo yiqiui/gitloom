@@ -13,8 +13,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::gpui::{
-    App, Bounds, Context, DispatchPhase, ElementId, Entity, Hsla, IntoElement, KeyDownEvent, MouseButton, Render, Rgba, SharedString, Window,
-    WindowBounds, WindowOptions, div, hsla, px, size,
+    App, Bounds, Context, ElementId, Entity, Hsla, ImageSource, IntoElement, KeyDownEvent, MouseButton, ObjectFit, Render, Rgba, SharedString, Window,
+    WindowBounds, WindowOptions, div, hsla, img, px, size,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::component::scroll::ScrollableElement;
@@ -30,6 +30,7 @@ struct GitLoomApp {
     prompt_input: Entity<InputState>,
     pending_theme: Option<ThemeMode>,
     pending_custom_theme: bool,
+    pending_font_size: bool,
 }
 
 impl GitLoomApp {
@@ -103,12 +104,6 @@ impl Render for GitLoomApp {
 impl GitLoomApp {
     fn render_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::gpui::AnyElement {
         self.state.drain();
-        if let Some(mode) = self.pending_theme.take() {
-            Theme::change(mode, None, cx);
-        }
-        if std::mem::take(&mut self.pending_custom_theme) {
-            apply_custom_theme(&self.state, cx);
-        }
         let (bg, panel, border, fg, accent) = self.chrome(cx);
         let header: gpui_kit::gpui::AnyElement = div().flex().items_center().gap_2().h(px(40.)).px_3()
             .bg(panel).border_b_1().border_color(border)
@@ -152,6 +147,60 @@ impl GitLoomApp {
             .child(div().flex_1().into_any_element())
             .child(self.state.notice.clone().unwrap_or_default().into_any_element())
             .into_any_element();
+        let menu: gpui_kit::gpui::AnyElement = if let Some(kind) = self.state.menu.clone() {
+            let items: Vec<(String, &'static str)> = match kind.as_str() {
+                "git" => vec![
+                    (tr("Commit"), "tab:commit"), (tr("Push"), "push"), (tr("Pull"), "pull"),
+                    (tr("Fetch"), "fetch"), (tr("Sync"), "sync"), (tr("New Branch"), "prompt:new_branch"),
+                    (tr("New Tag"), "prompt:new_tag"), (tr("Stash"), "prompt:stash"),
+                    (tr("Refresh"), "refresh"), (tr("Settings"), "tab:settings"),
+                ],
+                "view" => vec![
+                    ("Light".into(), "theme:light"), ("Dark".into(), "theme:dark"),
+                    ("A-".into(), "font:-"), ("A+".into(), "font:+"),
+                    ("Find Action".into(), "find_action"),
+                ],
+                _ => vec![
+                    ("GitLoom v0.2.0".into(), "none"),
+                    ("Apache-2.0".into(), "none"),
+                    ("github.com/yiqiui/gitloom".into(), "none"),
+                ],
+            };
+            div().absolute().top(px(42.)).left(px(12.))
+                .w(px(220.)).rounded_lg().border_1().border_color(border)
+                .bg(panel).p_2().flex().flex_col().gap_1()
+                .child(
+                    div().flex().justify_end()
+                        .child(self.btn("menu-x", "X", cx, |this| { this.state.menu = None }).compact())
+                )
+                .children(items.into_iter().map(|(label, action)| {
+                    let a = action.to_string();
+                    Button::new(format!("mi-{label}")).label(label).justify_start()
+                        .on_click(cx.listener(move |this, _, _, _| {
+                            this.state.menu = None;
+                            match a.as_str() {
+                                "tab:commit" => this.state.active_tab = Tab::Commit,
+                                "tab:settings" => this.state.active_tab = Tab::Settings,
+                                "theme:light" => this.pending_theme = Some(ThemeMode::Light),
+                                "theme:dark" => this.pending_theme = Some(ThemeMode::Dark),
+                                "font:-" => {
+                                    this.state.settings.font_size = (this.state.settings.font_size - 1.0).max(10.0);
+                                    this.state.save_settings(); this.pending_font_size = true;
+                                }
+                                "font:+" => {
+                                    this.state.settings.font_size = (this.state.settings.font_size + 1.0).min(20.0);
+                                    this.state.save_settings(); this.pending_font_size = true;
+                                }
+                                "find_action" => this.state.prompt = Some((tr("Find Action"), String::new(), "find_action".into())),
+                                "none" => {}
+                                other => this.state.action(other),
+                            }
+                        }))
+                }))
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
         let dialog: gpui_kit::gpui::AnyElement = if let Some((title, _, _)) = self.state.prompt.clone() {
             div().absolute().inset_0().flex().items_center().justify_center()
                 .bg(Hsla { a: 0.65, ..bg })
@@ -183,10 +232,41 @@ impl GitLoomApp {
         } else {
             div().into_any_element()
         };
+        let backdrop: gpui_kit::gpui::AnyElement = match self.state.settings.custom_theme.background_image.as_deref() {
+            Some(path) if !path.is_empty() => img(ImageSource::from(path.to_string()))
+                .absolute().inset_0().size_full().object_fit(ObjectFit::Cover)
+                .opacity(self.state.settings.custom_theme.background_opacity)
+                .into_any_element(),
+            _ => div().into_any_element(),
+        };
         div().flex().flex_col().size_full().bg(bg).text_color(fg)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, _| {
+                let k = &event.keystroke;
+                let mut parts = Vec::<String>::new();
+                if k.modifiers.control || k.modifiers.platform { parts.push("Ctrl".into()); }
+                if k.modifiers.shift { parts.push("Shift".into()); }
+                if k.modifiers.alt { parts.push("Alt".into()); }
+                if !k.key.is_empty() { parts.push(k.key.to_uppercase()); }
+                let binding = gitloom_core::settings::normalize_binding(&parts.join("+"));
+                let action = this.state.settings.keymap.iter()
+                    .find(|(_, v)| gitloom_core::settings::normalize_binding(v) == binding)
+                    .map(|(a, _)| a.clone());
+                if let Some(action) = action { this.state.action(&action); }
+            }))
+            .child(backdrop)
             .child(header)
             .child(body)
             .child(status)
+            .when(!self.state.conflicts.is_empty(), |d| {
+                let path = self.state.conflicts[0].clone();
+                d.child(div().flex().items_center().gap_2().px_3().py_1().bg(hex("#7F1D1D").unwrap_or(bg))
+                    .child(div().text_xs().child(format!("{}: {}", tr("Conflict"), path)).into_any_element())
+                    .child(self.btn("res-ours", tr("Accept Yours"), cx, |this| { this.state.action("resolve:ours") }).compact().into_any_element())
+                    .child(self.btn("res-theirs", tr("Accept Theirs"), cx, |this| { this.state.action("resolve:theirs") }).compact().into_any_element())
+                    .child(self.btn("res-both", tr("Accept Both"), cx, |this| { this.state.action("resolve:both") }).compact().into_any_element())
+                    .into_any_element())
+            })
+            .child(menu)
             .child(dialog)
             .into_any_element()
     }
@@ -267,6 +347,7 @@ impl GitLoomApp {
             .into_any_element();
         let left: gpui_kit::gpui::AnyElement = div().flex().flex_col().w(px(440.)).border_r_1().border_color(border)
             .child(list_header)
+            .child(self.render_changelists(cx, panel, border, fg, accent))
             .child(div().id("scroll-1").flex_1().min_h_0().overflow_y_scroll().p_2().child(list).into_any_element())
             .child(msg_pane)
             .into_any_element();
@@ -281,6 +362,42 @@ impl GitLoomApp {
         div().flex().flex_1().min_w_0()
             .child(left)
             .child(div().flex_1().min_w_0().flex().flex_col().child(diff_header).child(diff_body).into_any_element())
+            .into_any_element()
+    }
+
+    fn render_changelists(
+        &self,
+        cx: &Context<Self>,
+        panel: Hsla,
+        border: Hsla,
+        fg: Hsla,
+        accent: Hsla,
+    ) -> gpui_kit::gpui::AnyElement {
+        let mut items: Vec<gpui_kit::gpui::AnyElement> = Vec::new();
+        for name in &self.state.settings.changelists {
+            let count = self.state.changelists.values().filter(|v| v.as_str() == name).count();
+            items.push(
+                div().flex().items_center().gap_2().h(px(28.)).px_2().rounded_md()
+                    .bg(if name == "Default" { accent.opacity(0.12) } else { panel })
+                    .child(div().flex_1().child(format!("{name} ({count})")).into_any_element())
+                    .when(name != "Default", |d| d.child(
+                        self.btn(format!("cl-commit-{name}"), tr("Commit"), cx, {
+                            let n = name.clone();
+                            move |this| this.state.action(&format!("changelist_commit:{n}"))
+                        }).compact().into_any_element()))
+                    .into_any_element(),
+            );
+        }
+        div().flex().flex_col().gap_1().px_2().py_1().bg(panel).border_b_1().border_color(border)
+            .child(div().flex().items_center().gap_2()
+                .child(div().text_xs().text_color(fg.opacity(0.7)).child(tr("Changelist")).into_any_element())
+                .child(div().flex_1().into_any_element())
+                .child(self.btn("cl-move", tr("Move"), cx, |this| {
+                    if this.state.selected_change.is_some() { this.state.action("prompt:changelist_move"); }
+                }).compact().into_any_element())
+                .child(self.btn("cl-new", "+", cx, |this| { this.state.action("prompt:new_changelist") }).compact().into_any_element())
+                .into_any_element())
+            .child(div().flex().flex_wrap().gap_1().children(items))
             .into_any_element()
     }
 
@@ -395,6 +512,8 @@ impl GitLoomApp {
                     .child(self.action_btn("fetch", tr("Fetch"), "fetch", cx).compact().into_any_element())
                     .child(self.action_btn("pull", tr("Pull"), "pull", cx).compact().into_any_element())
                     .child(self.action_btn("sync", tr("Sync"), "sync", cx).compact().into_any_element())
+                    .child(self.btn("log-search", tr("Search"), cx, |this| { this.state.action("prompt:log_filter") }).compact().into_any_element())
+                    .child(self.btn("log-clear", "X", cx, |this| { this.state.action("log_filter_clear") }).compact().into_any_element())
                     .into_any_element(),
             )
             .child(
@@ -413,41 +532,63 @@ impl GitLoomApp {
         border: Hsla,
         accent: Hsla,
     ) -> gpui_kit::gpui::AnyElement {
-        div().flex().flex_col().flex_1().p_3().gap_2()
+        let favs = &self.state.settings.favorite_branches;
+        let mut sorted: Vec<_> = self.state.branches.iter().collect();
+        sorted.sort_by_key(|b| (!favs.contains(&b.name), b.name.clone()));
+        let mut rows: Vec<gpui_kit::gpui::AnyElement> = Vec::new();
+        for b in sorted {
+            let fav = favs.contains(&b.name);
+            let mut cells: Vec<gpui_kit::gpui::AnyElement> = vec![
+                div().w(px(20.)).flex_shrink_0().child(if fav { "*" } else { " " }).into_any_element(),
+                div().w(px(90.)).flex_shrink_0().whitespace_nowrap().text_color(accent).child(b.short_head().to_string()).into_any_element(),
+                div().w(px(220.)).flex_shrink_0().whitespace_nowrap().child(b.name.clone()).into_any_element(),
+                self.btn(format!("fav-br-{}", b.name), if fav { "Unpin" } else { "Pin" }, cx, {
+                    let n = b.name.clone();
+                    move |this| this.state.action(&format!("favorite_branch:{n}"))
+                }).compact().into_any_element(),
+            ];
+            if !b.current {
+                for (tag, label, prefix) in [
+                    ("co", tr("Checkout"), "checkout:"),
+                    ("merge", tr("Merge"), "merge_branch:"),
+                    ("rb", tr("Rebase"), "rebase_onto:"),
+                    ("rm", tr("Delete"), "delete_branch:"),
+                ] {
+                    let n = b.name.clone();
+                    let p = prefix.to_string();
+                    cells.push(
+                        self.btn(format!("{tag}-br-{}", b.name), label.clone(), cx, move |this| {
+                            this.state.action(&format!("{p}{n}"))
+                        }).compact().into_any_element(),
+                    );
+                }
+            }
+            rows.push(
+                div().flex().items_center().gap_2().h(px(32.)).px_2().rounded_md()
+                    .when(b.current, |d| d.bg(accent.opacity(0.2)))
+                    .children(cells)
+                    .into_any_element(),
+            );
+        }
+        let list: gpui_kit::gpui::AnyElement = div().flex().flex_col().gap_1().children(rows).into_any_element();
+        div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
             .child(
                 div().flex().items_center().gap_2().h(px(36.))
-                    .child(div().text_lg().child(tr("Branches")))
-                    .child(div().flex_1())
+                    .child(div().text_lg().child(tr("Branches")).into_any_element())
                     .child(self.btn("new-branch", tr("New Branch"), cx, |this| {
                         this.state.action("prompt:new_branch")
-                    }).compact())
+                    }).compact().into_any_element())
                     .child(self.btn("checkout-rev", tr("Checkout Revision"), cx, |this| {
                         this.state.action("prompt:checkout_rev")
-                    }).compact()),
+                    }).compact().into_any_element())
+                    .into_any_element(),
             )
             .child(
-                div().id("scroll-104").flex_1().rounded_lg().border_1().border_color(border).bg(panel).p_2()
-                    .overflow_y_scroll()
-                    .child(div().flex().flex_col().gap_1().children(
-                        self.state.branches.iter().map(|b| {
-                            div().flex().items_center().gap_2().h(px(30.)).px_2().rounded_md()
-                                .when(b.current, |d| d.bg(accent.opacity(0.18)))
-                                .child(if b.current { Self::icon(IconName::Check).into_any_element() } else { div().w(px(14.)).into_any_element() })
-                                .child(div().w(px(76.)).text_color(accent).child(b.short_head().to_string()))
-                                .child(div().flex_1().min_w_0().child(b.name.clone()))
-                                .child(div().flex().gap_1()
-                                    .when(!b.current, |d| d.child(self.btn(format!("co-br-{}", b.name), tr("Checkout"), cx, {
-                                        let n = b.name.clone();
-                                        move |this| this.state.action(&format!("checkout:{n}"))
-                                    }).compact()))
-                                    .when(!b.is_remote, |d| d.child(self.btn(format!("rm-br-{}", b.name), tr("Delete"), cx, {
-                                        let n = b.name.clone();
-                                        move |this| this.state.action(&format!("delete_branch:{n}"))
-                                    }).compact())))
-                        })
-                    )),
-            ).into_any_element()
-}
+                div().id("br-scroll").flex_1().min_h_0().rounded_lg().border_1().border_color(border).bg(panel).p_2()
+                    .overflow_y_scroll().child(list).into_any_element(),
+            )
+            .into_any_element()
+    }
 
     fn render_worktree(
         &self,
@@ -646,10 +787,13 @@ impl GitLoomApp {
         div().flex().flex_col().flex_1().p_3().gap_2()
             .child(div().text_lg().child(tr("Pull Requests")))
             .child(
-                div().flex_1().rounded_lg().border_1().border_color(border).bg(panel).p_4()
-                    .child(self.state.remotes.first()
-                        .map(|r| r.fetch_url.clone())
-                        .unwrap_or_else(|| tr("No remotes configured"))),
+                div().id("pr-scroll").flex_1().min_h_0().rounded_lg().border_1().border_color(border).bg(panel).p_4()
+                    .overflow_y_scroll()
+                    .child(if self.state.pr_list.trim().is_empty() {
+                        div().text_sm().child(tr("No pull requests")).into_any_element()
+                    } else {
+                        div().text_xs().child(self.state.pr_list.clone()).into_any_element()
+                    }),
             ).into_any_element()
 }
 
@@ -768,10 +912,12 @@ impl GitLoomApp {
                         .child(self.btn("font-smaller", "A-", cx, |this| {
                             this.state.settings.font_size = (this.state.settings.font_size - 1.0).max(10.0);
                             this.state.save_settings();
+                            this.pending_font_size = true;
                         }).compact())
                         .child(self.btn("font-bigger", "A+", cx, |this| {
                             this.state.settings.font_size = (this.state.settings.font_size + 1.0).min(20.0);
                             this.state.save_settings();
+                            this.pending_font_size = true;
                         }).compact()))
                     .child(div().text_sm().child(tr("Theme")))
                     .child(div().flex().flex_col().gap_2().children(presets.chunks(3).enumerate().map(|(r, chunk)| {
@@ -804,6 +950,30 @@ impl GitLoomApp {
                                 }))
                         }))
                     })))
+                    .child(
+                        div().flex().items_center().gap_3()
+                            .child(self.btn("bg-image-browse", tr("Background image"), cx, |this| {
+                                if let Some(path) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                                    this.state.settings.custom_theme.background_image = Some(path.display().to_string());
+                                    this.state.save_settings();
+                                }
+                            }).compact())
+                            .child(div().text_xs().child(self.state.settings.custom_theme.background_image.clone().unwrap_or_else(|| "None".into())))
+                            .child(self.btn("bg-image-clear", "X", cx, |this| {
+                                this.state.settings.custom_theme.background_image = None;
+                                this.state.save_settings();
+                            }).compact())
+                    )
+                    .child(div().flex().items_center().gap_3()
+                        .child(format!("{}: {:.2}", tr("Opacity"), self.state.settings.custom_theme.background_opacity))
+                        .child(self.btn("bg-op-minus", "-", cx, |this| {
+                            this.state.settings.custom_theme.background_opacity = (this.state.settings.custom_theme.background_opacity - 0.05).max(0.0);
+                            this.state.save_settings();
+                        }).compact())
+                        .child(self.btn("bg-op-plus", "+", cx, |this| {
+                            this.state.settings.custom_theme.background_opacity = (this.state.settings.custom_theme.background_opacity + 0.05).min(1.0);
+                            this.state.save_settings();
+                        }).compact()))
                     .child(div().text_xs().text_color(fg.opacity(0.6)).child(tr("Custom RGB colors")))
                     .child(color_row("bg-color", tr("Background"), self.state.settings.custom_theme.background.as_str(), cx, |this, v| {
                         this.state.settings.custom_theme.background = v;
@@ -870,21 +1040,30 @@ impl GitLoomApp {
             "git" => div().flex().flex_col().gap_3()
                 .child(div().text_lg().child(tr("Git")))
                 .child(div().flex().items_center().gap_3()
-                    .child(div().w(px(150.)).child(tr("Git executable:")))
-                    .child(self.state.settings.git_path.clone().unwrap_or_else(|| "git".to_string())))
+                    .child(div().w(px(160.)).child(tr("Git executable:")))
+                    .child(div().flex_1().child(self.state.settings.git_path.clone().unwrap_or_else(|| "git".to_string())))
+                    .child(self.btn("edit-git-path", "Edit", cx, |this| { this.state.action("prompt:git_path") }).compact()))
                 .child(div().flex().items_center().gap_3()
-                    .child(div().w(px(150.)).child(tr("Proxy:")))
-                    .child(self.state.settings.proxy.clone().unwrap_or_default()))
+                    .child(div().w(px(160.)).child(tr("Proxy:")))
+                    .child(div().flex_1().child(self.state.settings.proxy.clone().unwrap_or_default()))
+                    .child(self.btn("edit-proxy", "Edit", cx, |this| { this.state.action("prompt:proxy") }).compact()))
                 .child(div().flex().items_center().gap_3()
-                    .child(div().w(px(150.)).child(tr("SSH key:")))
-                    .child(self.state.settings.ssh_key.clone().unwrap_or_default()))
+                    .child(div().w(px(160.)).child(tr("SSH key:")))
+                    .child(div().flex_1().child(self.state.settings.ssh_key.clone().unwrap_or_default()))
+                    .child(self.btn("edit-ssh", "Edit", cx, |this| { this.state.action("prompt:ssh_key") }).compact()))
+                .child(div().flex().flex_col().gap_2()
+                    .child(self.btn("toggle-signoff", format!("{}: {}", tr("Sign-off"), self.state.settings.sign_off), cx, |this| { this.state.action("toggle:sign_off") }).compact())
+                    .child(self.btn("toggle-cred", format!("{}: {}", tr("Credential prompt"), self.state.settings.credential_prompt), cx, |this| { this.state.action("toggle:credential_prompt") }).compact()))
                 .child(self.btn("git-save-defaults", tr("OK"), cx, |this| {
                     this.state.rebuild_service();
                     this.state.save_settings();
                 }))
                 .into_any_element(),
             "keymap" => div().flex().flex_col().gap_3()
-                .child(div().text_lg().child(tr("Keymap")))
+                .child(div().flex().items_center().gap_3()
+                    .child(div().text_lg().child(tr("Keymap")))
+                    .child(self.btn("keymap-add", tr("Edit"), cx, |this| { this.state.action("prompt:keymap_edit") }).compact()))
+                .child(div().text_xs().child("action=Ctrl+Key (e.g. commit=Ctrl+K)"))
                 .child(
                     div().flex_1().rounded_lg().border_1().border_color(border).bg(panel).p_3()
                         .child(div().flex().flex_col().gap_2().children(
@@ -893,21 +1072,52 @@ impl GitLoomApp {
                                 div().flex().items_center().gap_3().h(px(28.))
                                     .child(div().flex_1().child(k.clone()).into_any_element())
                                     .child(div().w(px(140.)).text_color(accent).child(v.clone()).into_any_element())
-                                    .child(div().w(px(24.)).child(if conflict.is_some() { "X" } else { "OK" }).into_any_element())
+                                    .child(div().w(px(28.)).text_color(if conflict.is_some() { hex("#EF4444").unwrap_or(accent) } else { hex("#22C55E").unwrap_or(accent) })
+                                        .child(if conflict.is_some() { "X" } else { "OK" }).into_any_element())
                             })
                         )),
                 )
                 .into_any_element(),
             "hooks" => div().flex().flex_col().gap_3()
                 .child(div().text_lg().child(tr("Hooks & Actions")))
-                .child(div().text_sm().child(format!("{}: {}", tr("Pre-commit hook"), self.state.settings.pre_commit_hook.clone().unwrap_or_default())))
-                .child(div().text_sm().child(format!("{}: {}", tr("Post-commit hook"), self.state.settings.post_commit_hook.clone().unwrap_or_default())))
-                .child(div().text_xs().text_color(fg.opacity(0.6)).child(format!("{}: {}", tr("Custom actions"), self.state.settings.custom_actions.len())))
+                .child(div().flex().items_center().gap_3()
+                    .child(div().w(px(200.)).child(tr("Pre-commit hook")))
+                    .child(div().flex_1().child(self.state.settings.pre_commit_hook.clone().unwrap_or_default()))
+                    .child(self.btn("edit-hook-pre", "Edit", cx, |this| { this.state.action("prompt:hook_pre") }).compact()))
+                .child(div().flex().items_center().gap_3()
+                    .child(div().w(px(200.)).child(tr("Post-commit hook")))
+                    .child(div().flex_1().child(self.state.settings.post_commit_hook.clone().unwrap_or_default()))
+                    .child(self.btn("edit-hook-post", "Edit", cx, |this| { this.state.action("prompt:hook_post") }).compact()))
+                .child(div().text_sm().child(tr("Custom actions")))
+                .child(self.btn("add-action", tr("Add"), cx, |this| { this.state.action("prompt:custom_action") }).compact())
+                .child(div().flex().flex_col().gap_1().children(
+                    self.state.settings.custom_actions.iter().map(|(k, v)| {
+                        div().flex().items_center().gap_3().h(px(28.))
+                            .child(div().w(px(160.)).child(k.clone()).into_any_element())
+                            .child(div().flex_1().child(v.clone()).into_any_element())
+                            .child(self.btn(format!("run-act-{k}"), "Run", cx, {
+                                let key = k.clone();
+                                move |this| this.state.action(&format!("run_script:{key}"))
+                            }).compact().into_any_element())
+                    })
+                ))
+                .child(div().flex().flex_col().gap_1()
+                    .child(self.btn("toggle-staging", format!("{}: {}", tr("Staging area"), self.state.settings.staging_area), cx, |this| { this.state.action("toggle:staging_area") }).compact())
+                    .child(self.btn("toggle-side", format!("{}: {}", tr("Side-by-side"), self.state.settings.side_by_side), cx, |this| { this.state.action("toggle:side_by_side") }).compact())
+                    .child(self.btn("toggle-syntax", format!("{}: {}", tr("Syntax highlighting"), self.state.settings.syntax_highlight), cx, |this| { this.state.action("toggle:syntax_highlight") }).compact()))
                 .into_any_element(),
             _ => div().flex().flex_col().gap_3()
                 .child(div().text_xl().child("GitLoom"))
-                .child(div().text_sm().child(format!("Version {}", env!("CARGO_PKG_VERSION"))))
-                .child(div().text_sm().child("Apache-2.0  ·  https://github.com/yiqiui/gitloom"))
+                .child(div().text_sm().child(format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION"))))
+                .child(div().text_sm().child("Apache-2.0  ·  Native GPUI frontend"))
+                .child(self.btn("about-repo", "GitHub: yiqiui/gitloom", cx, |_| {
+                    let _ = std::process::Command::new("cmd").args(["/C", "start", "", "https://github.com/yiqiui/gitloom"]).spawn();
+                }).compact())
+                .child(self.btn("about-releases", tr("Releases"), cx, |_| {
+                    let _ = std::process::Command::new("cmd").args(["/C", "start", "", "https://github.com/yiqiui/gitloom/releases"]).spawn();
+                }).compact())
+                .child(div().text_xs().text_color(fg.opacity(0.7)).child(tr("Changelog")))
+                .child(div().text_xs().text_color(fg.opacity(0.7)).child("0.2.0: GPUI migration, native Lucide icons, full Git views"))
                 .into_any_element(),
         }
     }
@@ -1015,6 +1225,7 @@ fn main() {
                         prompt_input: prompt_input.clone(),
                         pending_theme: None,
                         pending_custom_theme: false,
+                        pending_font_size: true,
                     });
                     // custom theme applied on render
                     let weak = app.downgrade();
@@ -1043,24 +1254,6 @@ fn main() {
                             }
                         }
                     }).detach();
-                    let weak = app.downgrade();
-                    window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
-                        if phase != DispatchPhase::Bubble { return; }
-                        let k = &event.keystroke;
-                        let mut parts = Vec::<String>::new();
-                        if k.modifiers.control || k.modifiers.platform { parts.push("Ctrl".into()); }
-                        if k.modifiers.shift { parts.push("Shift".into()); }
-                        if k.modifiers.alt { parts.push("Alt".into()); }
-                        if !k.key.is_empty() { parts.push(k.key.to_uppercase()); }
-                        let binding = gitloom_core::settings::normalize_binding(&parts.join("+"));
-                        let Some(app) = weak.upgrade() else { return };
-                        let action = app.read(cx).state.settings.keymap.iter()
-                            .find(|(_, v)| gitloom_core::settings::normalize_binding(v) == binding)
-                            .map(|(a, _)| a.clone());
-                        if let Some(action) = action {
-                            app.update(cx, |this, _| this.state.action(&action));
-                        }
-                    });
                     app
                 },
             )
