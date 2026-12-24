@@ -102,12 +102,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/gitloom-gpui.exe dist/${{ matrix.name }}
+          Copy-Item target/${{ matrix.target }}/release/gitloom.exe dist/${{ matrix.name }}
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist
-          cp target/${{ matrix.target }}/release/gitloom-gpui dist/${{ matrix.name }}
+          cp target/${{ matrix.target }}/release/gitloom dist/${{ matrix.name }}
           chmod +x dist/${{ matrix.name }}
       - name: Checksum (Unix)
         if: runner.os != 'Windows'

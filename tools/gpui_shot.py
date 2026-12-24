@@ -10,7 +10,7 @@ import zlib
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "screenshots", "audit-all")
 os.makedirs(OUT_DIR, exist_ok=True)
-EXE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "debug", "gitloom-gpui.exe")
+EXE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "debug", "gitloom.exe")
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
