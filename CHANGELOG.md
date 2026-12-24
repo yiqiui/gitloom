@@ -4,6 +4,34 @@ All notable changes to GitLoom are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versioning rules in
 [VERSIONING.md](VERSIONING.md).
 
+## [0.2.0] - 2026-12-24
+
+### Changed
+- **Frontend migrated from egui/eframe to GPUI 0.3.0 + gpui-kit 1.1.0** (Apache-2.0),
+  delivering a native-feel desktop UI on Windows, macOS and Linux (x64 and ARM64).
+  All Git operations continue to be provided by the unchanged `gitloom-core` service layer.
+- CI and release packaging now build `gitloom-gpui` on pinned nightly Rust; release assets
+  keep their existing `gitloom-<os>-<arch>` names.
+- Settings layout redesigned with a two-pane sidebar, 3x3 theme preset cards, RGB color
+  controls, 10-language switcher, keymap conflict indicators, hooks/actions and About.
+
+### Added
+- Native Lucide vector icons across the toolbar, rail, settings and dialogs.
+- GPUI pages for Commit (with live diff viewer), Git Log, Branches, Worktree, Stashes,
+  Tags, Remotes, Submodules, Pull Requests, Console and Settings.
+- Modal prompt and destructive-action confirmation dialogs with Cancel and X buttons.
+- Persisted keymap keyboard shortcuts wired into GPUI window key events.
+- `.git/index` mtime watcher for external-change refresh without git polling.
+- `tools/gpui_shot.py` DPI-aware screenshot harness for real-window visual QA.
+
+### Fixed
+- Windows main-thread stack overflow caused by deeply nested GPUI element chains
+  (resolved by splitting render regions into `AnyElement` boundaries).
+- Background Git results now wake the GPUI UI thread through an atomic dirty flag,
+  so live repository state appears on startup and after every operation.
+- Linux CI linking: added `libxkbcommon-x11-dev` and `RUST_FONTCONFIG_DLOPEN=1` for ARM64 cross builds.
+- Selected text contrast and scroll overflow issues found in real 125% DPI screenshots.
+
 ## [0.1.10] - 2026-12-20
 ### 2026-12-22 Complete-fix round
 
