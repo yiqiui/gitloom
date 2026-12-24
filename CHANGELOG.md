@@ -7,6 +7,13 @@ All notable changes to GitLoom are documented here. The format follows
 ## [0.2.0] - 2026-12-24
 
 ### Changed
+- **IDEA-style Git tool window redesign**: native titlebar, compact menu bar, narrow
+  tool-window icon rail with active accent bar, dense 24px file rows with colored
+  M/A/D/R badges (filename + directory), IDEA Dark palette (#2B2D30 / #3C3F41 / #4C8BF5),
+  monospace diff viewer with two-column line numbers and blue hunk headers, commit message
+  and primary Commit button in a compact bottom pane.
+- **Binary renamed to `gitloom`** (from `gitloom-gpui`), with an embedded application icon
+  for Windows (`.ico` resource) and matching window/taskbar icon.
 - **Frontend migrated from egui/eframe to GPUI 0.3.0 + gpui-kit 1.1.0** (Apache-2.0),
   delivering a native-feel desktop UI on Windows, macOS and Linux (x64 and ARM64).
   All Git operations continue to be provided by the unchanged `gitloom-core` service layer.
