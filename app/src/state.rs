@@ -91,6 +91,7 @@ pub struct GitLoomState {
     pub input: String,
     /// Settings sub-page: appearance, git, languages, keymap, hooks, about
     pub settings_tab: String,
+    pub pending_save: bool,
     events: Arc<Mutex<Vec<GitEvent>>>,
     executor: Executor<GitEvent>,
 }
@@ -149,6 +150,7 @@ impl GitLoomState {
             conflict_text: String::new(),
             input: String::new(),
             settings_tab: "appearance".to_string(),
+            pending_save: false,
             events: Arc::new(Mutex::new(Vec::new())),
             executor,
         };

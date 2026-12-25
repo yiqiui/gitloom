@@ -1,3 +1,5 @@
+#![windows_subsystem = "windows"]
+
 //! GitLoom GPUI frontend — native-feel cross-platform Git client.
 //! All Git operations are provided by `gitloom-core` (unchanged).
 
@@ -33,6 +35,7 @@ struct GitLoomApp {
     pending_theme: Option<ThemeMode>,
     pending_custom_theme: bool,
     pending_font_size: bool,
+    last_saved_tab: String,
 }
 
 pub(crate) fn render_diff_pane(
@@ -226,6 +229,9 @@ impl GitLoomApp {
         }
         if std::mem::take(&mut self.pending_custom_theme) {
             apply_custom_theme(&self.state, cx);
+        }
+        if std::mem::take(&mut self.state.pending_save) {
+            self.state.save_settings();
         }
         let (bg, panel, border, fg, accent) = self.chrome(cx);
 
@@ -509,6 +515,7 @@ fn main() {
                         pending_theme: None,
                         pending_custom_theme: false,
                         pending_font_size: true,
+                        last_saved_tab: String::new(),
                     });
                     // custom theme applied on render
                     let weak = app.downgrade();

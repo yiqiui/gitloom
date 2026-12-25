@@ -115,10 +115,10 @@ pub fn render_settings(
     let active = app.state.settings_tab.clone();
     let cats = [
         ("appearance", IconName::Paintbrush),
-        ("git", IconName::GitBranch),
-        ("languages", IconName::Globe),
+        ("general", IconName::Settings),
         ("keymap", IconName::Keyboard),
-        ("hooks", IconName::SquareTerminal),
+        ("languages", IconName::Globe),
+        ("advanced", IconName::SlidersHorizontal),
         ("about", IconName::Info),
     ];
     let mut nav = Vec::new();
@@ -126,15 +126,19 @@ pub fn render_settings(
         let is_active = active == id;
         let id_s = id.to_string();
         nav.push(
-            div().flex().items_center().gap_3().h(px(34.)).px_3().rounded_md()
-                .bg(if is_active { accent.opacity(0.22) } else { Hsla { a: 0.0, h: 0., s: 0., l: 0. } })
-                .child(div().w(px(18.)).flex_shrink_0().flex().items_center().justify_center()
-                    .child(icon(ic).text_color(if is_active { accent } else { fg.opacity(0.75) })))
-                .child(div().flex_1().text_xs().child(tr(label_key(id))))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| {
+            Button::new(format!("set-nav-{id}"))
+                .icon(icon(ic).text_color(if is_active { accent } else { fg.opacity(0.75) }))
+                .label(tr(label_key(id)))
+                .ghost()
+                .justify_start()
+                .w(px(186.))
+                .h(px(34.))
+                .text_xs()
+                .when(is_active, |b| b.bg(accent.opacity(0.22)))
+                .on_click(cx.listener(move |this, _, _, _| {
                     this.state.settings_tab = id_s.clone();
                     this.state.settings.settings_tab = id_s.clone();
-                    this.state.save_settings();
+                    this.state.pending_save = true;
                 }))
                 .into_any_element(),
         );
@@ -153,10 +157,10 @@ pub fn render_settings(
 fn label_key(id: &str) -> &'static str {
     match id {
         "appearance" => "Appearance",
-        "git" => "Git",
+        "general" => "General",
         "languages" => "Language",
         "keymap" => "Keymap",
-        "hooks" => "Hooks & Actions",
+        "advanced" => "Advanced",
         _ => "About GitLoom",
     }
 }
@@ -180,9 +184,9 @@ fn render_body(
     match active {
         "appearance" => render_appearance(app, cx, panel, border, fg, accent),
         "languages" => render_languages(app, cx, panel, border, fg, accent),
-        "git" => render_git(app, cx, panel, border, fg),
+        "general" | "git" => render_general(app, cx, panel, border, fg),
         "keymap" => render_keymap(app, cx, panel, border, fg, accent),
-        "hooks" => render_hooks(app, cx, panel, border, fg),
+        "advanced" | "hooks" => render_advanced(app, cx, panel, border, fg),
         _ => render_about(app, cx, panel, border, fg, accent),
     }
 }
@@ -451,7 +455,7 @@ fn render_languages(
     page_wrap(tr("Language"), vec![card(tr("Language"), div().flex().flex_col().children(rows).into_any_element(), panel, border, fg)], fg)
 }
 
-fn render_git(
+fn render_general(
     app: &GitLoomApp,
     cx: &Context<GitLoomApp>,
     panel: Hsla,
@@ -506,7 +510,7 @@ fn render_keymap(
         rows.push(
             div().flex().items_center().gap_3().h(px(40.)).px_4()
                 .when(i + 1 < n, |d| d.border_b_1().border_color(border.opacity(0.45)))
-                .child(div().w(px(LABEL_W)).flex_shrink_0().text_xs().child(kc))
+                .child(div().w(px(LABEL_W)).flex_shrink_0().text_xs().child(tr(&kc)))
                 .child(div().flex_1().text_xs().text_color(accent).child(vc))
                 .child(indicator)
                 .into_any_element(),
@@ -520,7 +524,7 @@ fn render_keymap(
         .children(rows).into_any_element(), panel, border, fg)], fg)
 }
 
-fn render_hooks(
+fn render_advanced(
     app: &GitLoomApp,
     cx: &Context<GitLoomApp>,
     panel: Hsla,
@@ -585,13 +589,33 @@ fn render_about(
         .child(row(tr("Source code"), Some("github.com/yiqiui/gitloom"),
             Button::new("ab-repo").label(tr("Open")).ghost().text_xs().h(px(26.))
                 .on_click(cx.listener(|_, _, _, _| {
-                    let _ = std::process::Command::new("cmd").args(["/C", "start", "", "https://github.com/yiqiui/gitloom"]).spawn();
+                    open_url("https://github.com/yiqiui/gitloom");
                 })).into_any_element(), false, border, fg))
         .child(row(&tr("Releases"), Some("github.com/yiqiui/gitloom/releases"),
             Button::new("ab-rel").label(tr("Open")).ghost().text_xs().h(px(26.))
                 .on_click(cx.listener(|_, _, _, _| {
-                    let _ = std::process::Command::new("cmd").args(["/C", "start", "", "https://github.com/yiqiui/gitloom/releases"]).spawn();
+                    open_url("https://github.com/yiqiui/gitloom/releases");
                 })).into_any_element(), true, border, fg))
         .into_any_element(), panel, border, fg);
     page_wrap(tr("About GitLoom"), vec![hero, links], fg)
+}
+
+#[cfg(target_os = "windows")]
+fn open_url(url: &str) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
+    let u: Vec<u16> = OsStr::new(url).encode_wide().chain(Some(0)).collect();
+    unsafe {
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(hwnd: isize, lpOperation: *const u16, lpFile: *const u16,
+                lpParameters: *const u16, lpDirectory: *const u16, nShowCmd: i32) -> isize;
+        }
+        ShellExecuteW(0, wide.as_ptr(), u.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+    }
+}
+#[cfg(not(target_os = "windows"))]
+fn open_url(url: &str) {
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }

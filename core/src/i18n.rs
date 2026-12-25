@@ -685,6 +685,19 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("Staging area", "暫存區"),
     ("Stash", "貯藏"),
     ("Unstage All", "全部取消暫存"),
+    ("Advanced", "高级"),
+    ("General", "通用"),
+    ("commit_push", "提交並推送"),
+    ("rollback", "回滾"),
+    ("push", "推送"),
+    ("pull", "拉取"),
+    ("ops", "Git 操作"),
+    ("update", "更新"),
+    ("find", "尋找"),
+    ("refresh", "重新整理"),
+    ("commit", "提交"),
+    ("diff", "差異"),
+    ("fetch", "取得"),
 ];
 
 /// Complete translations for all 10 locales.
@@ -1307,6 +1320,8 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Opacity", "不透明度", "不透明度", "불투명도", "Opacité", "Deckkraft", "Прозрачность", "Opacidad", "Opacidade"),
     ("Font size", "字號", "フォントサイズ", "글자 크기", "Taille de police", "Schriftgröße", "Размер шрифта", "Tamaño de fuente", "Tamanho da fonte"),
     ("Appearance mode", "外觀模式", "外観モード", "모양 모드", "Mode d’apparence", "Modus", "Режим", "Modo", "Modo"),
+    ("Advanced", "進階", "詳細設定", "고급", "Avancé", "Erweitert", "Дополнительно", "Avanzado", "Avançado"),
+    ("General", "一般", "一般", "일반", "Général", "Allgemein", "Общие", "General", "Geral"),
 ];
 
 #[path = "i18n_extra.rs"]
