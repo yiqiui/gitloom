@@ -72,6 +72,8 @@ pub struct GitLoomState {
     pub log_filter: String,
     pub active_tab: Tab,
     pub selected_change: Option<ChangeEntry>,
+    pub selected_commit: Option<Commit>,
+    pub commit_files: Vec<gitloom_core::model::FileChange>,
     pub diff: Option<FileDiff>,
     pub diff_empty: bool,
     pub commit_message: String,
@@ -83,6 +85,7 @@ pub struct GitLoomState {
     pub prompt: Option<(String, String, String)>,
     pub confirm: Option<(String, String, String)>,
     pub menu: Option<String>,
+    pub sidebar_groups: HashMap<String, bool>,
     pub conflicts: Vec<String>,
     pub conflict_text: String,
     pub input: String,
@@ -124,6 +127,8 @@ impl GitLoomState {
             log_filter: String::new(),
             active_tab: Tab::Commit,
             selected_change: None,
+            selected_commit: None,
+            commit_files: Vec::new(),
             diff: None,
             diff_empty: false,
             commit_message: String::new(),
@@ -135,6 +140,11 @@ impl GitLoomState {
             prompt: None,
             confirm: None,
             menu: std::env::var("GITLOOM_MENU").ok(),
+            sidebar_groups: HashMap::from([
+                ("branches".to_string(), true),
+                ("tags".to_string(), true),
+                ("stashes".to_string(), true),
+            ]),
             conflicts: Vec::new(),
             conflict_text: String::new(),
             input: String::new(),
@@ -324,6 +334,11 @@ impl GitLoomState {
                         if let Ok(text) = *v { self.pr_list = text; }
                     }
                 }
+                "commit_files" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<gitloom_core::model::FileChange>>>() {
+                        if let Ok(files) = *v { self.commit_files = files; }
+                    }
+                }
                 "diff" => {
                     if let Ok(v) = ev.value.downcast::<gitloom_core::Result<FileDiff>>() {
                         match *v {
@@ -361,6 +376,18 @@ impl GitLoomState {
                                 self.console.push((false, e.to_string()));
                                 self.error = Some(e.to_string());
                             }
+                        }
+                    }
+                }
+                "cloned" => {
+                    self.loading = false;
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Repo>>() {
+                        match *v {
+                            Ok(repo) => {
+                                let root = repo.root.clone();
+                                self.open_repo(root);
+                            }
+                            Err(e) => self.error = Some(e.to_string()),
                         }
                     }
                 }
@@ -405,7 +432,57 @@ impl GitLoomState {
         self.spawn("pr_list", |s, r| s.pr_list(r));
     }
 
+    pub fn select_commit(&mut self, c: Commit) {
+        self.selected_commit = Some(c.clone());
+        self.diff = None;
+        self.commit_files = Vec::new();
+        let h = c.hash.clone();
+        self.spawn("commit_files", move |s, r| s.commit_files(r, &h));
+    }
+
+    pub fn select_commit_file(&mut self, hash: String, path: String, status: char) {
+        let spec = DiffSpec::Revisions {
+            a: format!("{hash}^"),
+            b: hash,
+            path: path.clone(),
+            old_path: None,
+            status,
+        };
+        self.spawn("diff", move |s, r| s.file_diff(r, &DiffRequest::new(spec)));
+    }
+
+    pub fn clone_url(&mut self, url: String, parent: std::path::PathBuf) {
+        let svc = self.service.clone();
+        self.loading = true;
+        let events = self.events.clone();
+        self.executor.spawn(0, move || {
+            let res = svc.clone_repo(&url, &parent);
+            let mut out_msg = None;
+            let mut repo_out = None;
+            match &res {
+                Ok(repo) => { out_msg = Some(tr("Done")); repo_out = Some(repo.clone()); }
+                Err(e) => out_msg = Some(e.to_string()),
+            }
+            let _ = out_msg;
+            if let Ok(mut q) = events.lock() {
+                q.push(GitEvent { key: "cloned".into(), value: Box::new(res) });
+            }
+            GitEvent { key: String::new(), value: Box::new(()) }
+        });
+    }
+
+    pub fn cycle_selection(&mut self, delta: isize) {
+        if self.changes.is_empty() { return; }
+        let cur = self.selected_change.as_ref()
+            .and_then(|c| self.changes.iter().position(|x| x.path == c.path))
+            .unwrap_or(0) as isize;
+        let len = self.changes.len() as isize;
+        let next = ((cur + delta) % len + len) % len as isize;
+        self.select_change(self.changes[next as usize].clone());
+    }
+
     pub fn select_change(&mut self, c: ChangeEntry) {
+        self.selected_commit = None;
         self.selected_change = Some(c.clone());
         self.diff = None;
         let spec = if c.untracked {
@@ -464,6 +541,10 @@ impl GitLoomState {
                 "changelist_move" => (tr("Move to Changelist"), String::new()),
                 "log_filter" => (tr("Search"), String::new()),
                 "find_action" => (tr("Find Action"), String::new()),
+                "clone_url" => (tr("Clone Repository"), String::new()),
+                "clone_dir" => (tr("Local directory"), String::new()),
+                "create_repo" => (tr("Create Repository"), String::new()),
+                "rename_branch" => (tr("Rename Branch"), String::new()),
                 _ => return,
             };
             self.prompt = Some((title, init, what.to_string()));
@@ -757,6 +838,25 @@ impl GitLoomState {
             "log_filter" => {
                 self.log_filter = value;
                 self.refresh();
+            }
+            "clone_url" => {
+                let parent = self.settings.default_clone_dir.clone().map(PathBuf::from)
+                    .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+                self.clone_url(value, parent);
+            }
+            "clone_dir" => {
+                self.open_repo(PathBuf::from(&value));
+            }
+            "create_repo" => {
+                let dir = PathBuf::from(&value);
+                if dir.exists() {
+                    match self.service.init_repo(&dir) {
+                        Ok(repo) => { let root = repo.root.clone(); self.open_repo(root); }
+                        Err(e) => self.error = Some(e.to_string()),
+                    }
+                } else {
+                    self.error = Some(format!("Directory does not exist: {}", dir.display()));
+                }
             }
             "find_action" => {
                 let q = value.to_ascii_lowercase();

@@ -4,7 +4,7 @@
 mod state;
 mod settings_ui;
 mod design;
-mod pages;
+mod app_view;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -35,6 +35,75 @@ struct GitLoomApp {
     pending_custom_theme: bool,
     pending_font_size: bool,
 }
+
+pub(crate) fn render_diff_pane(
+        app: &GitLoomApp,
+        cx: &Context<GitLoomApp>,
+        panel: Hsla,
+        _border: Hsla,
+        fg: Hsla,
+        accent: Hsla,
+    ) -> gpui_kit::gpui::AnyElement {
+        let mono = Theme::global(cx).mono_font_family.clone();
+        let Some(_c) = &app.state.selected_change else {
+            return div().flex_1().flex().flex_col().items_center().justify_center().gap_2()
+                .text_color(fg.opacity(0.5))
+                .child(app_view::icon(IconName::FileDiff, 28.))
+                .child(div().text_xs().child(tr("Select a file to view its diff")))
+                .into_any_element();
+        };
+        if app.state.diff.is_none() {
+            return div().flex_1().flex().items_center().justify_center()
+                .text_color(fg.opacity(0.5)).text_xs().child(tr("Loading..."))
+                .into_any_element();
+        }
+        let diff = app.state.diff.as_ref().unwrap();
+        if app.state.diff_empty {
+            return div().flex_1().flex().items_center().justify_center()
+                .text_color(fg.opacity(0.5)).text_xs().child(tr("No differences"))
+                .into_any_element();
+        }
+        let total: usize = diff.hunks.iter().map(|h| h.lines.len()).sum();
+        if total > 5000 {
+            return div().flex_1().flex().items_center().justify_center()
+                .text_xs().child(format!("Diff too large: {total} lines")).into_any_element();
+        }
+        let add_bg = hex("#2E4A3A").unwrap_or(panel);
+        let del_bg = hex("#4A2D2D").unwrap_or(panel);
+        let num_fg = fg.opacity(0.38);
+        let mut rows: Vec<gpui_kit::gpui::AnyElement> = Vec::new();
+        for h in &diff.hunks {
+            rows.push(
+                div().flex().items_center().gap_2().h(px(22.)).px_2().mt_1()
+                    .bg(hex("#314F6E").unwrap_or(accent))
+                    .text_xs().text_color(hex("#C9D8E8").unwrap_or(fg))
+                    .child(format!("@@ -{},{} +{},{} @@", h.old_start, h.old_lines, h.new_start, h.new_lines))
+                    .into_any_element(),
+            );
+            for l in &h.lines {
+                let (color, sign) = match l.kind {
+                    gitloom_core::diff::LineKind::Add => (add_bg, "+"),
+                    gitloom_core::diff::LineKind::Delete => (del_bg, "-"),
+                    gitloom_core::diff::LineKind::Context => (panel, " "),
+                };
+                rows.push(
+                    div().flex().items_start().h(px(19.)).bg(color).text_xs()
+                        .font_family(mono.clone())
+                        .child(div().w(px(42.)).flex_shrink_0().flex().justify_end().pr_1().text_color(num_fg)
+                            .child(l.old_no.map(|n| n.to_string()).unwrap_or_default()))
+                        .child(div().w(px(42.)).flex_shrink_0().flex().justify_end().pr_2().text_color(num_fg)
+                            .child(l.new_no.map(|n| n.to_string()).unwrap_or_default()))
+                        .child(div().w(px(14.)).flex_shrink_0().flex().justify_center().text_color(fg.opacity(0.7)).child(sign))
+                        .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden()
+                            .child(l.text.clone()))
+                        .into_any_element(),
+                );
+            }
+        }
+        div().id("scroll-2").flex_1().min_h_0().overflow_y_scroll()
+            .child(div().flex().flex_col().children(rows))
+            .into_any_element()
+    }
 
 impl GitLoomApp {
     fn btn(
@@ -76,16 +145,19 @@ impl GitLoomApp {
     }
 
     /// IDEA tool-window vertical stripe: flat icon, active left accent bar.
-    fn tab_btn(&self, tab: Tab, icon: Icon, cx: &Context<Self>) -> Button {
+    fn tab_btn(&self, tab: Tab, icon: Icon, cx: &Context<Self>) -> gpui_kit::gpui::AnyElement {
         let active = self.state.active_tab == tab;
         let accent = Theme::global(cx).colors.primary;
-        Button::new(format!("tool-tab-{}", tab as u8))
-            .icon(icon)
+        Button::new(format!("rail-tab-{}", tab as u8))
+            .icon(icon.text_color(if active { accent } else { Theme::global(cx).colors.foreground.opacity(0.8) }))
             .ghost()
             .w(px(44.))
             .h(px(34.))
-            .when(active, |b| b.bg(accent.opacity(0.18)).border_l_2().border_color(accent))
-            .on_click(cx.listener(move |this, _, _, _| this.state.active_tab = tab))
+            .when(active, |b| b.bg(accent.opacity(0.2)))
+            .on_click(cx.listener(move |this, _, _, _| {
+                this.state.active_tab = tab;
+            }))
+            .into_any_element()
     }
 
     /// Compact flat IDE toolbar button bound to a state action key.
@@ -175,17 +247,17 @@ impl GitLoomApp {
             .bg(panel).border_r_1().border_color(border)
             .children({
                 let mut items: Vec<gpui_kit::gpui::AnyElement> = Vec::with_capacity(11);
-                items.push(self.tab_btn(Tab::Commit, Self::icon(IconName::GitCommitHorizontal), cx).into_any_element());
-                items.push(self.tab_btn(Tab::Log, Self::icon(IconName::GitBranch), cx).into_any_element());
-                items.push(self.tab_btn(Tab::Branches, Self::icon(IconName::GitFork), cx).into_any_element());
-                items.push(self.tab_btn(Tab::Worktree, Self::icon(IconName::FolderOpen), cx).into_any_element());
-                items.push(self.tab_btn(Tab::Stashes, Self::icon(IconName::Archive), cx).into_any_element());
-                items.push(self.tab_btn(Tab::Tags, Self::icon(IconName::Tag), cx).into_any_element());
-                items.push(self.tab_btn(Tab::Remotes, Self::icon(IconName::Globe), cx).into_any_element());
-                items.push(self.tab_btn(Tab::Submodules, Self::icon(IconName::Boxes), cx).into_any_element());
-                items.push(self.tab_btn(Tab::PullRequests, Self::icon(IconName::GitPullRequest), cx).into_any_element());
-                items.push(self.tab_btn(Tab::Console, Self::icon(IconName::SquareTerminal), cx).into_any_element());
-                items.push(self.tab_btn(Tab::Settings, Self::icon(IconName::Settings), cx).into_any_element());
+                items.push(self.tab_btn(Tab::Commit, Self::icon(IconName::GitCommitHorizontal), cx));
+                items.push(self.tab_btn(Tab::Log, Self::icon(IconName::GitBranch), cx));
+                items.push(self.tab_btn(Tab::Branches, Self::icon(IconName::GitFork), cx));
+                items.push(self.tab_btn(Tab::Worktree, Self::icon(IconName::FolderOpen), cx));
+                items.push(self.tab_btn(Tab::Stashes, Self::icon(IconName::Archive), cx));
+                items.push(self.tab_btn(Tab::Tags, Self::icon(IconName::Tag), cx));
+                items.push(self.tab_btn(Tab::Remotes, Self::icon(IconName::Globe), cx));
+                items.push(self.tab_btn(Tab::Submodules, Self::icon(IconName::Boxes), cx));
+                items.push(self.tab_btn(Tab::PullRequests, Self::icon(IconName::GitPullRequest), cx));
+                items.push(self.tab_btn(Tab::Console, Self::icon(IconName::SquareTerminal), cx));
+                items.push(self.tab_btn(Tab::Settings, Self::icon(IconName::Settings), cx));
                 items
             })
             .into_any_element();
@@ -202,7 +274,7 @@ impl GitLoomApp {
             .child(Self::icon(IconName::GitBranch).size(px(12.)))
             .child(self.state.status_text().into_any_element())
             .child(div().flex_1().into_any_element())
-            .child(self.state.notice.clone().unwrap_or_default().into_any_element())
+            .child(div().text_xs().text_color(hex("#4ADE80").unwrap_or(accent)).child(self.state.notice.clone().unwrap_or_default()).into_any_element())
             .when(self.state.status.in_progress.is_some(), |d| {
                 d.child(div().flex().gap_1()
                     .child(self.tool_btn("op-continue", tr("Continue"), cx, |this| { this.state.action("continue") }).into_any_element())
@@ -349,575 +421,8 @@ impl GitLoomApp {
         fg: Hsla,
         accent: Hsla,
     ) -> gpui_kit::gpui::AnyElement {
-        match self.state.active_tab {
-            Tab::Commit => self.render_commit(cx, panel, border, fg, accent),
-            Tab::Settings => self.render_settings(window, cx, panel, border, fg, accent),
-            other => pages::render_page(self, other, cx, panel, border, fg, accent),
-        }
+        app_view::render_main(self, window, cx, self.chrome(cx).0, panel, border, fg, accent)
     }
-
-    fn render_commit(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-        fg: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        let changes = &self.state.changes;
-        let staged: Vec<_> = changes.iter().filter(|c| c.staged).collect();
-        let unstaged: Vec<_> = changes.iter().filter(|c| !c.staged).collect();
-        let selected = self.state.selected_change.as_ref().map(|c| c.path.clone());
-        let mut rows: Vec<gpui_kit::gpui::AnyElement> = Vec::new();
-        // IDEA Commit tree: grouped by changelist / staging state, tight 24px rows
-        if self.state.settings.staging_area && !staged.is_empty() {
-            rows.push(self.section_header("Staged Changes", staged.len(), cx, accent));
-            for c in &staged { rows.push(self.change_row(c, selected.as_deref(), cx, accent)); }
-        }
-        if !unstaged.is_empty() {
-            rows.push(self.section_header("Changes", unstaged.len(), cx, accent));
-            for c in &unstaged { rows.push(self.change_row(c, selected.as_deref(), cx, accent)); }
-        }
-        if changes.is_empty() {
-            rows.push(div().p_3().text_xs().text_color(fg.opacity(0.55)).child(tr("No local changes")).into_any_element());
-        }
-        let list: gpui_kit::gpui::AnyElement = div().flex().flex_col().children(rows).into_any_element();
-
-        // IDEA compact toolbar: Commit | New Changelist ... | refresh icons
-        let toolbar: gpui_kit::gpui::AnyElement = div().flex().items_center().gap_1().h(px(30.)).px_2()
-            .bg(panel).border_b_1().border_color(border)
-            .child(self.action_tool_btn("stage-all", tr("Stage All"), "stage_all", cx).into_any_element())
-            .child(self.action_tool_btn("unstage-all", tr("Unstage All"), "unstage_all", cx).into_any_element())
-            .child(div().flex_1().into_any_element())
-            .child(self.tool_btn("new-cl", tr("New Changelist"), cx, |this| { this.state.action("prompt:new_changelist") }).into_any_element())
-            .into_any_element();
-
-        // IDEA commit message area at the bottom of the left pane
-        let msg_pane: gpui_kit::gpui::AnyElement = div().flex().flex_col().flex_shrink_0().gap_1().p_2()
-            .border_t_1().border_color(border)
-            .child(div().flex().items_center().gap_2().h(px(20.))
-                .child(div().text_xs().text_color(fg.opacity(0.75)).child(tr("Commit Message")).into_any_element())
-                .child(div().flex_1().into_any_element())
-                .child(self.action_tool_btn("stage-sel", tr("Stage"), "stage", cx).into_any_element())
-                .child(self.action_tool_btn("unstage-sel", tr("Unstage"), "unstage", cx).into_any_element())
-                .into_any_element())
-            .child(Textarea::new(&self.commit_input).bordered(true).h(px(84.)).into_any_element())
-            .child(div().flex().gap_1()
-                .child(self.tool_btn("commit", tr("Commit"), cx, |this| { this.state.action("commit") }).primary().into_any_element())
-                .child(self.tool_btn("commit-push", tr("Commit and Push"), cx, |this| { this.state.action("commit_push") }).into_any_element())
-                .into_any_element())
-            .into_any_element();
-
-        let left: gpui_kit::gpui::AnyElement = div().flex().flex_col().w(px(420.)).flex_shrink_0().border_r_1().border_color(border)
-            .child(toolbar)
-            .child(self.render_changelists(cx, panel, border, fg, accent))
-            .child(div().id("scroll-1").flex_1().min_h_0().overflow_y_scroll().p_1().child(list).into_any_element())
-            .child(msg_pane)
-            .into_any_element();
-
-        // IDEA diff viewer header: file name + prev/next change + stage/unstage actions
-        let diff_name = self.state.selected_change.as_ref().map(|c| c.display_path()).unwrap_or_default();
-        let diff_header: gpui_kit::gpui::AnyElement = div().flex().items_center().gap_1().h(px(30.)).px_2().bg(panel)
-            .border_b_1().border_color(border)
-            .child(Self::icon(IconName::FileDiff).size(px(14.)))
-            .child(div().text_xs().child(diff_name).into_any_element())
-            .child(div().flex_1().into_any_element())
-            .child(self.action_tool_btn("diff-stage", tr("Stage"), "stage", cx).into_any_element())
-            .child(self.action_tool_btn("diff-unstage", tr("Unstage"), "unstage", cx).into_any_element())
-            .into_any_element();
-        let diff_body = self.render_diff(cx, panel, border, fg, accent);
-        div().flex().flex_1().min_w_0()
-            .child(left)
-            .child(div().flex_1().min_w_0().flex().flex_col().child(diff_header).child(diff_body).into_any_element())
-            .into_any_element()
-    }
-
-    fn section_header(&self, title: &str, count: usize, cx: &Context<Self>, accent: Hsla) -> gpui_kit::gpui::AnyElement {
-        div().flex().items_center().gap_2().h(px(26.)).px_2()
-            .child(Self::icon(IconName::ChevronDown).size(px(12.)))
-            .child(div().text_xs().text_color(accent).child(format!("{title} ({count})")).into_any_element())
-            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
-            .into_any_element()
-    }
-
-    fn render_changelists(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-        fg: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        let mut items: Vec<gpui_kit::gpui::AnyElement> = Vec::new();
-        for name in &self.state.settings.changelists {
-            let count = self.state.changelists.values().filter(|v| v.as_str() == name).count();
-            items.push(
-                div().flex().items_center().gap_2().h(px(28.)).px_2().rounded_md()
-                    .bg(if name == "Default" { accent.opacity(0.12) } else { panel })
-                    .child(div().flex_1().child(format!("{name} ({count})")).into_any_element())
-                    .when(name != "Default", |d| d.child(
-                        self.btn(format!("cl-commit-{name}"), tr("Commit"), cx, {
-                            let n = name.clone();
-                            move |this| this.state.action(&format!("changelist_commit:{n}"))
-                        }).compact().into_any_element()))
-                    .into_any_element(),
-            );
-        }
-        div().flex().flex_col().gap_1().px_2().py_1().bg(panel).border_b_1().border_color(border)
-            .child(div().flex().items_center().gap_2()
-                .child(div().text_xs().text_color(fg.opacity(0.7)).child(tr("Changelist")).into_any_element())
-                .child(div().flex_1().into_any_element())
-                .child(self.btn("cl-move", tr("Move"), cx, |this| {
-                    if this.state.selected_change.is_some() { this.state.action("prompt:changelist_move"); }
-                }).compact().into_any_element())
-                .child(self.btn("cl-new", "+", cx, |this| { this.state.action("prompt:new_changelist") }).compact().into_any_element())
-                .into_any_element())
-            .child(div().flex().flex_wrap().gap_1().children(items))
-            .into_any_element()
-    }
-
-    fn change_row(&self, c: &gitloom_core::model::ChangeEntry, selected: Option<&str>, cx: &Context<Self>, accent: Hsla) -> gpui_kit::gpui::AnyElement {
-        let sel = selected == Some(c.path.as_str());
-        let (badge, color) = if c.conflicted { ("!", hex("#EF4444").unwrap_or(accent)) }
-            else if c.untracked { ("A", hex("#22C55E").unwrap_or(accent)) }
-            else if c.deleted { ("D", hex("#EF4444").unwrap_or(accent)) }
-            else if c.added { ("A", hex("#22C55E").unwrap_or(accent)) }
-            else if c.renamed { ("R", hex("#38BDF8").unwrap_or(accent)) }
-            else { ("M", hex("#EAB308").unwrap_or(accent)) };
-        div().flex().items_center().gap_2().h(px(24.)).px_2()
-            .when(sel, |d| d.bg(accent.opacity(0.22)))
-            .child(div().w(px(14.)).flex_shrink_0().text_color(color).child(badge).into_any_element())
-            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child({
-                let p = c.display_path();
-                match p.rsplit_once(std::path::MAIN_SEPARATOR) {
-                    Some((dir, name)) => format!("{name}  {dir}"),
-                    None => p,
-                }
-            }).into_any_element())
-            .on_mouse_down(MouseButton::Left, cx.listener({
-                let cc = c.clone();
-                move |this, _, _, _| this.state.select_change(cc.clone())
-            }))
-            .into_any_element()
-    }
-
-    fn render_diff(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-        fg: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        let mono = Theme::global(cx).mono_font_family.clone();
-        let Some(_c) = &self.state.selected_change else {
-            return div().flex_1().flex().flex_col().items_center().justify_center().gap_2()
-                .text_color(fg.opacity(0.5))
-                .child(Self::icon(IconName::FileDiff).size(px(28.)))
-                .child(div().text_xs().child(tr("Select a file to view its diff")))
-                .into_any_element();
-        };
-        if self.state.diff.is_none() {
-            return div().flex_1().flex().items_center().justify_center()
-                .text_color(fg.opacity(0.5)).text_xs().child(tr("Loading..."))
-                .into_any_element();
-        }
-        let diff = self.state.diff.as_ref().unwrap();
-        if self.state.diff_empty {
-            return div().flex_1().flex().items_center().justify_center()
-                .text_color(fg.opacity(0.5)).text_xs().child(tr("No differences"))
-                .into_any_element();
-        }
-        let total: usize = diff.hunks.iter().map(|h| h.lines.len()).sum();
-        if total > 5000 {
-            return div().flex_1().flex().items_center().justify_center()
-                .text_xs().child(format!("Diff too large: {total} lines")).into_any_element();
-        }
-        let add_bg = hex("#2E4A3A").unwrap_or(panel);
-        let del_bg = hex("#4A2D2D").unwrap_or(panel);
-        let num_fg = fg.opacity(0.38);
-        let mut rows: Vec<gpui_kit::gpui::AnyElement> = Vec::new();
-        for h in &diff.hunks {
-            rows.push(
-                div().flex().items_center().gap_2().h(px(22.)).px_2().mt_1()
-                    .bg(hex("#314F6E").unwrap_or(accent))
-                    .text_xs().text_color(hex("#C9D8E8").unwrap_or(fg))
-                    .child(format!("@@ -{},{} +{},{} @@", h.old_start, h.old_lines, h.new_start, h.new_lines))
-                    .into_any_element(),
-            );
-            for l in &h.lines {
-                let (color, sign) = match l.kind {
-                    gitloom_core::diff::LineKind::Add => (add_bg, "+"),
-                    gitloom_core::diff::LineKind::Delete => (del_bg, "-"),
-                    gitloom_core::diff::LineKind::Context => (panel, " "),
-                };
-                rows.push(
-                    div().flex().items_start().h(px(19.)).bg(color).text_xs()
-                        .font_family(mono.clone())
-                        .child(div().w(px(42.)).flex_shrink_0().flex().justify_end().pr_1().text_color(num_fg)
-                            .child(l.old_no.map(|n| n.to_string()).unwrap_or_default()))
-                        .child(div().w(px(42.)).flex_shrink_0().flex().justify_end().pr_2().text_color(num_fg)
-                            .child(l.new_no.map(|n| n.to_string()).unwrap_or_default()))
-                        .child(div().w(px(14.)).flex_shrink_0().flex().justify_center().text_color(fg.opacity(0.7)).child(sign))
-                        .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden()
-                            .child(l.text.clone()))
-                        .into_any_element(),
-                );
-            }
-        }
-        div().id("scroll-2").flex_1().min_h_0().overflow_y_scroll()
-            .child(div().flex().flex_col().children(rows))
-            .into_any_element()
-    }
-
-    fn render_log(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        let mut rows: Vec<gpui_kit::gpui::AnyElement> = Vec::new();
-        for c in self.state.commits.iter().take(200) {
-            rows.push(
-                div().flex().items_center().gap_2().h(px(32.)).w(px(1120.)).px_2().rounded_md()
-                    .child(div().w(px(84.)).h(px(22.)).text_color(accent).child(c.short_hash().to_string()).into_any_element())
-                    .child(div().w(px(600.)).h(px(22.)).whitespace_nowrap().overflow_hidden().child({
-                        let subj = if c.subject.chars().count() > 90 { format!("{}…", c.subject.chars().take(88).collect::<String>()) } else { c.subject.clone() };
-                        div().whitespace_nowrap().child(subj)
-                    }).into_any_element())
-                    .child(div().w(px(140.)).h(px(22.)).child(c.author_name.clone()).into_any_element())
-                    .child(div().w(px(130.)).h(px(22.)).child(gitloom_core::model::format_log_date(c.author_time)).into_any_element())
-                    .on_mouse_down(MouseButton::Left, cx.listener({
-                        let h = c.hash.clone();
-                        move |this, _, _, _| this.state.action(&format!("checkout_hash:{h}"))
-                    }))
-                    .into_any_element(),
-            );
-        }
-        let list: gpui_kit::gpui::AnyElement = div().flex().flex_col().gap_1().children(rows).into_any_element();
-        div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
-            .child(
-                div().flex().items_center().gap_2()
-                    .child(div().text_lg().child(tr("Git Log")).into_any_element())
-                    .child(div().flex_1().into_any_element())
-                    .child(self.action_btn("fetch", tr("Fetch"), "fetch", cx).compact().into_any_element())
-                    .child(self.action_btn("pull", tr("Pull"), "pull", cx).compact().into_any_element())
-                    .child(self.action_btn("sync", tr("Sync"), "sync", cx).compact().into_any_element())
-                    .child(self.btn("log-search", tr("Search"), cx, |this| { this.state.action("prompt:log_filter") }).compact().into_any_element())
-                    .child(self.btn("log-clear", "X", cx, |this| { this.state.action("log_filter_clear") }).compact().into_any_element())
-                    .into_any_element(),
-            )
-            .child(
-                div().id("scroll-103").flex_1().min_h_0().rounded_lg().border_1().border_color(border).bg(panel).p_2()
-                    .overflow_y_scroll()
-                    .child(list)
-                    .into_any_element(),
-            )
-            .into_any_element()
-    }
-
-    fn render_branches(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        let favs = &self.state.settings.favorite_branches;
-        let mut sorted: Vec<_> = self.state.branches.iter().collect();
-        sorted.sort_by_key(|b| (!favs.contains(&b.name), b.name.clone()));
-        let mut rows: Vec<gpui_kit::gpui::AnyElement> = Vec::new();
-        for b in sorted {
-            let fav = favs.contains(&b.name);
-            let mut cells: Vec<gpui_kit::gpui::AnyElement> = vec![
-                div().w(px(20.)).flex_shrink_0().child(if fav { "*" } else { " " }).into_any_element(),
-                div().w(px(90.)).flex_shrink_0().whitespace_nowrap().text_color(accent).child(b.short_head().to_string()).into_any_element(),
-                div().w(px(220.)).flex_shrink_0().whitespace_nowrap().child(b.name.clone()).into_any_element(),
-                self.btn(format!("fav-br-{}", b.name), if fav { "Unpin" } else { "Pin" }, cx, {
-                    let n = b.name.clone();
-                    move |this| this.state.action(&format!("favorite_branch:{n}"))
-                }).compact().into_any_element(),
-            ];
-            if !b.current {
-                for (tag, label, prefix) in [
-                    ("co", tr("Checkout"), "checkout:"),
-                    ("merge", tr("Merge"), "merge_branch:"),
-                    ("rb", tr("Rebase"), "rebase_onto:"),
-                    ("rm", tr("Delete"), "delete_branch:"),
-                ] {
-                    let n = b.name.clone();
-                    let p = prefix.to_string();
-                    cells.push(
-                        self.btn(format!("{tag}-br-{}", b.name), label.clone(), cx, move |this| {
-                            this.state.action(&format!("{p}{n}"))
-                        }).compact().into_any_element(),
-                    );
-                }
-            }
-            rows.push(
-                div().flex().items_center().gap_2().h(px(32.)).px_2().rounded_md()
-                    .when(b.current, |d| d.bg(accent.opacity(0.2)))
-                    .children(cells)
-                    .into_any_element(),
-            );
-        }
-        let list: gpui_kit::gpui::AnyElement = div().flex().flex_col().gap_1().children(rows).into_any_element();
-        div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
-            .child(
-                div().flex().items_center().gap_2().h(px(36.))
-                    .child(div().text_lg().child(tr("Branches")).into_any_element())
-                    .child(self.btn("new-branch", tr("New Branch"), cx, |this| {
-                        this.state.action("prompt:new_branch")
-                    }).compact().into_any_element())
-                    .child(self.btn("checkout-rev", tr("Checkout Revision"), cx, |this| {
-                        this.state.action("prompt:checkout_rev")
-                    }).compact().into_any_element())
-                    .into_any_element(),
-            )
-            .child(
-                div().id("br-scroll").flex_1().min_h_0().rounded_lg().border_1().border_color(border).bg(panel).p_2()
-                    .overflow_y_scroll().child(list).into_any_element(),
-            )
-            .into_any_element()
-    }
-
-    fn render_worktree(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        div().flex().flex_col().flex_1().p_3().gap_2()
-            .child(
-                div().flex().items_center().gap_2()
-                    .child(div().text_lg().child(tr("Worktree")))
-                    .child(div().flex_1())
-                    .child(self.btn("wt-add", tr("New Worktree"), cx, |this| {
-                        this.state.action("prompt:worktree_add")
-                    }).compact())
-                    .child(self.action_btn("wt-prune", tr("Prune"), "worktree_prune", cx).compact()),
-            )
-            .child(
-                div().id("scroll-105").flex_1().rounded_lg().border_1().border_color(border).bg(panel).p_2()
-                    .overflow_y_scroll()
-                    .child(div().flex().flex_col().gap_1().children(
-                        self.state.worktrees.iter().map(|w| {
-                            div().flex().flex_row().flex_nowrap().items_center().gap_3().h(px(32.)).px_2().rounded_md()
-                                .child(div().flex_1().min_w_0().child(w.path.clone()))
-                                .child(div().w(px(120.)).child(w.branch.clone().unwrap_or_default()))
-                                .when(!w.main, |d| d.child(self.btn(format!("wt-rm-{}", w.path), tr("Remove"), cx, {
-                                    let p = w.path.clone();
-                                    move |this| this.state.action(&format!("worktree_remove:{p}"))
-                                }).compact()))
-                        })
-                    )),
-            ).into_any_element()
-}
-
-    fn render_stashes(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        div().flex().flex_col().flex_1().p_3().gap_2()
-            .child(
-                div().flex().items_center().gap_2()
-                    .child(div().text_lg().child(tr("Stash")))
-                    .child(div().flex_1())
-                    .child(self.btn("stash-new", tr("Stash"), cx, |this| {
-                        this.state.action("prompt:stash")
-                    }).compact())
-                    .child(self.action_btn("stash-pop0", tr("Pop"), "stash_pop", cx).compact())
-                    .child(self.action_btn("stash-clear", tr("Clear"), "stash_clear", cx).compact()),
-            )
-            .child(
-                div().id("scroll-106").flex_1().rounded_lg().border_1().border_color(border).bg(panel).p_2()
-                    .overflow_y_scroll()
-                    .child(div().flex().flex_col().gap_1().children(
-                        self.state.stashes.iter().map(|s| {
-                            div().flex().flex_row().flex_nowrap().items_center().gap_3().h(px(32.)).px_2().rounded_md()
-                                .child(div().w(px(80.)).text_color(accent).child(s.spec()))
-                                .child(div().flex_1().min_w_0().child(s.message.clone()))
-                                .child(self.btn(format!("st-apply-{}", s.index), tr("Apply"), cx, {
-                                    let i = s.index;
-                                    move |this| this.state.action(&format!("stash_apply:{i}"))
-                                }).compact())
-                                .child(self.btn(format!("st-pop-{}", s.index), tr("Pop"), cx, {
-                                    let i = s.index;
-                                    move |this| this.state.action(&format!("stash_pop:{i}"))
-                                }).compact())
-                                .child(self.btn(format!("st-drop-{}", s.index), tr("Drop"), cx, {
-                                    let i = s.index;
-                                    move |this| this.state.action(&format!("stash_drop:{i}"))
-                                }).compact())
-                        })
-                    )),
-            ).into_any_element()
-}
-
-    fn render_tags(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        let mut rows: Vec<gpui_kit::gpui::AnyElement> = Vec::new();
-        for t in &self.state.tags {
-            rows.push(
-                div().flex().items_center().gap_3().h(px(32.)).px_2().rounded_md()
-                    .child(div().w(px(90.)).h(px(22.)).text_color(accent).child(t.short_commit().to_string()).into_any_element())
-                    .child(div().w(px(600.)).h(px(22.)).child(t.name.clone()).into_any_element())
-                    .child(self.btn(format!("tag-rm-{}", t.name), tr("Delete"), cx, {
-                        let n = t.name.clone();
-                        move |this| this.state.action(&format!("delete_tag:{n}"))
-                    }).compact().into_any_element())
-                    .into_any_element(),
-            );
-        }
-        let list: gpui_kit::gpui::AnyElement = div().flex().flex_col().gap_1().children(rows).into_any_element();
-        div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
-            .child(
-                div().flex().items_center().gap_3().h(px(36.))
-                    .child(div().text_lg().child(tr("Tags")).into_any_element())
-                    .child(self.btn("tag-new", tr("New Tag"), cx, |this| { this.state.action("prompt:new_tag") }).compact().into_any_element())
-                    .into_any_element(),
-            )
-            .child(
-                div().id("tags-scroll").flex_1().min_h_0().rounded_lg().border_1().border_color(border).bg(panel).p_2()
-                    .overflow_y_scroll()
-                    .child(list)
-                    .into_any_element(),
-            )
-            .into_any_element()
-    }
-
-    fn render_remotes(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        div().flex().flex_col().flex_1().p_3().gap_2()
-            .child(
-                div().flex().items_center().gap_2()
-                    .child(div().text_lg().child(tr("Remotes")))
-                    .child(div().flex_1())
-                    .child(self.btn("remote-add", tr("Add Remote"), cx, |this| {
-                        this.state.action("prompt:remote_add")
-                    }).compact())
-                    .child(self.action_btn("fetch", tr("Fetch All"), "fetch", cx).compact()),
-            )
-            .child(
-                div().id("scroll-108").flex_1().rounded_lg().border_1().border_color(border).bg(panel).p_2()
-                    .overflow_y_scroll()
-                    .child(div().flex().flex_col().gap_1().children(
-                        self.state.remotes.iter().map(|r| {
-                            div().flex().flex_row().flex_nowrap().items_center().gap_3().h(px(32.)).px_2().rounded_md()
-                                .child(div().w(px(90.)).text_color(accent).child(r.name.clone()))
-                                .child(div().flex_1().min_w_0().child(r.fetch_url.clone()))
-                                .child(self.btn(format!("r-fetch-{}", r.name), tr("Fetch"), cx, {
-                                    let n = r.name.clone();
-                                    move |this| this.state.action(&format!("remote_fetch:{n}"))
-                                }).compact())
-                                .child(self.btn(format!("r-rm-{}", r.name), tr("Remove"), cx, {
-                                    let n = r.name.clone();
-                                    move |this| this.state.action(&format!("remote_remove:{n}"))
-                                }).compact())
-                        })
-                    )),
-            ).into_any_element()
-}
-
-    fn render_submodules(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        div().flex().flex_col().flex_1().p_3().gap_2()
-            .child(
-                div().flex().items_center().gap_2()
-                    .child(div().text_lg().child(tr("Submodules")))
-                    .child(div().flex_1())
-                    .child(self.action_btn("sub-update", tr("Update"), "submodule_update", cx).compact())
-                    .child(self.action_btn("sub-init", tr("Init"), "submodule_init", cx).compact()),
-            )
-            .child(
-                div().id("scroll-109").flex_1().rounded_lg().border_1().border_color(border).bg(panel).p_2()
-                    .overflow_y_scroll()
-                    .child(div().flex().flex_col().gap_1().children(
-                        self.state.submodules.iter().map(|s| {
-                            div().flex().flex_row().flex_nowrap().items_center().gap_3().h(px(32.)).px_2().rounded_md()
-                                .child(div().w(px(80.)).text_color(accent).child(s.state.to_string()))
-                                .child(div().flex_1().min_w_0().child(s.path.clone()))
-                                .child(div().w(px(90.)).child(s.sha.chars().take(9).collect::<String>()))
-                                .child(self.btn(format!("sub-u-{}", s.path), tr("Update"), cx, {
-                                    let p = s.path.clone();
-                                    move |this| this.state.action(&format!("submodule_update:{p}"))
-                                }).compact())
-                                .child(self.btn(format!("sub-i-{}", s.path), tr("Init"), cx, {
-                                    let p = s.path.clone();
-                                    move |this| this.state.action(&format!("submodule_init:{p}"))
-                                }).compact())
-                        })
-                    )),
-            ).into_any_element()
-}
-
-    fn render_pull_requests(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        div().flex().flex_col().flex_1().p_3().gap_2()
-            .child(div().text_lg().child(tr("Pull Requests")))
-            .child(
-                div().id("pr-scroll").flex_1().min_h_0().rounded_lg().border_1().border_color(border).bg(panel).p_4()
-                    .overflow_y_scroll()
-                    .child(if self.state.pr_list.trim().is_empty() {
-                        div().text_sm().child(tr("No pull requests")).into_any_element()
-                    } else {
-                        div().text_xs().child(self.state.pr_list.clone()).into_any_element()
-                    }),
-            ).into_any_element()
-}
-
-    fn render_console(
-        &self,
-        cx: &Context<Self>,
-        panel: Hsla,
-        border: Hsla,
-        fg: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        div().flex().flex_col().flex_1().p_3().gap_2()
-            .child(
-                div().flex().items_center().gap_2()
-                    .child(div().text_lg().child(tr("Console")))
-                    .child(div().flex_1())
-                    .child(self.btn("console-clear", tr("Clear"), cx, |this| {
-                        this.state.console.clear()
-                    }).compact()),
-            )
-            .child(
-                div().id("scroll-110").flex_1().rounded_lg().border_1().border_color(border).bg(panel).p_3()
-                    .overflow_y_scroll()
-                    .child(div().flex().flex_col().gap_1().children(
-                        self.state.console.iter().rev().take(300).map(|(is_cmd, line)| {
-                            div().text_xs()
-                                .text_color(if *is_cmd { accent } else { fg.opacity(0.85) })
-                                .child(line.clone())
-                        })
-                    )),
-            ).into_any_element()
-}
 
     fn render_settings(
         &self,
