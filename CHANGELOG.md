@@ -4,7 +4,7 @@ All notable changes to GitLoom are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versioning rules in
 [VERSIONING.md](VERSIONING.md).
 
-## [0.3.0] - 2026-12-25
+## [0.1.12] - 2026-12-25
 
 ### Changed
 - **Desktop shell rewritten for a calmer, IDE-grade workbench** — IDEA New UI's tool-window

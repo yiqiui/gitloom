@@ -31,7 +31,7 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 
 ### 下载
 
-当前版本 **0.3.0**，发布页：[GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest)。
+当前版本 **0.1.12**，发布页：[GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest)。
 
 | 平台 | 架构 | 发布包 |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 
 每个压缩包都附带同名 `.sha256` 校验和。Windows 解压后运行 `gitloom.exe`；macOS / Linux
 解压后执行 `chmod +x gitloom && ./gitloom`。发布包未做代码签名或公证，系统可能提示来源未知。
-本版本的详细更新说明见 [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md)（中英文）。
+本版本的详细更新说明见 [docs/releases/v0.1.12.md](docs/releases/v0.1.12.md)（中英文）。
 
 ### 功能
 
@@ -57,9 +57,9 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 
 ### 界面截图
 
-![变更与行内 Blame](docs/screenshots/v0.3.0/inline-blame.png)
+![变更与行内 Blame](docs/screenshots/v0.1.12/inline-blame.png)
 
-![彩色文件图标](docs/screenshots/v0.3.0/file-icons.png)
+![彩色文件图标](docs/screenshots/v0.1.12/file-icons.png)
 
 ### 运行
 
@@ -151,7 +151,7 @@ The interface is built with Rust, GPUI 0.3 and gpui-kit 1.1. All Git work lives 
 
 ### Download
 
-Current version: **0.3.0** — [GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest).
+Current version: **0.1.12** — [GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest).
 
 | Platform | Architecture | Package |
 | --- | --- | --- |
@@ -165,7 +165,7 @@ Current version: **0.3.0** — [GitLoom Releases](https://github.com/yiqiui/gitl
 Every archive has a matching `.sha256` checksum. Unzip and run `gitloom.exe` on Windows; on
 macOS and Linux extract the archive, then run `chmod +x gitloom && ./gitloom`. Release
 binaries are not code-signed or notarized, so the OS may warn about an unknown publisher.
-See [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md) for the bilingual release notes.
+See [docs/releases/v0.1.12.md](docs/releases/v0.1.12.md) for the bilingual release notes.
 
 ### Features
 
@@ -178,9 +178,9 @@ See [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md) for the bilingual release
 
 ### Screenshots
 
-![Changes and inline blame](docs/screenshots/v0.3.0/inline-blame.png)
+![Changes and inline blame](docs/screenshots/v0.1.12/inline-blame.png)
 
-![Colored file type icons](docs/screenshots/v0.3.0/file-icons.png)
+![Colored file type icons](docs/screenshots/v0.1.12/file-icons.png)
 
 ### Run
 
