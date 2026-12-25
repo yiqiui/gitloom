@@ -1,6 +1,6 @@
 [package]
 name = "gitloom"
-description = "An IntelliJ IDEA style Git client built with Rust and egui"
+description = "An IntelliJ IDEA style Git client built with Rust and GPUI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,35 +11,10 @@ authors.workspace = true
 name = "gitloom"
 path = "src/main.rs"
 
-[features]
-default = []
-# Screen reader support (UI Automation, AT-SPI, NSAccessibility). Building the accessibility
-# tree costs time on every frame, so it is opt-in: `cargo build --features accessibility`.
-accessibility = ["eframe/accesskit"]
-
 [dependencies]
+gpui-kit = { version = "1.1.0", features = ["x11"] }
 gitloom-core = { path = "../core" }
-# Without `accesskit`, which is on by default: see the feature above.
-eframe = { version = "0.31", default-features = false, features = [
-    "default_fonts",
-    "glow",
-    "wayland",
-    "x11",
-] }
-# Only here to switch on winit's defaults that eframe leaves out, chiefly loading Wayland at run
-# time: one binary then runs on X11 and Wayland machines alike.
-winit = { version = "0.30", default-features = false, features = [
-    "rwh_06",
-    "wayland-dlopen",
-] }
-egui = "0.31"
-egui_extras = "0.31"
-# Native dialogs everywhere; on Linux through the desktop portal, which needs no GTK.
 rfd = "0.15"
-ab_glyph = "0.2"
-# Only used for GITLOOM_SHOT, the built-in screenshot export.
-image = { version = "0.25", default-features = false, features = ["png"] }
-# Read only maps of the system fonts (see ui/fonts.rs).
-memmap2 = "0.9"
-# OS level file change notifications, so the status is never polled (see watcher.rs).
-notify = "7"
+
+[build-dependencies]
+winresource = "0.1"

@@ -21,21 +21,21 @@ fn icon(name: IconName) -> gpui_kit::component::Icon {
     Icon::new(name).size(px(16.))
 }
 
-fn card(title: &str, body: gpui_kit::gpui::AnyElement, panel: Hsla, border: Hsla, fg: Hsla) -> gpui_kit::gpui::AnyElement {
+fn card(title: impl Into<gpui_kit::gpui::SharedString>, body: gpui_kit::gpui::AnyElement, panel: Hsla, border: Hsla, fg: Hsla) -> gpui_kit::gpui::AnyElement {
     div().flex().flex_col().w(px(CARD_W)).rounded_lg()
         .bg(panel)
         .border_1().border_color(border.opacity(0.7))
         .child(
             div().px_4().pt_3().pb_2()
                 .text_xs().text_color(fg.opacity(0.55))
-                .child(title.to_string()),
+                .child(title.into()),
         )
         .child(body)
         .into_any_element()
 }
 
 fn row(
-    label: &str,
+    label: impl Into<gpui_kit::gpui::SharedString>,
     desc: Option<&str>,
     control: gpui_kit::gpui::AnyElement,
     last: bool,
@@ -46,7 +46,7 @@ fn row(
         .when(!last, |d| d.border_b_1().border_color(border.opacity(0.45)))
         .child(
             div().w(px(LABEL_W)).flex_shrink_0().flex_col().gap_px()
-                .child(div().text_xs().text_color(fg).child(label.to_string()))
+                .child(div().text_xs().text_color(fg).child(label.into()))
                 .when_some(desc, |d, s| {
                     d.child(div().text_xs().text_color(fg.opacity(0.45)).child(s.to_string()))
                 }),
@@ -161,9 +161,9 @@ fn label_key(id: &str) -> &'static str {
     }
 }
 
-fn page_wrap(title: &str, cards: Vec<gpui_kit::gpui::AnyElement>, fg: Hsla) -> gpui_kit::gpui::AnyElement {
+fn page_wrap(title: impl Into<gpui_kit::gpui::SharedString>, cards: Vec<gpui_kit::gpui::AnyElement>, fg: Hsla) -> gpui_kit::gpui::AnyElement {
     div().flex().flex_col().gap_4().p_5()
-        .child(div().text_xl().text_color(fg).child(title.to_string()))
+        .child(div().text_xl().text_color(fg).child(title.into()))
         .children(cards)
         .into_any_element()
 }
@@ -281,7 +281,7 @@ fn render_appearance(
         )
         .into_any_element();
 
-    let general = card(&tr("Appearance mode"), div().flex().flex_col()
+    let general = card(tr("Appearance mode"), div().flex().flex_col()
         .child(row(&tr("Theme"), None, mode_seg, false, border, fg))
         .child(row(&tr("Font size"), None, stepper, true, border, fg))
         .into_any_element(), panel, border, fg);
@@ -320,7 +320,7 @@ fn render_appearance(
         });
         color_rows.push(row(&label_s, None, ctrl, i + 1 == fields.len(), border, fg));
     }
-    let colors_card = card(&tr("Custom RGB colors"), div().flex().flex_col().children(color_rows).into_any_element(), panel, border, fg);
+    let colors_card = card(tr("Custom RGB colors"), div().flex().flex_col().children(color_rows).into_any_element(), panel, border, fg);
 
     let bg_name = app.state.settings.custom_theme.background_image.clone()
         .and_then(|p| std::path::PathBuf::from(p).file_name().map(|s| s.to_string_lossy().to_string()))
@@ -340,7 +340,7 @@ fn render_appearance(
                 })),
         )
         .child(
-            Button::new("bg-clear").label("Clear").ghost().text_xs().h(px(26.))
+            Button::new("bg-clear").label(tr("Clear")).ghost().text_xs().h(px(26.))
                 .on_click(cx.listener(|this, _, _, _| {
                     this.state.settings.custom_theme.background_image = None;
                     this.state.save_settings();
@@ -367,12 +367,12 @@ fn render_appearance(
         .into_any_element();
     let bg_label = zh("背景图片", "Background image");
     let op_label = tr("Opacity");
-    let background_card = card(&bg_label, div().flex().flex_col()
-        .child(row(&bg_label, None, pick_ctrl, false, border, fg))
-        .child(row(&op_label, None, op_ctrl, true, border, fg))
+    let background_card = card(bg_label.clone(), div().flex().flex_col()
+        .child(row(bg_label, None, pick_ctrl, false, border, fg))
+        .child(row(op_label, None, op_ctrl, true, border, fg))
         .into_any_element(), panel, border, fg);
 
-    page_wrap(&tr("Appearance"), vec![general, card(&tr("Theme"), theme_grid, panel, border, fg), background_card, colors_card], fg)
+    page_wrap(tr("Appearance"), vec![general, card(tr("Theme"), theme_grid, panel, border, fg), background_card, colors_card], fg)
 }
 
 fn color_control(
@@ -448,7 +448,7 @@ fn render_languages(
                 .into_any_element(),
         );
     }
-    page_wrap(&tr("Language"), vec![card(&tr("Language"), div().flex().flex_col().children(rows).into_any_element(), panel, border, fg)], fg)
+    page_wrap(tr("Language"), vec![card(tr("Language"), div().flex().flex_col().children(rows).into_any_element(), panel, border, fg)], fg)
 }
 
 fn render_git(
@@ -471,16 +471,16 @@ fn render_git(
             )
             .into_any_element()
     };
-    let net_card = card(&tr("Git"), div().flex().flex_col()
+    let net_card = card(tr("Git"), div().flex().flex_col()
         .child(row(&tr("Git executable:"), None, val_btn(t.git_path.clone().unwrap_or_else(|| "git".into()), "git_path", "path"), false, border, fg))
         .child(row(&tr("Proxy:"), None, val_btn(t.proxy.clone().unwrap_or_else(|| "—".into()), "proxy", "proxy"), false, border, fg))
         .child(row(&tr("SSH key:"), None, val_btn(t.ssh_key.clone().unwrap_or_else(|| "—".into()), "ssh_key", "ssh"), true, border, fg))
         .into_any_element(), panel, border, fg);
-    let pref_card = card(&tr("Commit"), div().flex().flex_col()
+    let pref_card = card(tr("Commit"), div().flex().flex_col()
         .child(row("Sign-off", None, switch("signoff", t.sign_off, cx, |this| { this.state.action("toggle:sign_off") }), false, border, fg))
         .child(row("Credential prompt", None, switch("cred", t.credential_prompt, cx, |this| { this.state.action("toggle:credential_prompt") }), true, border, fg))
         .into_any_element(), panel, border, fg);
-    page_wrap(&tr("Git"), vec![net_card, pref_card], fg)
+    page_wrap(tr("Git"), vec![net_card, pref_card], fg)
 }
 
 fn render_keymap(
@@ -515,7 +515,7 @@ fn render_keymap(
     let add_btn = Button::new("km-edit").label(tr("Edit shortcut")).ghost().text_xs().h(px(28.))
         .on_click(cx.listener(|this, _, _, _| { this.state.action("prompt:keymap_edit"); }))
         .into_any_element();
-    page_wrap(&tr("Keymap"), vec![card(&tr("Keymap"), div().flex().flex_col()
+    page_wrap(tr("Keymap"), vec![card(tr("Keymap"), div().flex().flex_col()
         .child(div().px_4().pb_2().flex().justify_end().child(add_btn))
         .children(rows).into_any_element(), panel, border, fg)], fg)
 }
@@ -528,19 +528,19 @@ fn render_hooks(
     fg: Hsla,
 ) -> gpui_kit::gpui::AnyElement {
     let t = &app.state.settings;
-    let hooks_card = card("Hooks", div().flex().flex_col()
-        .child(row("Pre-commit hook", t.pre_commit_hook.as_deref(),
+    let hooks_card = card(tr("Hooks"), div().flex().flex_col()
+        .child(row(tr("Pre-commit hook"), t.pre_commit_hook.as_deref(),
             Button::new("hk-pre").label(tr("Edit")).ghost().text_xs().h(px(26.))
                 .on_click(cx.listener(|this, _, _, _| { this.state.action("prompt:hook_pre"); })).into_any_element(),
             false, border, fg))
-        .child(row("Post-commit hook", t.post_commit_hook.as_deref(),
+        .child(row(tr("Post-commit hook"), t.post_commit_hook.as_deref(),
             Button::new("hk-post").label(tr("Edit")).ghost().text_xs().h(px(26.))
                 .on_click(cx.listener(|this, _, _, _| { this.state.action("prompt:hook_post"); })).into_any_element(),
             true, border, fg))
         .into_any_element(), panel, border, fg);
-    let opts_card = card("Preferences", div().flex().flex_col()
+    let opts_card = card(tr("Preferences"), div().flex().flex_col()
         .child(row(&tr("Staging area"), None, switch("staging", t.staging_area, cx, |this| { this.state.action("toggle:staging_area") }), false, border, fg))
-        .child(row("Syntax highlighting", None, switch("syntax", t.syntax_highlight, cx, |this| { this.state.action("toggle:syntax_highlight") }), true, border, fg))
+        .child(row(tr("Syntax highlighting"), None, switch("syntax", t.syntax_highlight, cx, |this| { this.state.action("toggle:syntax_highlight") }), true, border, fg))
         .into_any_element(), panel, border, fg);
     let mut action_rows = Vec::new();
     let actions: Vec<_> = t.custom_actions.iter().collect();
@@ -550,7 +550,7 @@ fn render_hooks(
         let desc_c = cmd.clone();
         let cmd_s = cmd.clone();
         action_rows.push(row(k, Some(&desc_c),
-            Button::new(format!("run-act-{k}")).label("Run").ghost().text_xs().h(px(26.))
+            Button::new(format!("run-act-{k}")).label(tr("Run")).ghost().text_xs().h(px(26.))
                 .on_click(cx.listener(move |this, _, _, _| {
                     this.state.action(&format!("run_script:{cmd_s}"));
                 })).into_any_element(),
@@ -559,10 +559,10 @@ fn render_hooks(
     let add_btn = Button::new("add-act").label(format!("+ {}", tr("Add"))).ghost().text_xs().h(px(28.))
         .on_click(cx.listener(|this, _, _, _| { this.state.action("prompt:custom_action"); }))
         .into_any_element();
-    let actions_card = card("Custom actions", div().flex().flex_col()
+    let actions_card = card(tr("Custom actions"), div().flex().flex_col()
         .child(div().px_4().pb_2().flex().justify_end().child(add_btn))
         .children(action_rows).into_any_element(), panel, border, fg);
-    page_wrap(&tr("Hooks & Actions"), vec![hooks_card, actions_card, opts_card], fg)
+    page_wrap(tr("Hooks & Actions"), vec![hooks_card, actions_card, opts_card], fg)
 }
 
 fn render_about(
@@ -581,8 +581,8 @@ fn render_about(
         .child(div().text_xl().child("GitLoom"))
         .child(div().text_xs().text_color(fg.opacity(0.55)).child(format!("Version {}  ·  Apache-2.0", env!("CARGO_PKG_VERSION"))))
         .into_any_element();
-    let links = card("Links", div().flex().flex_col()
-        .child(row("Source code", Some("github.com/yiqiui/gitloom"),
+    let links = card(tr("Links"), div().flex().flex_col()
+        .child(row(tr("Source code"), Some("github.com/yiqiui/gitloom"),
             Button::new("ab-repo").label(tr("Open")).ghost().text_xs().h(px(26.))
                 .on_click(cx.listener(|_, _, _, _| {
                     let _ = std::process::Command::new("cmd").args(["/C", "start", "", "https://github.com/yiqiui/gitloom"]).spawn();
@@ -593,5 +593,5 @@ fn render_about(
                     let _ = std::process::Command::new("cmd").args(["/C", "start", "", "https://github.com/yiqiui/gitloom/releases"]).spawn();
                 })).into_any_element(), true, border, fg))
         .into_any_element(), panel, border, fg);
-    page_wrap(&tr("About GitLoom"), vec![hero, links], fg)
+    page_wrap(tr("About GitLoom"), vec![hero, links], fg)
 }

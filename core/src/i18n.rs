@@ -653,6 +653,38 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("Font size", "字号"),
     ("Appearance mode", "外观模式"),
     ("Staging Changes", "已暂存的更改"),
+    ("Choose...", "選擇..."),
+    ("Conflict", "衝突"),
+    ("Create Repository", "建立儲存庫"),
+    ("Custom Action", "自訂動作"),
+    ("Delete Branch", "刪除分支"),
+    ("Diff", "差異"),
+    ("Done", "完成"),
+    ("Drop this stash? This cannot be undone.", "要捨棄此貯藏？此動作無法復原。"),
+    ("Edit shortcut", "編輯快捷鍵"),
+    ("Git Log", "Git 日誌"),
+    ("Local and remote branches", "本機與遠端分支"),
+    ("Local directory", "本機目錄"),
+    ("Modules", "子模組"),
+    ("Move to Changelist", "移至變更清單"),
+    ("New Worktree", "新增工作樹"),
+    ("No commands executed yet", "尚未執行任何命令"),
+    ("No commits", "沒有提交"),
+    ("No items", "沒有項目"),
+    ("No local changes", "沒有本機變更"),
+    ("No pull requests", "沒有合併請求"),
+    ("Open", "開啟"),
+    ("Open a repository to get started", "開啟儲存庫以開始使用"),
+    ("Please enter a commit message", "請輸入提交說明"),
+    ("Post-commit hook", "提交後掛鉤"),
+    ("Pre-commit hook", "提交前掛鉤"),
+    ("Recent Repositories", "最近的儲存庫"),
+    ("Search", "搜尋"),
+    ("Select a commit to see details", "選取提交以檢視詳細資料"),
+    ("Stage All", "全部暫存"),
+    ("Staging area", "暫存區"),
+    ("Stash", "貯藏"),
+    ("Unstage All", "全部取消暫存"),
 ];
 
 /// Complete translations for all 10 locales.
@@ -1277,6 +1309,9 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Appearance mode", "外觀模式", "外観モード", "모양 모드", "Mode d’apparence", "Modus", "Режим", "Modo", "Modo"),
 ];
 
+#[path = "i18n_extra.rs"]
+mod i18n_extra;
+
 pub fn tr(key: &str) -> String {
     let col = match lang() {
         Lang::En => return key.to_string(),
@@ -1286,6 +1321,7 @@ pub fn tr(key: &str) -> String {
         Lang::De => 4, Lang::Ru => 5, Lang::Es => 6, Lang::Pt => 7,
     };
     FULL.iter()
+        .chain(i18n_extra::EXTRA_FULL.iter())
         .find(|m| m.0 == key)
         .map(|m| match col {
             0 => m.1, 1 => m.2, 2 => m.3, 3 => m.4,
