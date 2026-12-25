@@ -2,6 +2,9 @@
 //! All Git operations are provided by `gitloom-core` (unchanged).
 
 mod state;
+mod settings_ui;
+mod design;
+mod pages;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -102,7 +105,7 @@ impl GitLoomApp {
     }
 
     /// Compact flat IDE toolbar action button (no heavy rounded card border).
-    fn tool_btn(
+    pub(crate) fn tool_btn(
         &self,
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
@@ -117,7 +120,7 @@ impl GitLoomApp {
             .on_click(cx.listener(move |this, _, _, _| f(this)))
     }
 
-    fn icon(name: IconName) -> Icon {
+    pub(crate) fn icon(name: IconName) -> Icon {
         Icon::new(name).size(px(18.))
     }
 
@@ -347,19 +350,9 @@ impl GitLoomApp {
         accent: Hsla,
     ) -> gpui_kit::gpui::AnyElement {
         match self.state.active_tab {
-            Tab::Commit => self.render_commit(cx, panel, border, fg, accent).into_any_element(),
-            Tab::Log => self.render_log(cx, panel, border, accent).into_any_element(),
-            Tab::Branches => self.render_branches(cx, panel, border, accent).into_any_element(),
-            Tab::Worktree => self.render_worktree(cx, panel, border).into_any_element(),
-            Tab::Stashes => self.render_stashes(cx, panel, border, accent).into_any_element(),
-            Tab::Tags => self.render_tags(cx, panel, border, accent).into_any_element(),
-            Tab::Remotes => self.render_remotes(cx, panel, border, accent).into_any_element(),
-            Tab::Submodules => self.render_submodules(cx, panel, border, accent).into_any_element(),
-            Tab::PullRequests => self.render_pull_requests(cx, panel, border).into_any_element(),
-            Tab::Console => self.render_console(cx, panel, border, fg, accent).into_any_element(),
-            Tab::Settings => self
-                .render_settings(window, cx, panel, border, fg, accent)
-                .into_any_element(),
+            Tab::Commit => self.render_commit(cx, panel, border, fg, accent),
+            Tab::Settings => self.render_settings(window, cx, panel, border, fg, accent),
+            other => pages::render_page(self, other, cx, panel, border, fg, accent),
         }
     }
 
@@ -935,299 +928,7 @@ impl GitLoomApp {
         fg: Hsla,
         accent: Hsla,
     ) -> gpui_kit::gpui::AnyElement {
-        let active = self.state.settings_tab.clone();
-        let cats = [
-            ("appearance", tr("Appearance")),
-            ("git", tr("Git")),
-            ("languages", tr("Language")),
-            ("keymap", tr("Keymap")),
-            ("hooks", tr("Hooks & Actions")),
-            ("about", tr("About GitLoom")),
-        ];
-        div().flex().flex_1().min_h_0()
-            .child(
-                div().flex().flex_col().w(px(184.)).flex_shrink_0().gap_px().py_2()
-                    .bg(panel).border_r_1().border_color(border)
-                    .children(cats.iter().map(|(id, label)| {
-                        let is_active = active == *id;
-                        let id_s = *id;
-                        Button::new(format!("set-cat-{id_s}"))
-                            .ghost()
-                            .w(px(168.))
-                            .h(px(28.))
-                            .justify_start()
-                            .icon(Self::icon(icon_path(id_s)))
-                            .label(label.clone())
-                            .text_xs()
-                            .when(is_active, |b| b.bg(accent.opacity(0.22)))
-                            .on_click(cx.listener(move |this, _, _, _| {
-                                this.state.settings_tab = id_s.to_string();
-                                this.state.settings.settings_tab = id_s.to_string();
-                                this.state.save_settings();
-                            }))
-                    })),
-            )
-            .child(
-                div().id("scroll-3").flex_1().overflow_y_scroll().p_4()
-                    .child(self.render_settings_body(window, cx, &active, panel, border, fg, accent)),
-            ).into_any_element()
-}
-
-    fn render_settings_body(
-        &self,
-        _window: &mut Window,
-        cx: &Context<Self>,
-        active: &str,
-        panel: Hsla,
-        border: Hsla,
-        fg: Hsla,
-        accent: Hsla,
-    ) -> gpui_kit::gpui::AnyElement {
-        match active {
-            "appearance" => {
-                let presets = [
-                    ("idea-dark", "IDEA Dark", "#2B2D30", "#3C3F41", "#4C8BF5", "#BBBBBB", "#4B4E51", false),
-                    ("idea-light", "IDEA Light", "#F7F8FA", "#FFFFFF", "#3574F0", "#1E1F22", "#D0D4DA", true),
-                    ("midnight", "Midnight", "#0F1B24", "#162733", "#2DD4BF", "#DCEAF0", "#2C4857", false),
-                    ("nord", "Nord", "#2E3440", "#3B4252", "#88C0D0", "#D8DEE9", "#4C566A", false),
-                    ("dracula", "Dracula", "#282A36", "#343746", "#BD93F9", "#F8F8F2", "#44475A", false),
-                    ("solarized", "Solarized", "#002B36", "#073642", "#2AA198", "#93A1A1", "#586E75", false),
-                    ("gruvbox", "Gruvbox", "#282828", "#32302F", "#FABD2F", "#EBDBB2", "#504945", false),
-                    ("github", "GitHub", "#0D1117", "#161B22", "#58A6FF", "#C9D1D9", "#30363D", false),
-                    ("monokai", "Monokai", "#272822", "#34352F", "#A6E22E", "#F8F8F2", "#49483E", false),
-                    ("tokyo", "Tokyo Night", "#1A1B26", "#24283B", "#7AA2F7", "#C0CAF5", "#3B4261", false),
-                    ("light", "Paper", "#FFFFFF", "#F5F6F8", "#2563EB", "#1F2328", "#D0D7DE", true),
-                ];
-                let current = self.state.settings.custom_theme.preset.clone();
-                div().flex().flex_col().gap_4()
-                    .child(div().text_lg().child(tr("Appearance")))
-                    .child(div().flex().gap_2().items_center()
-                        .child(self.btn("theme-dark", tr("Dark"), cx, |this| {
-                            this.theme = ThemeMode::Dark;
-                            this.pending_theme = Some(ThemeMode::Dark);
-                        }))
-                        .child(self.btn("theme-light", tr("Light"), cx, |this| {
-                            this.theme = ThemeMode::Light;
-                            this.pending_theme = Some(ThemeMode::Light);
-                        }))
-                        .child(div().flex_1())
-                        .child(div().text_xs().child(format!("{}: {}", tr("Font size"), self.state.settings.font_size)))
-                        .child(self.btn("font-smaller", "A-", cx, |this| {
-                            this.state.settings.font_size = (this.state.settings.font_size - 1.0).max(10.0);
-                            this.state.save_settings();
-                            this.pending_font_size = true;
-                        }).compact())
-                        .child(self.btn("font-bigger", "A+", cx, |this| {
-                            this.state.settings.font_size = (this.state.settings.font_size + 1.0).min(20.0);
-                            this.state.save_settings();
-                            this.pending_font_size = true;
-                        }).compact()))
-                    .child(div().text_sm().child(tr("Theme")))
-                    .child(div().flex().flex_col().gap_2().children(presets.chunks(3).enumerate().map(|(r, chunk)| {
-                        div().flex().gap_2().children(chunk.iter().enumerate().map(|(k, (id, name, bg, pan, acc, txt, brd, is_light))| {
-                            let is_cur = current == *id;
-                            let fg_c = if *is_light { "#1E1F22" } else { "#E5E7EB" };
-                            let idx = r * 3 + k;
-                            Button::new(format!("preset-{idx}"))
-                                .w(px(176.))
-                                .h(px(44.))
-                                .rounded_md()
-                                .border_2()
-                                .border_color(if is_cur { accent } else { border })
-                                .bg(hex(bg).unwrap_or(panel))
-                                .text_color(hex(fg_c).unwrap_or(fg))
-                                .label(name.to_string())
-                                .on_click(cx.listener({
-                                    let id = id.to_string();
-                                    let bg = bg.to_string();
-                                    let pan = pan.to_string();
-                                    let acc = acc.to_string();
-                                    let txt = txt.to_string();
-                                    let brd = brd.to_string();
-                                    move |this, _, _, _| {
-                                        this.state.settings.custom_theme.preset = id.clone();
-                                        this.state.settings.custom_theme.background = bg.clone();
-                                        this.state.settings.custom_theme.panel = pan.clone();
-                                        this.state.settings.custom_theme.accent = acc.clone();
-                                        this.state.settings.custom_theme.text = txt.clone();
-                                        this.state.settings.custom_theme.button = pan.clone();
-                                        this.state.settings.custom_theme.border = brd.clone();
-                                        this.state.save_settings();
-                                        this.pending_custom_theme = true;
-                                    }
-                                }))
-                        }))
-                    })))
-                    .child(
-                        div().flex().items_center().gap_3()
-                            .child(self.btn("bg-image-browse", tr("Background image"), cx, |this| {
-                                if let Some(path) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file() {
-                                    this.state.settings.custom_theme.background_image = Some(path.display().to_string());
-                                    this.state.save_settings();
-                                }
-                            }).compact())
-                            .child(div().text_xs().child(self.state.settings.custom_theme.background_image.clone().unwrap_or_else(|| "None".into())))
-                            .child(self.btn("bg-image-clear", "X", cx, |this| {
-                                this.state.settings.custom_theme.background_image = None;
-                                this.state.save_settings();
-                            }).compact())
-                    )
-                    .child(div().flex().items_center().gap_3()
-                        .child(format!("{}: {:.2}", tr("Opacity"), self.state.settings.custom_theme.background_opacity))
-                        .child(self.btn("bg-op-minus", "-", cx, |this| {
-                            this.state.settings.custom_theme.background_opacity = (this.state.settings.custom_theme.background_opacity - 0.05).max(0.0);
-                            this.state.save_settings();
-                        }).compact())
-                        .child(self.btn("bg-op-plus", "+", cx, |this| {
-                            this.state.settings.custom_theme.background_opacity = (this.state.settings.custom_theme.background_opacity + 0.05).min(1.0);
-                            this.state.save_settings();
-                        }).compact()))
-                    .child(div().text_xs().text_color(fg.opacity(0.6)).child(tr("Custom RGB colors")))
-                    .child(color_row("bg-color", tr("Background"), self.state.settings.custom_theme.background.as_str(), cx, |this, v| {
-                        this.state.settings.custom_theme.background = v;
-                        this.state.save_settings();
-                        this.pending_custom_theme = true;
-                    }))
-                    .child(color_row("panel-color", tr("Panel"), self.state.settings.custom_theme.panel.as_str(), cx, |this, v| {
-                        this.state.settings.custom_theme.panel = v;
-                        this.state.save_settings();
-                        this.pending_custom_theme = true;
-                    }))
-                    .child(color_row("accent-color", tr("Accent"), self.state.settings.custom_theme.accent.as_str(), cx, |this, v| {
-                        this.state.settings.custom_theme.accent = v;
-                        this.state.save_settings();
-                        this.pending_custom_theme = true;
-                    }))
-                    .child(color_row("text-color", tr("Text"), self.state.settings.custom_theme.text.as_str(), cx, |this, v| {
-                        this.state.settings.custom_theme.text = v;
-                        this.state.save_settings();
-                        this.pending_custom_theme = true;
-                    }))
-                    .child(color_row("button-color", tr("Button"), self.state.settings.custom_theme.button.as_str(), cx, |this, v| {
-                        this.state.settings.custom_theme.button = v;
-                        this.state.save_settings();
-                        this.pending_custom_theme = true;
-                    }))
-                    .child(color_row("border-color", tr("Border"), self.state.settings.custom_theme.border.as_str(), cx, |this, v| {
-                        this.state.settings.custom_theme.border = v;
-                        this.state.save_settings();
-                        this.pending_custom_theme = true;
-                    }))
-                    .into_any_element()
-            }
-            "languages" => {
-                let langs = [
-                    (Lang::Zh, "简体中文"),
-                    (Lang::ZhTw, "繁體中文"),
-                    (Lang::En, "English"),
-                    (Lang::Ja, "日本語"),
-                    (Lang::Ko, "한국어"),
-                    (Lang::Fr, "Français"),
-                    (Lang::De, "Deutsch"),
-                    (Lang::Ru, "Русский"),
-                    (Lang::Es, "Español"),
-                    (Lang::Pt, "Português"),
-                ];
-                div().flex().flex_col().gap_3()
-                    .child(div().text_lg().child(tr("Language")))
-                    .child(div().flex().flex_wrap().w(px(560.)).gap_3().children(langs.iter().map(|(l, label)| {
-                        let cur = self.state.settings.lang == *l;
-                        let lv = *l;
-                        Button::new(format!("lang-{lv:?}"))
-                            .w(px(170.))
-                            .h(px(36.))
-                            .label(*label)
-                            .when(cur, |b| b.bg(accent.opacity(0.2)))
-                            .on_click(cx.listener(move |this, _, _, _| {
-                                this.state.settings.lang = lv;
-                                this.state.save_settings();
-                            }))
-                    })))
-                    .into_any_element()
-            }
-            "git" => div().flex().flex_col().gap_3()
-                .child(div().text_lg().child(tr("Git")))
-                .child(div().flex().items_center().gap_3()
-                    .child(div().w(px(160.)).child(tr("Git executable:")))
-                    .child(div().flex_1().child(self.state.settings.git_path.clone().unwrap_or_else(|| "git".to_string())))
-                    .child(self.btn("edit-git-path", "Edit", cx, |this| { this.state.action("prompt:git_path") }).compact()))
-                .child(div().flex().items_center().gap_3()
-                    .child(div().w(px(160.)).child(tr("Proxy:")))
-                    .child(div().flex_1().child(self.state.settings.proxy.clone().unwrap_or_default()))
-                    .child(self.btn("edit-proxy", "Edit", cx, |this| { this.state.action("prompt:proxy") }).compact()))
-                .child(div().flex().items_center().gap_3()
-                    .child(div().w(px(160.)).child(tr("SSH key:")))
-                    .child(div().flex_1().child(self.state.settings.ssh_key.clone().unwrap_or_default()))
-                    .child(self.btn("edit-ssh", "Edit", cx, |this| { this.state.action("prompt:ssh_key") }).compact()))
-                .child(div().flex().flex_col().gap_2()
-                    .child(self.btn("toggle-signoff", format!("{}: {}", tr("Sign-off"), self.state.settings.sign_off), cx, |this| { this.state.action("toggle:sign_off") }).compact())
-                    .child(self.btn("toggle-cred", format!("{}: {}", tr("Credential prompt"), self.state.settings.credential_prompt), cx, |this| { this.state.action("toggle:credential_prompt") }).compact()))
-                .child(self.btn("git-save-defaults", tr("OK"), cx, |this| {
-                    this.state.rebuild_service();
-                    this.state.save_settings();
-                }))
-                .into_any_element(),
-            "keymap" => div().flex().flex_col().gap_3()
-                .child(div().flex().items_center().gap_3()
-                    .child(div().text_lg().child(tr("Keymap")))
-                    .child(self.btn("keymap-add", tr("Edit"), cx, |this| { this.state.action("prompt:keymap_edit") }).compact()))
-                .child(div().text_xs().child("action=Ctrl+Key (e.g. commit=Ctrl+K)"))
-                .child(
-                    div().flex_1().rounded_lg().border_1().border_color(border).bg(panel).p_3()
-                        .child(div().flex().flex_col().gap_2().children(
-                            self.state.settings.keymap.iter().map(|(k, v)| {
-                                let conflict = gitloom_core::settings::conflicting_action(&self.state.settings.keymap, k, v);
-                                div().flex().items_center().gap_3().h(px(28.))
-                                    .child(div().flex_1().child(k.clone()).into_any_element())
-                                    .child(div().w(px(140.)).text_color(accent).child(v.clone()).into_any_element())
-                                    .child(div().w(px(28.)).text_color(if conflict.is_some() { hex("#EF4444").unwrap_or(accent) } else { hex("#22C55E").unwrap_or(accent) })
-                                        .child(if conflict.is_some() { "X" } else { "OK" }).into_any_element())
-                            })
-                        )),
-                )
-                .into_any_element(),
-            "hooks" => div().flex().flex_col().gap_3()
-                .child(div().text_lg().child(tr("Hooks & Actions")))
-                .child(div().flex().items_center().gap_3()
-                    .child(div().w(px(200.)).child(tr("Pre-commit hook")))
-                    .child(div().flex_1().child(self.state.settings.pre_commit_hook.clone().unwrap_or_default()))
-                    .child(self.btn("edit-hook-pre", "Edit", cx, |this| { this.state.action("prompt:hook_pre") }).compact()))
-                .child(div().flex().items_center().gap_3()
-                    .child(div().w(px(200.)).child(tr("Post-commit hook")))
-                    .child(div().flex_1().child(self.state.settings.post_commit_hook.clone().unwrap_or_default()))
-                    .child(self.btn("edit-hook-post", "Edit", cx, |this| { this.state.action("prompt:hook_post") }).compact()))
-                .child(div().text_sm().child(tr("Custom actions")))
-                .child(self.btn("add-action", tr("Add"), cx, |this| { this.state.action("prompt:custom_action") }).compact())
-                .child(div().flex().flex_col().gap_1().children(
-                    self.state.settings.custom_actions.iter().map(|(k, v)| {
-                        div().flex().items_center().gap_3().h(px(28.))
-                            .child(div().w(px(160.)).child(k.clone()).into_any_element())
-                            .child(div().flex_1().child(v.clone()).into_any_element())
-                            .child(self.btn(format!("run-act-{k}"), "Run", cx, {
-                                let key = k.clone();
-                                move |this| this.state.action(&format!("run_script:{key}"))
-                            }).compact().into_any_element())
-                    })
-                ))
-                .child(div().flex().flex_col().gap_1()
-                    .child(self.btn("toggle-staging", format!("{}: {}", tr("Staging area"), self.state.settings.staging_area), cx, |this| { this.state.action("toggle:staging_area") }).compact())
-                    .child(self.btn("toggle-side", format!("{}: {}", tr("Side-by-side"), self.state.settings.side_by_side), cx, |this| { this.state.action("toggle:side_by_side") }).compact())
-                    .child(self.btn("toggle-syntax", format!("{}: {}", tr("Syntax highlighting"), self.state.settings.syntax_highlight), cx, |this| { this.state.action("toggle:syntax_highlight") }).compact()))
-                .into_any_element(),
-            _ => div().flex().flex_col().gap_3()
-                .child(div().text_xl().child("GitLoom"))
-                .child(div().text_sm().child(format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION"))))
-                .child(div().text_sm().child("Apache-2.0  ·  Native GPUI frontend"))
-                .child(self.btn("about-repo", "GitHub: yiqiui/gitloom", cx, |_| {
-                    let _ = std::process::Command::new("cmd").args(["/C", "start", "", "https://github.com/yiqiui/gitloom"]).spawn();
-                }).compact())
-                .child(self.btn("about-releases", tr("Releases"), cx, |_| {
-                    let _ = std::process::Command::new("cmd").args(["/C", "start", "", "https://github.com/yiqiui/gitloom/releases"]).spawn();
-                }).compact())
-                .child(div().text_xs().text_color(fg.opacity(0.7)).child(tr("Changelog")))
-                .child(div().text_xs().text_color(fg.opacity(0.7)).child("0.2.0: GPUI migration, native Lucide icons, full Git views"))
-                .into_any_element(),
-        }
+        settings_ui::render_settings(self, window, cx, panel, border, fg, accent)
     }
 }
 
@@ -1242,44 +943,9 @@ fn icon_path(id: &str) -> IconName {
     }
 }
 
-fn hex(s: &str) -> Option<Hsla> {
+pub(crate) fn hex(s: &str) -> Option<Hsla> {
     let c = Rgba::try_from(s).ok()?;
     Some(c.into())
-}
-
-fn color_row(
-    id: &str,
-    label: impl Into<SharedString>,
-    value: &str,
-    cx: &Context<GitLoomApp>,
-    apply: impl Fn(&mut GitLoomApp, String) + 'static,
-) -> impl IntoElement {
-    let label = label.into();
-    let apply = std::rc::Rc::new(apply);
-    let apply_minus = apply.clone();
-    let apply_plus = apply.clone();
-    div().flex().items_center().gap_3().h(px(30.))
-        .child(div().w(px(110.)).child(label.clone()))
-        .child(
-            div().w(px(160.)).h(px(24.)).rounded_md().border_1()
-                .border_color(Theme::global(cx).colors.border)
-                .bg(hex(&value).unwrap_or(Theme::global(cx).colors.accent))
-                .child(div().px_2().child(value.to_string())),
-        )
-        .child(Button::new(format!("{id}-minus")).label("-").compact()
-            .on_click(cx.listener({
-                let v = value.to_string();
-                move |this, _, _, _| {
-                    if let Some(adj) = shift_hex(&v, -16) { apply_minus(this, adj); }
-                }
-            })))
-        .child(Button::new(format!("{id}-plus")).label("+").compact()
-            .on_click(cx.listener({
-                let v = value.to_string();
-                move |this, _, _, _| {
-                    if let Some(adj) = shift_hex(&v, 16) { apply_plus(this, adj); }
-                }
-            })))
 }
 
 fn shift_hex(hex_s: &str, delta: i32) -> Option<String> {

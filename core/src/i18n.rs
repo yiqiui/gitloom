@@ -645,6 +645,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
 
 
 
+    ("Language", "语言"),
+    ("Theme", "主题"),
+    ("Custom RGB colors", "自定义颜色"),
+    ("Background image", "背景图片"),
+    ("Opacity", "不透明度"),
+    ("Font size", "字号"),
+    ("Appearance mode", "外观模式"),
+    ("Staging Changes", "已暂存的更改"),
 ];
 
 /// Complete translations for all 10 locales.
@@ -1260,6 +1268,13 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Opacity:", "不透明度：", "不透明度：", "불투명도：", "Opacité :", "Deckkraft :", "Прозрачность :", "Opacidad :", "Opacidade :"),
     ("Remove Image", "移除圖片", "画像を削除", "이미지 제거", "Supprimer l’image", "Bild entfernen", "Удалить изображение", "Quitar imagen", "Remover imagem"),
     ("Theme mode:", "明暗模式：", "テーマモード：", "테마 모드：", "Mode de thème :", "Design-Modus :", "Режим темы :", "Modo de tema :", "Modo do tema :"),
+    ("Language", "語言", "言語", "언어", "Langue", "Sprache", "Язык", "Idioma", "Idioma"),
+    ("Theme", "主題", "テーマ", "테마", "Thème", "Design", "Тема", "Tema", "Tema"),
+    ("Custom RGB colors", "自訂顏色", "カスタムカラー", "사용자 지정 색상", "Couleurs personnalisées", "Benutzerfarben", "Цвета", "Colores", "Cores"),
+    ("Background image", "背景圖片", "背景画像", "배경 이미지", "Image de fond", "Hintergrundbild", "Фоновое изображение", "Imagen de fondo", "Imagem de fundo"),
+    ("Opacity", "不透明度", "不透明度", "불투명도", "Opacité", "Deckkraft", "Прозрачность", "Opacidad", "Opacidade"),
+    ("Font size", "字號", "フォントサイズ", "글자 크기", "Taille de police", "Schriftgröße", "Размер шрифта", "Tamaño de fuente", "Tamanho da fonte"),
+    ("Appearance mode", "外觀模式", "外観モード", "모양 모드", "Mode d’apparence", "Modus", "Режим", "Modo", "Modo"),
 ];
 
 pub fn tr(key: &str) -> String {

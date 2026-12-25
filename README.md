@@ -140,7 +140,7 @@ assets/ Logo
 docs/   设计文档与截图
 ```
 
-中英文案表由 `tools/i18n/` 下的脚本生成：改完界面文字后依次运行 `keys.py`（扫描源码）和 `i18n_gen.py`（写出 `core/src/i18n.rs`），再 `cargo fmt`。
+中英文案表直接维护在 `core/src/i18n.rs`（纯 Rust 静态表），修改界面文字后编辑该表并运行 `cargo test -p gitloom-core i18n` 校验覆盖率与占位符一致性。
 
 `gitloom-core` 不依赖界面，可以单独使用。想看它对某个仓库的解析结果：
 
