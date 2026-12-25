@@ -653,38 +653,38 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("Font size", "字号"),
     ("Appearance mode", "外观模式"),
     ("Staging Changes", "已暂存的更改"),
-    ("Choose...", "選擇..."),
-    ("Conflict", "衝突"),
-    ("Create Repository", "建立儲存庫"),
-    ("Custom Action", "自訂動作"),
-    ("Delete Branch", "刪除分支"),
-    ("Diff", "差異"),
+    ("Choose...", "选择..."),
+    ("Conflict", "冲突"),
+    ("Create Repository", "创建仓库"),
+    ("Custom Action", "自定义动作"),
+    ("Delete Branch", "删除分支"),
+    ("Diff", "差异"),
     ("Done", "完成"),
-    ("Drop this stash? This cannot be undone.", "要捨棄此貯藏？此動作無法復原。"),
-    ("Edit shortcut", "編輯快捷鍵"),
-    ("Git Log", "Git 日誌"),
-    ("Local and remote branches", "本機與遠端分支"),
-    ("Local directory", "本機目錄"),
-    ("Modules", "子模組"),
-    ("Move to Changelist", "移至變更清單"),
-    ("New Worktree", "新增工作樹"),
-    ("No commands executed yet", "尚未執行任何命令"),
-    ("No commits", "沒有提交"),
-    ("No items", "沒有項目"),
-    ("No local changes", "沒有本機變更"),
-    ("No pull requests", "沒有合併請求"),
-    ("Open", "開啟"),
-    ("Open a repository to get started", "開啟儲存庫以開始使用"),
-    ("Please enter a commit message", "請輸入提交說明"),
-    ("Post-commit hook", "提交後掛鉤"),
-    ("Pre-commit hook", "提交前掛鉤"),
-    ("Recent Repositories", "最近的儲存庫"),
-    ("Search", "搜尋"),
-    ("Select a commit to see details", "選取提交以檢視詳細資料"),
-    ("Stage All", "全部暫存"),
-    ("Staging area", "暫存區"),
-    ("Stash", "貯藏"),
-    ("Unstage All", "全部取消暫存"),
+    ("Drop this stash? This cannot be undone.", "要丢弃此贮藏？此操作无法撤销。"),
+    ("Edit shortcut", "编辑快捷键"),
+    ("Git Log", "Git 日志"),
+    ("Local and remote branches", "本地与远程分支"),
+    ("Local directory", "本地目录"),
+    ("Modules", "子模块"),
+    ("Move to Changelist", "移至更改列表"),
+    ("New Worktree", "新增工作树"),
+    ("No commands executed yet", "尚未执行任何命令"),
+    ("No commits", "没有提交"),
+    ("No items", "没有项目"),
+    ("No local changes", "没有本地更改"),
+    ("No pull requests", "没有合并请求"),
+    ("Open", "打开"),
+    ("Open a repository to get started", "打开仓库以开始使用"),
+    ("Please enter a commit message", "请输入提交说明"),
+    ("Post-commit hook", "提交后钩子"),
+    ("Pre-commit hook", "提交前钩子"),
+    ("Recent Repositories", "最近的仓库"),
+    ("Search", "搜索"),
+    ("Select a commit to see details", "选择提交以查看详情"),
+    ("Stage All", "全部暂存"),
+    ("Staging area", "暂存区"),
+    ("Stash", "贮藏"),
+    ("Unstage All", "全部取消暂存"),
     ("Advanced", "高级"),
     ("General", "通用"),
     ("commit_push", "提交並推送"),
@@ -694,10 +694,20 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("ops", "Git 操作"),
     ("update", "更新"),
     ("find", "尋找"),
-    ("refresh", "重新整理"),
+    ("refresh", "刷新"),
     ("commit", "提交"),
-    ("diff", "差異"),
-    ("fetch", "取得"),
+    ("diff", "差异"),
+    ("fetch", "获取"),
+    ("Links", "链接"),
+    ("Source code", "源代码"),
+    ("Version", "版本"),
+    ("Custom actions", "自定义动作"),
+    ("Error", "错误"),
+    ("Replace", "替换"),
+    ("Hooks", "钩子"),
+    ("Preferences", "偏好设置"),
+    ("Run", "运行"),
+    ("X", "关闭"),
 ];
 
 /// Complete translations for all 10 locales.
@@ -899,7 +909,7 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Continue", "繼續", "続行", "계속", "Continuer", "Weiter", "Продолжить", "Continuar", "Continuar"),
     ("Skip", "略過", "スキップ", "건너뛰기", "Ignorer", "Überspringen", "Пропустить", "Omitir", "Pular"),
     ("Abort", "中止", "中止", "중단", "Abandonner", "Abbrechen", "Прервать", "Abortar", "Abortar"),
-    ("Conflicts", "衝突", "コンフリクト", "충돌", "Conflits", "Konflikte", "Конфликты", "Conflictos", "Conflitos"),
+    ("Conflicts", "冲突", "コンフリクト", "충돌", "Conflits", "Konflikte", "Конфликты", "Conflictos", "Conflitos"),
     ("Resolve Conflicts...", "解決衝突...", "コンフリクトを解決...", "충돌 해결...", "Résoudre les conflits...", "Konflikte lösen...", "Разрешить конфликты...", "Resolver conflictos...", "Resolver conflitos..."),
     ("There are no conflicts", "re re 沒有衝突s", "There are なし：コンフリクトs", "There are 없음:충돌s", "There are Aucun conflits", "There are Keine Konflikts", "There are Нет конфликтs", "There are No hay conflichacias", "There are Nenhum confliparas"),
     ("The following files have conflicts or text problems that prevent a successful merge.\\nSelect files and resolve conflicts using one of the actions below.", " following 個檔案 hve 衝突s 或 text problems tht prevent  successful 合併.\\n選取 個檔案 與 resolve 衝突s using one  ctions below.", "The following ファイル have コンフリクトs または text problems that prevent a successful マージ.\\n選択 ファイル と resolve コンフリクトs using one of the actions below.", "The following 파일 have 충돌s 또는 text problems that prevent a successful 병합.\\n선택 파일 및 resolve 충돌s using one of the actions below.", "The following fichiers have conflits ou text problems that prevent a successful fusion.\\nSélectionner fichiers et resolve conflits using one of the actions below.", "The following Datumien have Konflikts oder text problems that prevent a successful Merge.\\nAuswählen Datumien und resolve Konflikts using one of the actions below.", "The following файлов have конфликтs или text problems that prevent a successful слияние.\\nВыбрать файлов и resolve конфликтs using one of the actions below.", "The following archivos have conflichacias o text problems that prevent a successful fusión.\\nSeleccionar archivos y resolve conflichacias using one of the actions below.", "The following arquivos have confliparas ou text problems that prevent a successful mesclagem.\\nSelecionar arquivos e resolve confliparas using one of the actions below."),
@@ -1044,7 +1054,7 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Close popup", "關閉 popup", "閉じる popup", "닫기 popup", "Fermer popup", "Schließen popup", "Закрыть popup", "Cerrar popup", "Fechar popup"),
     ("Close", "關閉", "閉じる", "닫기", "Fermer", "Schließen", "Закрыть", "Cerrar", "Fechar"),
     ("Details", "詳細資料", "詳細", "상세 정보", "Détails", "Details", "Подробности", "Detalles", "Detalhes"),
-    ("Refresh", "重新整理", "更新", "새로고침", "Actualiser", "Aktualisieren", "Обновить", "Actualizar", "Atualizar"),
+    ("Refresh", "刷新", "更新", "새로고침", "Actualiser", "Aktualisieren", "Обновить", "Actualizar", "Atualizar"),
     ("Loading...", "載入中...", "読み込み中...", "로딩 중...", "Chargement...", "Laden...", "Загрузка...", "Cargando...", "Carregando..."),
     ("OK", "確定", "OK", "확인", "OK", "OK", "ОК", "Aceptar", "OK"),
     ("Cancel", "取消", "キャンセル", "취소", "Annuler", "Abbrechen", "Отмена", "Cancelar", "Cancelar"),
@@ -1148,9 +1158,9 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Source branch:", "Source 分支:", "Source ブランチ:", "Source 브랜치:", "Source la branche :", "Source den Branch :", "Source ветку :", "Source la rama :", "Source a branch :"),
     ("Squash", "壓縮", "スカッシュ", "스쿼시", "Squash", "Squash", "Сжать", "Comprimir", "Squash"),
     ("Squash commits", "Sqush 提交s", "Squash コミットs", "Squash 커밋s", "Squash commits", "Squash Commits", "Squash коммитs", "Squash commits", "Squash commits"),
-    ("Staging Area", "暫存區", "ステージングエリア", "스테이징 영역", "Zone de staging", "Staging-Bereich", "Область индексации", "Área de preparación", "Área de preparação"),
+    ("Staging Area", "暂存区", "ステージングエリア", "스테이징 영역", "Zone de staging", "Staging-Bereich", "Область индексации", "Área de preparación", "Área de preparação"),
     ("Start Rebase", "Strt 變基", "Start リベース", "Start 리베이스", "Start rebase", "Start Rebase", "Start перебазирование", "Start rebase", "Start rebase"),
-    ("Submodules", "子模組", "サブモジュール", "서브모듈", "Sous-modules", "Submodule", "Подмодули", "Submódulos", "Submódulos"),
+    ("Submodules", "子模块", "サブモジュール", "서브모듈", "Sous-modules", "Submodule", "Подмодули", "Submódulos", "Submódulos"),
     ("Submodules updated", "Submodules 更新d", "Submodules 更新d", "Submodules 업데이트d", "Submodules mettre à jourd", "Submodules aktualisierend", "Submodules обновитьd", "Submodules actualizard", "Submodules atualizard"),
     ("Submodules...", "子模組...", "サブモジュール...", "서브모듈...", "Sous-modules...", "Submodule...", "Подмодули...", "Submódulos...", "Submódulos..."),
     ("Sync", "同步", "同期", "동기화", "Synchroniser", "Synchronisieren", "Синхронизировать", "Sincronizar", "Sincronizar"),
@@ -1274,7 +1284,7 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Version:", "版本:", "バージョン:", "버전:", "Version :", "Version :", "Версия :", "Versión :", "Versão :"),
     ("Inline blame:", "Inline 註解:", "Inline 注釈:", "Inline 주석:", "Inline annotation :", "Inline Annotation :", "Inline аннотация :", "Inline anotación :", "Inline anotação :"),
     ("Show author and time beside code lines", "顯示 作者 與 time beside code lines", "表示 作成者 と time beside code lines", "표시 작성자 및 time beside code lines", "Afficher auteur et time beside code lines", "Anzeigen Aunachr und time beside code lines", "Показать автор и time beside code lines", "Mostrar auhaciar y time beside code lines", "Mostrar auparar e time beside code lines"),
-    ("Hooks & Actions", "掛鉤與動作", "フックとアクション", "훅 및 작업", "Hooks et actions", "Hooks & Aktionen", "Хуки и действия", "Hooks y acciones", "Hooks e ações"),
+    ("Hooks & Actions", "钩子与动作", "フックとアクション", "훅 및 작업", "Hooks et actions", "Hooks & Aktionen", "Хуки и действия", "Hooks y acciones", "Hooks e ações"),
     ("Network", "Netw或k", "Netwまたはk", "Netw또는k", "Netwouk", "Netwoderk", "Netwилиk", "Netwok", "Netwouk"),
     ("Action", "動作", "アクション", "작업", "Action", "Aktion", "Действие", "Acción", "Ação"),
     ("Shortcut", "Sh或tcut", "Shまたはtcut", "Sh또는tcut", "Shoutcut", "Shodertcut", "Shилиtcut", "Shotcut", "Shoutcut"),
@@ -1282,7 +1292,7 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Font size:", "字型大小：", "フォントサイズ：", "글꼴 크기：", "Taille de police :", "Schriftgröße :", "Размер шрифта :", "Tamaño de fuente :", "Tamanho da fonte :"),
     ("Font family:", "字型系列：", "フォントファミリー：", "글꼴 계열:", "Famille de police :", "Schriftfamilie :", "Семейство шрифта :", "Familia de fuente :", "Família da fonte :"),
     ("Monospace", "等寬", "等幅", "고정폭", "Monospace", "Monospace", "Моноширинный", "Monoespaciada", "Monoespaçada"),
-    ("Keymap", "快捷鍵", "キーマップ", "키맵", "Raccourcis", "Tastenkürzel", "Горячие клавиши", "Atajos de teclado", "Atalhos de teclado"),
+    ("Keymap", "快捷键", "キーマップ", "키맵", "Raccourcis", "Tastenkürzel", "Горячие клавиши", "Atajos de teclado", "Atalhos de teclado"),
     ("Add a comment...", "新增  comment...", "追加 a comment...", "추가 a comment...", "Ajouter a comment...", "Hinzufügen a comment...", "Добавить a comment...", "Añadir a comment...", "Adicionar a comment..."),
     ("At Revision", "t 版本", "At リビジョン", "At 리비전", "At révision", "At Revision", "At ревизия", "At revisión", "At revisão"),
     ("Comments", "留言", "コメント", "댓글", "Commentaires", "Kommentare", "Комментарии", "Comentarios", "Comentários"),
@@ -1303,7 +1313,7 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Theme Presets", "主題預設", "テーマプリセット", "테마 프리셋", "Préréglages de thème", "Design-Vorlagen", "Пресеты тем", "Preajustes de tema", "Predefinições de tema"),
     ("General Settings", "一般設定", "一般設定", "일반 설정", "Paramètres généraux", "Allgemeine Einstellungen", "Общие настройки", "Ajustes generales", "Configurações gerais"),
     ("Custom Colors (RGB)", "自訂顏色 (RGB)", "カスタムカラー (RGB)", "사용자 지정 색상 (RGB)", "Couleurs personnalisées (RGB)", "Eigene Farben (RGB)", "Свои цвета (RGB)", "Colores personalizados (RGB)", "Cores personalizadas (RGB)"),
-    ("Background Image", "背景圖片", "背景画像", "배경 이미지", "Image de fond", "Hintergrundbild", "Фоновое изображение", "Imagen de fondo", "Imagem de fundo"),
+    ("Background Image", "背景图片", "背景画像", "배경 이미지", "Image de fond", "Hintergrundbild", "Фоновое изображение", "Imagen de fondo", "Imagem de fundo"),
     ("Accent:", "強調色：", "アクセント：", "강조색：", "Accent :", "Akzent :", "Акцент :", "Acento :", "Destaque :"),
     ("Background:", "背景色：", "背景：", "배경：", "Fond :", "Hintergrund :", "Фон :", "Fondo :", "Fundo :"),
     ("Panel:", "面板色：", "パネル：", "패널：", "Panneau :", "Panel :", "Панель :", "Panel :", "Painel :"),
@@ -1313,30 +1323,40 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Opacity:", "不透明度：", "不透明度：", "불투명도：", "Opacité :", "Deckkraft :", "Прозрачность :", "Opacidad :", "Opacidade :"),
     ("Remove Image", "移除圖片", "画像を削除", "이미지 제거", "Supprimer l’image", "Bild entfernen", "Удалить изображение", "Quitar imagen", "Remover imagem"),
     ("Theme mode:", "明暗模式：", "テーマモード：", "테마 모드：", "Mode de thème :", "Design-Modus :", "Режим темы :", "Modo de tema :", "Modo do tema :"),
-    ("Language", "語言", "言語", "언어", "Langue", "Sprache", "Язык", "Idioma", "Idioma"),
+    ("Language", "语言", "言語", "언어", "Langue", "Sprache", "Язык", "Idioma", "Idioma"),
     ("Theme", "主題", "テーマ", "테마", "Thème", "Design", "Тема", "Tema", "Tema"),
     ("Custom RGB colors", "自訂顏色", "カスタムカラー", "사용자 지정 색상", "Couleurs personnalisées", "Benutzerfarben", "Цвета", "Colores", "Cores"),
-    ("Background image", "背景圖片", "背景画像", "배경 이미지", "Image de fond", "Hintergrundbild", "Фоновое изображение", "Imagen de fondo", "Imagem de fundo"),
+    ("Background image", "背景图片", "背景画像", "배경 이미지", "Image de fond", "Hintergrundbild", "Фоновое изображение", "Imagen de fondo", "Imagem de fundo"),
     ("Opacity", "不透明度", "不透明度", "불투명도", "Opacité", "Deckkraft", "Прозрачность", "Opacidad", "Opacidade"),
     ("Font size", "字號", "フォントサイズ", "글자 크기", "Taille de police", "Schriftgröße", "Размер шрифта", "Tamaño de fuente", "Tamanho da fonte"),
-    ("Appearance mode", "外觀模式", "外観モード", "모양 모드", "Mode d’apparence", "Modus", "Режим", "Modo", "Modo"),
+    ("Appearance mode", "外观模式", "外観モード", "모양 모드", "Mode d’apparence", "Modus", "Режим", "Modo", "Modo"),
     ("Advanced", "進階", "詳細設定", "고급", "Avancé", "Erweitert", "Дополнительно", "Avanzado", "Avançado"),
     ("General", "一般", "一般", "일반", "Général", "Allgemein", "Общие", "General", "Geral"),
 ];
 
 #[path = "i18n_extra.rs"]
 mod i18n_extra;
+#[path = "i18n_extra2.rs"]
+mod i18n_extra2;
+#[path = "i18n_ui.rs"]
+mod i18n_ui;
 
 pub fn tr(key: &str) -> String {
     let col = match lang() {
         Lang::En => return key.to_string(),
-        Lang::Zh => return MESSAGES.iter().find(|m| m.0 == key).map(|m| m.1.to_string())
+        Lang::Zh => return MESSAGES.iter().find(|m| m.0 == key)
+            .map(|m| m.1.to_string())
+            .or_else(|| i18n_ui::UI_ZH.iter().find(|m| m.0 == key).map(|m| m.1.to_string()))
+            .or_else(|| i18n_extra::EXTRA_FULL.iter().chain(i18n_extra2::EXTRA_FULL_2.iter())
+                .find(|m| m.0 == key).map(|m| m.1.to_string()))
             .unwrap_or_else(|| key.to_string()),
         Lang::ZhTw => 0, Lang::Ja => 1, Lang::Ko => 2, Lang::Fr => 3,
         Lang::De => 4, Lang::Ru => 5, Lang::Es => 6, Lang::Pt => 7,
     };
     FULL.iter()
+        .chain(i18n_ui::UI_FULL.iter())
         .chain(i18n_extra::EXTRA_FULL.iter())
+        .chain(i18n_extra2::EXTRA_FULL_2.iter())
         .find(|m| m.0 == key)
         .map(|m| match col {
             0 => m.1, 1 => m.2, 2 => m.3, 3 => m.4,
@@ -1347,10 +1367,14 @@ pub fn tr(key: &str) -> String {
 }
 
 /// Replaces `{name}` placeholders: `trf("{n} files", &[("n", "3")])`.
+///
+/// Positional translations use a bare `{}`; pass `"{}"` as the argument name
+/// for those (`trf("{} files", &[("{}", "3")])`).
 pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     let mut s = tr(key);
     for (k, v) in args {
-        s = s.replace(&format!("{{{}}}", k), v);
+        let placeholder = if *k == "{}" { "{}".to_string() } else { format!("{{{k}}}") };
+        s = s.replace(&placeholder, v);
     }
     s
 }
@@ -1358,6 +1382,14 @@ pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The translation locale is process-global. Keep tests that switch it from
+    /// observing each other's locale on Rust's parallel test threads.
+    static LOCALE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock_locale() -> std::sync::MutexGuard<'static, ()> {
+        LOCALE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     fn placeholders(s: &str) -> Vec<String> {
         let mut out = Vec::new();
@@ -1422,6 +1454,7 @@ mod tests {
 
     #[test]
     fn core_table_uses_the_correct_column_for_every_language() {
+        let _locale = lock_locale();
         // Each language must use its own column of CORE, not an adjacent one.
         // Regression: an off-by-one made zh-TW show Japanese, ja show Korean, etc.
         let expected: &[(Lang, &str)] = &[
@@ -1443,6 +1476,7 @@ mod tests {
 
     #[test]
     fn translates_or_falls_back() {
+        let _locale = lock_locale();
         // Tests share a process-global language; always set the starting locale.
         set_lang(Lang::En);
         assert_eq!(tr("Commit"), "Commit");
@@ -1452,6 +1486,7 @@ mod tests {
             trf("{n} file(s) committed: {msg}", &[("n", "2"), ("msg", "x")]),
             "已提交 2 个文件：x"
         );
+        assert_eq!(trf("{} changed files", &[("{}", "3")]), "3 个已更改文件");
         assert_eq!(tr("No such key"), "No such key");
         set_lang(Lang::En);
     }
@@ -1478,6 +1513,17 @@ mod tests {
                     assert!(translated.chars().any(|c| !c.is_ascii()),
                         "English fallback for {} in {:?}", row.0, lang);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn simplified_messages_contain_no_traditional_characters() {
+        // Characters that exist only in Traditional Chinese glyph forms.
+        let trad = "開庫檔編輯複製貼檢視說專執還揀捨籤壓鉤語介選標圖覽載錯警確儲與變單項產";
+        for (en, zh) in MESSAGES {
+            for c in zh.chars() {
+                assert!(!trad.contains(c), "traditional character '{c}' in Simplified message for '{en}': {zh}");
             }
         }
     }

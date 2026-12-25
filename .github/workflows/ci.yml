@@ -3,135 +3,199 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
+# Branch runs may supersede each other; tag runs (releases) never cancel.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+# Every leg below runs on a native runner. Cross-checking a foreign target is
+# useful, but it cannot catch linker, resource or runtime problems. Keeping the
+# runner OS and target explicit makes the platform support claim auditable.
 jobs:
   check:
+    name: Test (${{ matrix.target }})
     strategy:
       fail-fast: false
-      # Run a few targets in parallel so the matrix completes quickly while
-      # staying under GitHub's concurrent-runner limits.
-      max-parallel: 3
       matrix:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-          - os: windows-latest
+          - os: windows-11-arm
             target: aarch64-pc-windows-msvc
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
-          - os: macos-latest
+          - os: macos-15
             target: aarch64-apple-darwin
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
         with:
+          # Keep CI reproducible and aligned with the locally verified nightly.
+          toolchain: nightly-2026-12-22
           targets: ${{ matrix.target }}
-      - name: Linux dependencies
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxrandr-dev libxi-dev libxcursor-dev libgl1-mesa-dev libfontconfig1-dev libfreetype6-dev
-          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
-            sudo apt-get install -y gcc-aarch64-linux-gnu
-            sudo apt-get install -y g++-aarch64-linux-gnu
-            mkdir -p .cargo
-            printf '[target.aarch64-unknown-linux-gnu]\nlinker = "aarch64-linux-gnu-gcc"\n' >> .cargo/config.toml
-            echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-            echo "CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++" >> "$GITHUB_ENV"
-            echo "RUST_FONTCONFIG_DLOPEN=1" >> "$GITHUB_ENV"
-          fi
+          sudo apt-get install -y \
+            pkg-config \
+            libxcb1-dev libxcb-xkb-dev libx11-xcb-dev libx11-dev libxext-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxinerama-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libegl-dev libvulkan-dev \
+            libfontconfig1-dev libfreetype6-dev libdbus-1-dev
+          echo "RUST_FONTCONFIG_DLOPEN=1" >> "$GITHUB_ENV"
       - name: Check
-        run: cargo check --workspace --target ${{ matrix.target }}
+        run: cargo check --workspace --locked --target ${{ matrix.target }}
       - name: Test
-        if: matrix.target == 'x86_64-pc-windows-msvc' || matrix.target == 'x86_64-unknown-linux-gnu'
-        run: cargo test --workspace --target ${{ matrix.target }}
-      - name: Test (macOS native)
-        if: runner.os == 'macOS' && matrix.target == 'aarch64-apple-darwin'
-        run: cargo test --workspace
+        run: cargo test --workspace --locked --target ${{ matrix.target }}
 
   release:
+    name: Release (${{ matrix.artifact }})
     if: startsWith(github.ref, 'refs/tags/v')
     needs: check
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
-      max-parallel: 3
       matrix:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            name: gitloom-windows-x64.exe
-          - os: windows-latest
+            artifact: gitloom-windows-x64
+          - os: windows-11-arm
             target: aarch64-pc-windows-msvc
-            name: gitloom-windows-arm64.exe
-          - os: macos-latest
+            artifact: gitloom-windows-arm64
+          - os: macos-15-intel
             target: x86_64-apple-darwin
-            name: gitloom-macos-x64
-          - os: macos-latest
+            artifact: gitloom-macos-x64
+          - os: macos-15
             target: aarch64-apple-darwin
-            name: gitloom-macos-arm64
+            artifact: gitloom-macos-arm64
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            name: gitloom-linux-x64
-          - os: ubuntu-latest
+            artifact: gitloom-linux-x64
+          - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            name: gitloom-linux-arm64
+            artifact: gitloom-linux-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
         with:
+          toolchain: nightly-2026-12-22
           targets: ${{ matrix.target }}
-      - name: Linux dependencies
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxrandr-dev libxi-dev libxcursor-dev libgl1-mesa-dev libfontconfig1-dev libfreetype6-dev
-          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
-            sudo apt-get install -y gcc-aarch64-linux-gnu
-            sudo apt-get install -y g++-aarch64-linux-gnu
-            mkdir -p .cargo
-            printf '[target.aarch64-unknown-linux-gnu]\nlinker = "aarch64-linux-gnu-gcc"\n' >> .cargo/config.toml
-            echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-            echo "CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++" >> "$GITHUB_ENV"
-            echo "RUST_FONTCONFIG_DLOPEN=1" >> "$GITHUB_ENV"
-          fi
+          sudo apt-get install -y \
+            pkg-config \
+            libxcb1-dev libxcb-xkb-dev libx11-xcb-dev libx11-dev libxext-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxinerama-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libegl-dev libvulkan-dev \
+            libfontconfig1-dev libfreetype6-dev libdbus-1-dev
+          echo "RUST_FONTCONFIG_DLOPEN=1" >> "$GITHUB_ENV"
+      - name: Test
+        run: cargo test --workspace --locked --target ${{ matrix.target }}
       - name: Build
-        run: cargo build --release -p gitloom-gpui --target ${{ matrix.target }}
+        run: cargo build --release --locked -p gitloom --target ${{ matrix.target }}
+      - name: Smoke test (Unix)
+        if: runner.os != 'Windows'
+        run: "target/${{ matrix.target }}/release/gitloom --version"
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $output = & "target/${{ matrix.target }}/release/gitloom.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/gitloom.exe dist/${{ matrix.name }}
+          Copy-Item "target/${{ matrix.target }}/release/gitloom.exe" "dist/gitloom.exe"
+          Compress-Archive -Force -Path "dist/gitloom.exe" -DestinationPath "dist/${{ matrix.artifact }}.zip"
+          Remove-Item "dist/gitloom.exe"
+          $h = (Get-FileHash "dist/${{ matrix.artifact }}.zip" -Algorithm SHA256).Hash.ToLower()
+          "$h  ${{ matrix.artifact }}.zip" | Out-File -Encoding ascii "dist/${{ matrix.artifact }}.zip.sha256"
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist
-          cp target/${{ matrix.target }}/release/gitloom dist/${{ matrix.name }}
-          chmod +x dist/${{ matrix.name }}
-      - name: Checksum (Unix)
-        if: runner.os != 'Windows'
-        run: cd dist && shasum -a 256 "${{ matrix.name }}" > "${{ matrix.name }}.sha256"
-      - name: Checksum (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $h = (Get-FileHash "dist/${{ matrix.name }}" -Algorithm SHA256).Hash.ToLower()
-          "$h  ${{ matrix.name }}" | Out-File -Encoding ascii "dist/${{ matrix.name }}.sha256"
+          tar -C "target/${{ matrix.target }}/release" -czf "dist/${{ matrix.artifact }}.tar.gz" gitloom
+          cd dist
+          shasum -a 256 "${{ matrix.artifact }}.tar.gz" > "${{ matrix.artifact }}.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.name }}
+          name: ${{ matrix.artifact }}
+          if-no-files-found: error
           path: |
-            dist/${{ matrix.name }}
-            dist/${{ matrix.name }}.sha256
-      - name: Publish to GitHub Release
+            dist/${{ matrix.artifact }}.zip
+            dist/${{ matrix.artifact }}.zip.sha256
+            dist/${{ matrix.artifact }}.tar.gz
+            dist/${{ matrix.artifact }}.tar.gz.sha256
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gitloom-*
+          path: dist
+          merge-multiple: true
+      - name: Publish release assets
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" dist/${{ matrix.name }} dist/${{ matrix.name }}.sha256 --clobber
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NOTES="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ ! -f "$NOTES" ]; then
+            NOTES="dist/release-notes.md"
+            cat > "$NOTES" <<EOF
+          # GitLoom ${GITHUB_REF_NAME}
+
+          ## 中文
+
+          感谢使用 GitLoom！本版本包含桌面体验、稳定性与跨平台构建更新。详细改动请查看仓库 CHANGELOG.md。
+
+          ## English
+
+          Thanks for using GitLoom! This release brings desktop, reliability and cross-platform build improvements. See CHANGELOG.md in the repository for full details.
+          EOF
+          fi
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" \
+              --title "GitLoom v${GITHUB_REF_NAME#v}" \
+              --notes-file "$NOTES" \
+              --latest \
+              --verify-tag
+          else
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "GitLoom v${GITHUB_REF_NAME#v}" \
+              --notes-file "$NOTES" \
+              --latest
+          fi
+          find dist -maxdepth 1 -type f -print
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber

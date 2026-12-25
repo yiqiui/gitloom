@@ -42,21 +42,27 @@ Examples already used in this repo: `CI: use macos-latest ...`, `GitLoom: IDEA-s
    Windows x64/ARM64, macOS x64/ARM64, Linux x64/ARM64.
 5. Tag `vX.Y.Z` and push the tag. The `release` workflow builds the six release
    binaries and uploads them as release artifacts.
-6. Publish the GitHub Release from the tag with the CHANGELOG section as notes.
+6. Write bilingual release notes to `docs/releases/vX.Y.Z.md` (Chinese + English)
+   and commit it **before** tagging. The publish job uses that file as the GitHub
+   Release body and marks the release as `--latest`.
 
 ## 4. Platforms and artifacts
 
 | Target | Artifact |
 | --- | --- |
-| `x86_64-pc-windows-msvc` | `gitloom-windows-x64.exe` |
-| `aarch64-pc-windows-msvc` | `gitloom-windows-arm64.exe` |
-| `x86_64-apple-darwin` | `gitloom-macos-x64` |
-| `aarch64-apple-darwin` | `gitloom-macos-arm64` |
-| `x86_64-unknown-linux-gnu` | `gitloom-linux-x64` |
-| `aarch64-unknown-linux-gnu` | `gitloom-linux-arm64` |
+| `x86_64-pc-windows-msvc` | `gitloom-windows-x64.zip` |
+| `aarch64-pc-windows-msvc` | `gitloom-windows-arm64.zip` |
+| `x86_64-apple-darwin` | `gitloom-macos-x64.tar.gz` |
+| `aarch64-apple-darwin` | `gitloom-macos-arm64.tar.gz` |
+| `x86_64-unknown-linux-gnu` | `gitloom-linux-x64.tar.gz` |
+| `aarch64-unknown-linux-gnu` | `gitloom-linux-arm64.tar.gz` |
 
 Release profile is optimised for size and low overhead: `opt-level = 3`, fat LTO,
-one codegen unit, `panic = "abort"`, `strip = "symbols"`.
+one codegen unit, `strip = "symbols"`.
+
+Each archive is published with a matching `.sha256` checksum. Release notes are
+bilingual (Chinese and English) and live in `docs/releases/v<version>.md`; the publish
+job reads that file for the GitHub Release body.
 
 ## 5. Licence
 

@@ -8,6 +8,7 @@ pub mod graph;
 pub mod i18n;
 pub mod model;
 pub mod parser;
+pub mod scratch;
 pub mod service;
 pub mod settings;
 pub mod web;

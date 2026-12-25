@@ -1,4 +1,6 @@
 /target
+.tmp/
 *.log
 *.bak
 __pycache__/
+.gitloom-tmp/

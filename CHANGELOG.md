@@ -4,6 +4,65 @@ All notable changes to GitLoom are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versioning rules in
 [VERSIONING.md](VERSIONING.md).
 
+## [0.3.0] - 2026-12-25
+
+### Changed
+- **Desktop shell rewritten for a calmer, IDE-grade workbench** — IDEA New UI's tool-window
+  structure (rail, breadcrumb, list, detail and status bar) with Zed-style restraint:
+  fewer competing borders, one accent color, quieter typography and consistent 8px spacing.
+- The GPUI shell, settings pages, dialogs and new history actions are now fully localized
+  through the shared translation tables in all 10 supported languages.
+- Restored the original GitLoom logo and Windows icon; the About page now shows the real
+  artwork instead of a redrawn approximation.
+- Settings rebuilt as a compact dialog with clearer sections, palette previews,
+  inline color controls, keymap editor, hooks/actions and a consistent About page.
+- Commit view now honors `staging_area` (split Staged/Unstaged groups or one unified list),
+  and update/sync uses the configured merge or rebase policy.
+- README rewritten for the GPUI application; CI builds the real `gitloom` package.
+
+### Added
+- Commit rewriting from the desktop UI: cherry-pick, revert, reword and drop commit, plus
+  an interactive rebase plan with pick / reword / squash / fixup / drop / edit steps.
+- Blame view, follow-renames file history and dropping stashes from the stash list.
+- Amend commit in the Commit pane.
+- Restored inline blame in the diff view. Selecting a changed line shows a full-width
+  annotation strip with the author, date and commit summary for the active revision; the
+  setting is remembered and can also be toggled from the View menu and Find Action.
+- Original multi-color navigation icons and 11 colored file-type glyphs for changed and
+  committed file lists, replacing the generic monochrome treatment.
+- A native six-target CI matrix (Windows x64/ARM64, macOS Intel/Apple Silicon and Linux
+  x64/ARM64) with checks, per-target archives, checksums and a single publish job; the app
+  now supports `gitloom --version`.
+
+### Fixed
+- Prompt dialogs now reset the shared input field, prefill existing values (reword
+  messages, keymap shortcuts, hooks and settings), and focus it, so text from the
+  previous prompt can no longer leak into the next one.
+- Custom-action, shortcut, directory and missing-branch validation errors are localized;
+  Find Action also matches action names in the selected language.
+- Positional `{}` placeholders in translated counters (changed files, commits, blame lines,
+  branches, log filter and changed files in a commit) now substitute their values instead of
+  leaving the braces visible.
+- Default keyboard bindings now all resolve to real actions; `Ctrl+K` opens Commit and
+  `Ctrl+Enter` commits, and the keymap editor shows and saves the actual binding.
+- Running a custom action looks up its real command instead of the action name.
+- Stale background refresh results from a previous repository or earlier refresh are dropped.
+- Commit options (sign-off, signing, hooks) are passed through consistently; signing and
+  update-policy settings are exposed in the UI.
+- Interactive rebase and Drop Commit now validate plans against the full commit range, so
+  filtered logs, follow history or a moved branch cannot silently drop commits; reword and
+  squash messages are applied and an editor used during a conflicted rebase keeps its
+  temporary files until the operation succeeds. Amend is reset when switching repositories.
+- Follow-history reads are bounded and can be cleared; diffs above the configured byte cap
+  are rejected before full content is read. Root-commit diffs, rename old-paths, in-progress
+  Continue/Skip/Abort dispatch for merge, cherry-pick and revert, and destructive rollback
+  confirmation were corrected.
+- Legacy key bindings migrate to the new actions (`Ctrl+K` opens Commit, `Ctrl+Enter`
+  commits), POSIX editor paths are quoted, blame replies ignore stale requests, and editing
+  a color stepper or custom action name rejects invalid or conflicting input.
+- Removed the remaining settable-but-unimplemented options (window opacity, commit checks,
+  tool dock/float, unused font and window-size fields).
+
 ## [0.2.0] - 2026-12-24
 
 ### Changed
@@ -17,7 +76,7 @@ All notable changes to GitLoom are documented here. The format follows
 - **Frontend migrated from egui/eframe to GPUI 0.3.0 + gpui-kit 1.1.0** (Apache-2.0),
   delivering a native-feel desktop UI on Windows, macOS and Linux (x64 and ARM64).
   All Git operations continue to be provided by the unchanged `gitloom-core` service layer.
-- CI and release packaging now build `gitloom-gpui` on pinned nightly Rust; release assets
+- CI and release packaging build the `gitloom` package on pinned nightly Rust; release assets
   keep their existing `gitloom-<os>-<arch>` names.
 - Settings layout redesigned with a two-pane sidebar, 3x3 theme preset cards, RGB color
   controls, 10-language switcher, keymap conflict indicators, hooks/actions and About.

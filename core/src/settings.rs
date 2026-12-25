@@ -46,8 +46,6 @@ pub struct CustomTheme {
     /// with `background_opacity` so it never hurts text legibility.
     pub background_image: Option<String>,
     pub background_opacity: f32,
-    /// Overall window transparency (1.0 = opaque).
-    pub window_opacity: f32,
     /// Named preset (e.g. "midnight", "forest", "solarized", "custom").
     pub preset: String,
 }
@@ -63,7 +61,6 @@ impl Default for CustomTheme {
             border: "#4B4E51".into(),
             background_image: None,
             background_opacity: 0.22,
-            window_opacity: 1.0,
             preset: "idea-dark".into(),
         }
     }
@@ -84,22 +81,15 @@ pub struct Settings {
     pub lang: Lang,
     pub git_path: Option<String>,
     pub default_clone_dir: Option<String>,
-    pub recent_repos: Vec<String>,
     /// The repositories to open again at the next start, in the order they were shown.
     pub open_repos: Vec<String>,
     pub update_policy: UpdatePolicy,
     pub sign_off: bool,
     /// Sign commits with the configured GPG or SSH key.
     pub sign_commits: bool,
-    /// GPG signing key id (user.signingkey).
-    pub signing_key: Option<String>,
     /// Persisted changelists and their file assignments (path -> list name).
     pub changelists: Vec<String>,
     pub file_changelists: HashMap<String, String>,
-    /// Persisted recent commit messages.
-    pub commit_messages: Vec<String>,
-    /// User-defined pre-commit checks (description strings).
-    pub commit_checks: Vec<String>,
     /// Custom key bindings: action id -> key name (e.g. "Ctrl+K").
     pub keymap: std::collections::HashMap<String, String>,
     /// HTTP(S) proxy URL passed to git.
@@ -111,28 +101,21 @@ pub struct Settings {
     /// Hook scripts run before/after commit.
     pub pre_commit_hook: Option<String>,
     pub post_commit_hook: Option<String>,
-    /// Show GitLens-style inline blame annotations in the diff viewer.
-    pub inline_blame: bool,
-    /// UI font size in points (10-20); applied via egui global scale.
+    /// Base UI font size in points; the GPUI frontend scales its text styles from it.
     pub font_size: f32,
-    /// Font family: "System" (built-in proportional) or "Mono".
-    pub font_family: String,
     /// Last selected settings category (ui state, persisted for convenience).
     pub settings_tab: String,
     /// IDEA's staging area: show staged and unstaged changes as separate groups.
     pub staging_area: bool,
-    /// Branches pinned to the top of the Branches popup.
+    /// Branches pinned to the top of the branch list.
     pub favorite_branches: Vec<String>,
     pub side_by_side: bool,
     /// Diff viewer: color source code tokens.
     pub syntax_highlight: bool,
-    /// Tool window dock side: "left" or "bottom".
-    pub tool_dock: String,
-    /// Tool window floating (undocked) mode.
-    pub tool_float: bool,
+    /// Diff viewer: show author / date / summary on the active line.
+    pub inline_blame: bool,
     /// Let git prompt for HTTPS credentials (off by default to avoid hangs).
     pub credential_prompt: bool,
-    pub window_size: Option<[f32; 2]>,
     /// Custom RGB theme colors and optional background image.
     pub custom_theme: CustomTheme,
 }
@@ -144,34 +127,26 @@ impl Default for Settings {
             lang: Lang::En,
             git_path: None,
             default_clone_dir: None,
-            recent_repos: Vec::new(),
             open_repos: Vec::new(),
             update_policy: UpdatePolicy::Merge,
             sign_off: false,
             sign_commits: false,
-            signing_key: None,
             changelists: vec!["Default".to_string()],
             file_changelists: HashMap::new(),
-            commit_messages: Vec::new(),
-            commit_checks: Vec::new(),
             keymap: default_keymap(),
             proxy: None,
             ssh_key: None,
             custom_actions: std::collections::HashMap::new(),
             pre_commit_hook: None,
             post_commit_hook: None,
-            inline_blame: true,
             font_size: 13.0,
-            font_family: "System".to_string(),
             settings_tab: "appearance".to_string(),
             staging_area: true,
             favorite_branches: Vec::new(),
             side_by_side: true,
             syntax_highlight: true,
-            tool_dock: "left".to_string(),
-            tool_float: false,
+            inline_blame: true,
             credential_prompt: false,
-            window_size: None,
             custom_theme: CustomTheme::default(),
         }
     }
@@ -201,6 +176,7 @@ impl Settings {
                 if s.keymap.is_empty() {
                     s.keymap = default_keymap();
                 }
+                migrate_legacy_keymap(&mut s.keymap);
                 s
             }
             Err(_) => {
@@ -224,11 +200,6 @@ impl Settings {
             .unwrap_or_else(|| "git".to_string())
     }
 
-    pub fn push_recent(&mut self, repo: &str) {
-        self.recent_repos.retain(|r| r != repo);
-        self.recent_repos.insert(0, repo.to_string());
-        self.recent_repos.truncate(10);
-    }
 }
 
 #[cfg(test)]
@@ -248,12 +219,24 @@ mod tests {
     }
 
     #[test]
-    fn recent_repos_are_unique_and_newest_first() {
-        let mut s = Settings::default();
-        s.push_recent("a");
-        s.push_recent("b");
-        s.push_recent("a");
-        assert_eq!(s.recent_repos, vec!["a", "b"]);
+    fn removed_settings_fields_are_tolerated() {
+        let mut text = toml::to_string(&Settings::default()).unwrap();
+        text.push_str("\nwindow_opacity = 0.5\ntool_dock = \"left\"\n");
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(back.theme, Settings::default().theme);
+    }
+
+    #[test]
+    fn inline_blame_defaults_on_for_old_settings_files() {
+        let mut text = toml::to_string(&Settings::default()).unwrap();
+        text = text
+            .lines()
+            .filter(|line| !line.starts_with("inline_blame ="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert!(back.inline_blame);
+        assert!(Settings::default().inline_blame);
     }
 }
 
@@ -292,14 +275,35 @@ pub fn conflicting_action(
 pub fn default_keymap() -> std::collections::HashMap<String, String> {
     let mut m = std::collections::HashMap::new();
     for (action, key) in [
-        ("commit", "Ctrl+K"), ("commit_push", "Ctrl+Shift+Enter"), ("push", "Ctrl+Shift+K"),
+        ("open_commit", "Ctrl+K"), ("commit", "Ctrl+Enter"),
+        ("commit_push", "Ctrl+Shift+Enter"), ("push", "Ctrl+Shift+K"),
         ("pull", "Ctrl+P"), ("fetch", "Ctrl+F"), ("update", "Ctrl+T"),
         ("refresh", "Ctrl+Alt+Y"), ("rollback", "Ctrl+Alt+Z"), ("diff", "Ctrl+D"),
-        ("find", "Ctrl+Shift+A"), ("ops", "Alt+`"),
+        ("prompt:find_action", "Ctrl+Shift+A"), ("menu:git", "Alt+`"),
     ] {
         m.insert(action.to_string(), key.to_string());
     }
     m
+}
+
+/// Upgrades keymaps saved by older releases. The old defaults bound `commit`
+/// to Ctrl+K and had no explicit command palette/menu action names. Migrating
+/// here keeps those bindings equivalent and, critically, prevents an old
+/// Ctrl+K from silently turning into an immediate commit in the new keymap.
+pub fn migrate_legacy_keymap(map: &mut std::collections::HashMap<String, String>) {
+    let legacy_commit = map.get("commit").is_some_and(|b| normalize_binding(b) == "ctrl+k")
+        && !map.contains_key("open_commit");
+    if legacy_commit {
+        map.remove("commit");
+        map.insert("open_commit".into(), "Ctrl+K".into());
+        map.insert("commit".into(), "Ctrl+Enter".into());
+    }
+    if let Some(binding) = map.remove("find") {
+        map.entry("prompt:find_action".into()).or_insert(binding);
+    }
+    if let Some(binding) = map.remove("ops") {
+        map.entry("menu:git".into()).or_insert(binding);
+    }
 }
 
 #[cfg(test)]
@@ -316,13 +320,47 @@ mod keymap_tests {
     fn detects_conflicts_but_not_self() {
         let mut map = default_keymap();
         // A duplicate binding on another action is a conflict.
-        assert_eq!(conflicting_action(&map, "push", "Ctrl+K"), Some("commit".to_string()));
+        assert_eq!(conflicting_action(&map, "push", "Ctrl+P"), Some("pull".to_string()));
         // The action's own binding is not a conflict.
-        assert_eq!(conflicting_action(&map, "commit", "Ctrl+K"), None);
+        assert_eq!(conflicting_action(&map, "commit", "Ctrl+Enter"), None);
         // A unique binding is fine.
         assert_eq!(conflicting_action(&map, "commit", "Ctrl+Alt+Q"), None);
         // Case-insensitive conflict detection.
         map.insert("push".into(), "ctrl+k".into());
         assert_eq!(conflicting_action(&map, "x", "CTRL+K").is_some(), true);
+    }
+
+    #[test]
+    fn default_bindings_are_unique_and_have_real_handlers() {
+        let map = default_keymap();
+        let mut seen = std::collections::HashSet::new();
+        for (action, binding) in &map {
+            assert!(seen.insert(normalize_binding(binding)), "duplicate {binding}");
+            assert!(!action.is_empty());
+        }
+        assert_eq!(map.get("commit").map(String::as_str), Some("Ctrl+Enter"));
+        assert_eq!(map.get("open_commit").map(String::as_str), Some("Ctrl+K"));
+        assert_eq!(map.get("prompt:find_action").map(String::as_str), Some("Ctrl+Shift+A"));
+        assert_eq!(map.get("menu:git").map(String::as_str), Some("Alt+`"));
+    }
+
+    #[test]
+    fn migrates_legacy_default_bindings_without_changing_new_ones() {
+        let mut old = std::collections::HashMap::from([
+            ("commit".to_string(), "Ctrl+K".to_string()),
+            ("find".to_string(), "Ctrl+Shift+A".to_string()),
+            ("ops".to_string(), "Alt+`".to_string()),
+        ]);
+        migrate_legacy_keymap(&mut old);
+        assert_eq!(old.get("open_commit").map(String::as_str), Some("Ctrl+K"));
+        assert_eq!(old.get("commit").map(String::as_str), Some("Ctrl+Enter"));
+        assert_eq!(old.get("prompt:find_action").map(String::as_str), Some("Ctrl+Shift+A"));
+        assert_eq!(old.get("menu:git").map(String::as_str), Some("Alt+`"));
+        assert!(!old.contains_key("find") && !old.contains_key("ops"));
+
+        let mut new = default_keymap();
+        let snapshot = new.clone();
+        migrate_legacy_keymap(&mut new);
+        assert_eq!(new, snapshot);
     }
 }

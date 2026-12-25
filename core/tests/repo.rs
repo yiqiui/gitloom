@@ -8,7 +8,9 @@ use std::process::Command;
 use gitloom_core::diff;
 use gitloom_core::graph;
 use gitloom_core::model::*;
-use gitloom_core::service::{CommitOptions, GitCliService, LogQuery, Progress, RepoService};
+use gitloom_core::service::{
+    CommitOptions, GitCliService, LogQuery, Progress, RebaseAction, RebaseStep, RepoService,
+};
 
 fn git(dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new("git")
@@ -29,32 +31,75 @@ fn must(dir: &Path, args: &[&str]) {
     );
 }
 
-fn commit(dir: &Path, message: &str, date: u32) {
+fn commit_result(dir: &Path, message: &str, date: u32) -> std::io::Result<()> {
     let d = format!("{date} +0000");
     let out = Command::new("git")
         .args(["commit", "-q", "-m", message])
         .current_dir(dir)
         .env("GIT_AUTHOR_DATE", &d)
         .env("GIT_COMMITTER_DATE", &d)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
+        .output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(String::from_utf8_lossy(&out.stderr).to_string()))
+    }
 }
 
+fn commit(dir: &Path, message: &str, date: u32) {
+    commit_result(dir, message, date).expect("commit succeeds");
+}
+
+fn git_run(dir: &Path, args: &[&str]) -> std::io::Result<()> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(String::from_utf8_lossy(&out.stderr).to_string()))
+    }
+}
+
+/// Create a fresh repository with one committed file, ready for the tests.
+/// Uses a unique directory under `target/test-tmp` because Git for Windows
+/// writes read-only object files that make stale directories undeletable.
 fn temp_repo(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("gitloom-it-{}-{}", std::process::id(), name));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("src")).unwrap();
-    must(&dir, &["init", "-q", "--initial-branch=main"]);
-    must(&dir, &["config", "user.email", "tester@example.com"]);
-    must(&dir, &["config", "user.name", "Tester"]);
-    must(&dir, &["config", "commit.gpgsign", "false"]);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let pid = std::process::id();
+    let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/test-tmp");
+    for attempt in 0..32u128 {
+        let suffix = format!("{pid}-{name}-{nanos}-{attempt}");
+        let dir = base.join(format!("gitloom-it-{suffix}"));
+        if fs::create_dir_all(dir.join("src")).is_err() {
+            continue;
+        }
+        if let Err(e) = init_repo(&dir) {
+            eprintln!("init failed in {}: {e}", dir.display());
+            let _ = fs::remove_dir_all(&dir);
+            continue;
+        }
+        return dir;
+    }
+    panic!("could not create a temporary repository directory");
+}
+
+/// Initialize the repository and create the initial commit the tests rely on.
+fn init_repo(dir: &Path) -> std::io::Result<()> {
+    git_run(dir, &["init", "-q", "--initial-branch=main"])?;
+    git_run(dir, &["config", "user.email", "tester@example.com"])?;
+    git_run(dir, &["config", "user.name", "Tester"])?;
+    git_run(dir, &["config", "commit.gpgsign", "false"])?;
     // Git for Windows defaults to autocrlf; the tests compare exact bytes.
-    must(&dir, &["config", "core.autocrlf", "false"]);
-    fs::write(dir.join("src/a.txt"), "one\ntwo\nthree\n").unwrap();
-    must(&dir, &["add", "."]);
-    commit(&dir, "first", 1_700_000_000);
-    dir
+    git_run(dir, &["config", "core.autocrlf", "false"])?;
+    fs::write(dir.join("src/a.txt"), "one\ntwo\nthree\n")?;
+    git_run(dir, &["add", "."])?;
+    commit_result(dir, "first", 1_700_000_000)
 }
 
 fn open(dir: &Path) -> Repo {
@@ -79,6 +124,40 @@ fn status_lists_staged_unstaged_and_untracked() {
     assert_eq!(work.hunks.len(), 1);
     // context, the changed pair, context
     assert_eq!(diff::side_by_side(&work.hunks).len(), 3);
+}
+
+#[test]
+fn oversized_worktree_and_tracked_diffs_are_capped() {
+    let dir = temp_repo("oversized-diff");
+    let svc = GitCliService::new("git");
+    let repo = open(&dir);
+
+    let untracked = dir.join("src/new-large.txt");
+    fs::write(&untracked, vec![b'a'; diff::MAX_DIFF_BYTES + 1]).unwrap();
+    let spec = DiffSpec::Untracked {
+        path: "src/new-large.txt".into(),
+    };
+    let shown = svc
+        .file_diff(&repo, &DiffRequest::new(spec))
+        .expect("large untracked files are reported as too large");
+    assert!(shown.too_large);
+    assert!(shown.hunks.is_empty());
+    fs::remove_file(&untracked).unwrap();
+
+    // A tracked change producing more than MAX_DIFF_BYTES of `git diff`
+    // output must be stopped while git is still writing, not materialized
+    // and parsed only to be discarded.
+    let tracked = dir.join("src/a.txt");
+    fs::write(&tracked, vec![b'b'; diff::MAX_DIFF_BYTES + 1]).unwrap();
+    let spec = DiffSpec::Work {
+        path: "src/a.txt".into(),
+        staged: false,
+    };
+    let shown = svc
+        .file_diff(&repo, &DiffRequest::new(spec))
+        .expect("oversized tracked diffs are reported, not errored");
+    assert!(shown.too_large);
+    assert!(shown.hunks.is_empty());
 }
 
 #[test]
@@ -324,18 +403,101 @@ fn cherry_pick_and_revert_conflict_abort_continue() {
 }
 
 #[test]
+fn interactive_rebase_uses_planned_message_after_conflict() {
+    let dir = temp_repo("rebase-message-conflict");
+    let (svc, r) = (GitCliService::new("git"), open(&dir));
+    svc.new_branch(&r, "feature", None, true).unwrap();
+    fs::write(dir.join("src/a.txt"), "feature-a\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "feature edit", 1_700_000_200);
+    fs::write(dir.join("src/b.txt"), "second\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "second", 1_700_000_210);
+    let first = svc.rev_parse(&r, "HEAD~1").unwrap();
+
+    svc.checkout(&r, "main").unwrap();
+    fs::write(dir.join("src/a.txt"), "main-a\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "main edit", 1_700_000_300);
+    let main_hash = svc.rev_parse(&r, "main").unwrap();
+    svc.checkout(&r, "feature").unwrap();
+
+    let (list, _) = svc.rebase_list(&r, &first).unwrap();
+    assert_eq!(list.len(), 2);
+    let steps = vec![
+        RebaseStep { hash: list[0].clone(), action: RebaseAction::Pick, message: None },
+        RebaseStep {
+            hash: list[1].clone(),
+            action: RebaseAction::Reword,
+            message: Some("Reworded after conflict".into()),
+        },
+    ];
+    // Replay the branch on top of the new main commit to force a conflict in
+    // the first step; the reword is still ahead of it in the same todo list.
+    assert!(svc.rebase_todo(&r, Some(&main_hash), &steps).is_err());
+    assert_eq!(svc.status(&r).unwrap().in_progress, Some(InProgress::Rebase));
+    svc.resolve_with(&r, "src/a.txt", b"resolved\n").unwrap();
+    svc.progress(&r, InProgress::Rebase, Progress::Continue).unwrap();
+    assert!(svc.status(&r).unwrap().in_progress.is_none());
+
+    let log = svc.log(&r, &LogQuery::new(&["HEAD"], 10)).unwrap();
+    assert_eq!(log[0].subject, "Reworded after conflict");
+    assert_eq!(log[1].subject, "feature edit");
+}
+
+#[test]
+fn interactive_rebase_reword_and_squash_messages_apply() {
+    let dir = temp_repo("rebase-reword-squash");
+    let (svc, r) = (GitCliService::new("git"), open(&dir));
+    svc.new_branch(&r, "feature", None, true).unwrap();
+    fs::write(dir.join("src/a.txt"), "one-a\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "one change", 1_700_000_200);
+    fs::write(dir.join("src/b.txt"), "b\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "two change", 1_700_000_210);
+    fs::write(dir.join("src/c.txt"), "c\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "three change", 1_700_000_220);
+
+    let first = svc.rev_parse(&r, "HEAD~2").unwrap();
+    let (list, _) = svc.rebase_list(&r, &first).unwrap();
+    assert_eq!(list.len(), 3);
+    let steps = vec![
+        RebaseStep {
+            hash: list[0].clone(),
+            action: RebaseAction::Reword,
+            message: Some("Reworded one".into()),
+        },
+        RebaseStep { hash: list[1].clone(), action: RebaseAction::Pick, message: None },
+        RebaseStep {
+            hash: list[2].clone(),
+            action: RebaseAction::Squash,
+            message: Some("Combined two and three".into()),
+        },
+    ];
+    svc.rebase_steps(&r, &steps).unwrap();
+    assert!(svc.status(&r).unwrap().in_progress.is_none());
+    let log = svc.log(&r, &LogQuery::new(&["HEAD"], 10)).unwrap();
+    let subjects: Vec<&str> = log.iter().take(3).map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, ["Combined two and three", "Reworded one", "first"]);
+}
+
+#[test]
 fn worktree_tag_remote_end_to_end() {
     let dir = temp_repo("wt-remote-tag");
     let (svc, r) = (GitCliService::new("git"), open(&dir));
     let bare = dir.parent().unwrap().join(format!("gitloom-it-{}-bare.git", std::process::id()));
     let _ = fs::remove_dir_all(&bare);
     must(dir.parent().unwrap(), &["init", "--bare", "-q", bare.to_str().unwrap()]);
-    svc.remote_add(&r, "origin", bare.to_str().unwrap()).unwrap();
+    // A relative URL keeps git from reading "C:\..." as an scp-style address.
+    let bare_url = format!("../{}", bare.file_name().unwrap().to_string_lossy());
+    svc.remote_add(&r, "origin", &bare_url).unwrap();
     let remotes = svc.remotes(&r).unwrap();
     assert_eq!(remotes.len(), 1);
-    svc.remote_set_url(&r, "origin", bare.to_str().unwrap(), Some(bare.to_str().unwrap())).unwrap();
+    svc.remote_set_url(&r, "origin", &bare_url, Some(&bare_url)).unwrap();
     let remotes = svc.remotes(&r).unwrap();
-    assert_eq!(remotes[0].fetch_url, bare.to_str().unwrap());
+    assert_eq!(remotes[0].fetch_url, bare_url);
     svc.create_tag(&r, "v2", None, Some("msg"), false).unwrap();
     svc.push_tag(&r, "v2", "origin").unwrap();
     let out = git(&bare, &["tag", "--list", "v2"]);

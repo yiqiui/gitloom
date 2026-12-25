@@ -4,7 +4,7 @@
 
 <h1 align="center">GitLoom</h1>
 
-<p align="center">A Git client with the feel of IntelliJ IDEA. 界面与操作对齐 IntelliJ IDEA 的 Git 客户端。</p>
+<p align="center">A keyboard-first desktop Git client, shaped by IntelliJ IDEA's tool windows and Zed's calm, minimal workbench.</p>
 
 <p align="center">
   <a href="#中文">中文</a> · <a href="#english">English</a>
@@ -12,7 +12,9 @@
 
 <p align="center">
   <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg">
-  <img alt="language" src="https://img.shields.io/badge/Rust-egui%200.31-orange.svg">
+  <img alt="language" src="https://img.shields.io/badge/Rust-GPUI%200.3-orange.svg">
+  <a href="https://github.com/yiqiui/gitloom/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/yiqiui/gitloom"></a>
+  <a href="https://github.com/yiqiui/gitloom/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yiqiui/gitloom/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
 ---
@@ -21,245 +23,229 @@
 
 ### 简介
 
-GitLoom 是一个独立的桌面 Git 客户端，用 Rust 和 egui 编写，目标是把 IntelliJ IDEA（New UI）里那套 Git 工具窗口的操作习惯搬到 IDE 之外：同样的工具窗口、同样的分组与文案、同样的快捷键、同样的“先选再提交”流程。
+GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **IntelliJ IDEA New UI** 的工具窗口、对象列表与详情面板，整体气质借鉴 **Zed** 的克制层级和键盘优先交互。
 
-所有 Git 操作都通过后台线程调用 `git` 命令行完成，界面不会因为大仓库而卡住。
+- 界面：Rust + GPUI 0.3 + gpui-kit 1.1。
+- Git 能力：`gitloom-core` 封装本地 `git` 命令行；读取与操作都在后台线程执行，界面保持可响应。
+- 本仓库同时提供 `gitloom` 桌面程序和可独立使用的 `gitloom-core` crate。
 
-| 提交窗口 | Git 日志 |
-| --- | --- |
-| ![Commit](docs/screenshots/commit.png) | ![Log](docs/screenshots/log.png) |
+### 下载
 
-| 分支弹窗 | 合并进行中 |
-| --- | --- |
-| ![Branches](docs/screenshots/branches.png) | ![Conflicts](docs/screenshots/conflicts.png) |
+当前版本 **0.3.0**，发布页：[GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest)。
 
-| 三路合并 | 推送 |
-| --- | --- |
-| ![Merge](docs/screenshots/merge.png) | ![Push](docs/screenshots/push.png) |
+| 平台 | 架构 | 发布包 |
+| --- | --- | --- |
+| Windows | x64 | `gitloom-windows-x64.zip` |
+| Windows | ARM64 | `gitloom-windows-arm64.zip` |
+| macOS | Intel | `gitloom-macos-x64.tar.gz` |
+| macOS | Apple Silicon | `gitloom-macos-arm64.tar.gz` |
+| Linux | x64 | `gitloom-linux-x64.tar.gz` |
+| Linux | ARM64 | `gitloom-linux-arm64.tar.gz` |
 
-| 简体中文 | 浅色主题 |
-| --- | --- |
-| ![Chinese](docs/screenshots/commit-zh.png) | ![Light](docs/screenshots/commit-light.png) |
+每个压缩包都附带同名 `.sha256` 校验和。Windows 解压后运行 `gitloom.exe`；macOS / Linux
+解压后执行 `chmod +x gitloom && ./gitloom`。发布包未做代码签名或公证，系统可能提示来源未知。
+本版本的详细更新说明见 [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md)（中英文）。
 
 ### 功能
 
-**提交（Commit 工具窗口）**
-- 按 IDEA 的方式分组：Merge Conflicts / Staged / Changes / Unversioned Files（可切换 Staging Area），带复选框与文件状态配色。
-- 更改列表（Changelist）筛选与文件分组移动；新建/重命名/删除更改列表。
-- 差异预览：并排或统一视图、行内高亮、上一处/下一处改动、空白符选项、代码语法高亮（带缓存，可开关）、外部差异工具（External Diff）。
-- 提交：GPG 签名与密钥、Changelist 持久化、提交消息历史、Reanalyze 检查与自定义检查、Find Action（Ctrl+Shift+A）、可配置 keymap。
-- 提交说明：最近说明历史、72 列标尺、Amend、Sign off、指定作者、GPG/SSH 签名提交、`commit.template` 模板预填。
-- 工作区干净时自动带入上一条提交说明并提供修补，与 IDEA 一致。
-- 回滚、暂存/取消暂存、撤销提交（改动回到已暂存状态）、创建/应用补丁、搁置（Stash）与取消搁置。
-- 忽略文件：可写入 `.gitignore` 或 `.git/info/exclude`。
-- 提交并推送；推送对话框列出每个分支将要推送的提交数，支持推送标签，落后远端时给出警告并可选择强制推送（对 main/master 给出额外警告）。
+- **变更与提交**：按文件/全部暂存与取消暂存，丢弃更改，统一或并排 diff，语法高亮，大 diff 保护；选中 diff 行可查看作者、时间与提交摘要的行内 blame；提交、amend、提交并推送，Sign off，GPG 签名，changelists，冲突文件的 ours / theirs / both 解决。
+- **历史与分支**：提交日志与筛选，创建/切换/合并/rebase 到分支、删除、收藏；标签、stash（apply / pop / drop）、worktrees、remotes、submodules 和只读的 Pull requests 列表。
+- **改写与追溯**：cherry-pick、revert、reword、丢弃提交、交互式 rebase 计划（pick / reword / squash / fixup / drop / edit）、逐行 blame 和紧跟重命名历史的文件日志。
+- **同步**：fetch、pull、push、sync、Update Project；更新策略可选 merge 或 rebase；merge/rebase 过程可 Continue / Skip / Abort。
+- **工作台**：命令面板（Find Action）、可编辑快捷键、命令输出记录、补全输入、提交前/后 hook、自定义动作（`name = command`）。
+- **外观**：内置 12 套明暗配色，也可自定义六种界面颜色；支持背景图与透明度、界面字号和编辑器/差异开关。导航栏使用原创多色图标，变更与提交文件列表带 11 类彩色文件类型标识。界面与内置说明文字完整支持 10 种语言，仅 `git` 自身的输出沿用其本地化结果。
 
-**日志（Git 工具窗口）**
-- 彩色提交图、分支与标签标注、HEAD 标记、当前分支与非当前分支的明暗区分。
-- 按消息、`user:`、`branch:`、`path:`/`file:`、`after:`/`since:`、`before:`/`until:`、哈希前缀筛选；全部/当前分支切换；滚动到底自动加载更多。
-- 多选提交并比较版本；编辑提交说明、丢弃提交、从所选提交交互式变基（Pick/Reword/Squash/Fixup/Drop）。
-- 右侧详情：作者、日期、父提交、分支与标签、改动文件；底部差异预览。
-- 右键菜单：Show Diff、Checkout Revision、New Branch、New Tag、Cherry-Pick（可选不自动提交）、Revert（可选不自动提交）、Undo Commit、Create Patch、在托管服务上打开提交。
-- 文件的 Show History 与 Annotate（Blame）。
+### 界面截图
 
-**分支**
-- 分支弹窗：Local / Remote / Tags，按名称过滤，远程分支按远程名分组，显示领先/落后计数，可收藏分支；Set Upstream、Checkout with Rebase、Merge Options。
-- 新建、切换、重命名、删除分支，合并、合并选项（no-ff / squash / no-commit / 自定义消息）、变基到指定分支。
+![变更与行内 Blame](docs/screenshots/v0.3.0/inline-blame.png)
 
-**冲突解决**
-- 合并、变基、cherry-pick、revert 中断时，提交窗口顶部出现横幅（Continue / Skip / Abort）；推送被拒绝时可一键“更新并推送”。
-- 冲突对话框：对选中文件选择 Merge…、Accept Yours、Accept Theirs、Accept Both。
-- 三路合并编辑器：Yours / Base / Theirs 并排，逐个冲突选择一侧，支持自动解决、外部合并工具、手工编辑合并结果，Apply 写回并暂存。
-- 冲突全部解决后即可提交完成操作，提交说明自动带入 Git 生成的合并说明。
+![彩色文件图标](docs/screenshots/v0.3.0/file-icons.png)
 
-**其他**
-- 多仓库会话：同一窗口打开/切换多个仓库，可一键对所有仓库 Fetch / Update / Push。
-- 贮藏（Stashes）：View、Apply、Pop、New Branch、Drop、Clear All，可仅贮藏选中文件。
-- 标签：新建、删除、推送、抓取。
-- 远程：添加、修改地址、删除、抓取。
-- 子模块：查看、更新、同步、添加、初始化、取消初始化、移除、更新到最新。
-- 工作树（Worktree）：列表、新建、删除、剪除、锁定/解锁、移动、修复。
-- 最近检出（Reflog）快速切换、初始化仓库、Git 身份配置、查找操作（Ctrl+Shift+A）。
-- Pull Request：创建/列表/详情/Checkout/评论（`gh` 或 `glab`），Open Commit on host。
-- 注解（Annotate/Blame）：可指定分支/标签/提交作为起点。
-- 控制台：记录执行的每条 git 命令与输出。
-- 更新项目（Pull）：Merge 或 Rebase 策略可在设置里选择。
-- 通知与 Git 错误详情。
-- 深色 / 浅色 / 跟随系统主题，简体中文 / 英文界面，可随时切换。
-- 克隆仓库、最近仓库、欢迎页。
+### 运行
 
-### 快捷键
+前置条件：
 
-| 快捷键 | 操作 |
-| --- | --- |
-| `Ctrl+K` | 打开提交窗口，光标进入提交说明 |
-| `Ctrl+Enter` | 提交（在提交窗口内） |
-| `Ctrl+Shift+K` | 推送 |
-| `Ctrl+T` | 更新项目 |
-| `Ctrl+Alt+Z` | 回滚 |
-| `Ctrl+D` | 显示差异 |
-| `Alt+0` / `Alt+9` | 提交窗口 / Git 日志 |
-| `` Alt+` `` | Git 操作弹窗 |
-| `Ctrl+Shift+A` | 查找操作 |
-| `Ctrl+Alt+Y` / `F5` | 刷新 |
-| `Esc` | 关闭弹窗 |
+- Git 在 `PATH` 中（也可在 Settings → Git 指定可执行文件）。
+- Rust **nightly** 工具链（GPUI 0.3 的依赖需要 nightly）与 Cargo。
+- Windows 需要 MSVC Build Tools；Linux 需要 X11/Wayland 与字体开发包（见 [.github/workflows/ci.yml](.github/workflows/ci.yml)）。
 
-### 构建与运行
+CI 的构建矩阵用原生 runner 覆盖六个目标：Windows x64/ARM64、macOS Intel/Apple Silicon、Linux x64/ARM64。
 
-需要 Rust 工具链（`cargo`）和可用的 `git` 命令。
-
-```sh
-cargo build --release
-# 可执行文件在 target/release/gitloom
+```powershell
+git clone https://github.com/yiqiui/gitloom.git
+cd gitloom
+cargo +nightly run -p gitloom --release
 ```
 
-也可以直接 `cargo run --release`。首次启动可在欢迎页打开或克隆仓库；之后会自动打开最近的仓库。
+也可以先构建再运行：
 
-设置保存在用户目录下的 `.gitloom/settings.toml`（主题、语言、git 路径、更新策略、最近仓库等）。
+```powershell
+cargo +nightly build -p gitloom --release
+.\target\release\gitloom.exe
+```
 
-### 平台与性能
+首次启动从欢迎页打开仓库、克隆仓库或选择最近仓库。设置 `GITLOOM_REPOS=<仓库路径>` 可直接打开指定仓库并监听它的 `.git/index`。
 
-目标平台：
+设置保存在 `~/.gitloom/settings.toml`（Windows 为 `%USERPROFILE%\.gitloom\settings.toml`）。损坏的设置文件会被移到同目录的 `.toml.bak` 后使用默认值。
 
-| 平台 | 架构 | 状态 |
-| --- | --- | --- |
-| Windows | x64 / arm64 | 本机实测通过（x64）；arm64 交叉编译检查通过 |
-| macOS | Intel / Apple Silicon | 代码已适配系统主题/字体，交叉编译检查通过（无 mac 机器实测） |
-| Linux | x64 / arm64 | 代码已适配系统主题/字体，交叉编译检查通过（无 Linux 机器实测） |
+### 默认快捷键
 
-六个目标均已通过 `cargo check --workspace --target <triple>`；CI workflow（`.github/workflows/ci.yml`）覆盖六目标检查与主机目标测试。
+快捷键可以在 Settings → Keymap 中修改（修改对后续按键立即生效，冲突时拒绝保存）。
 
-Windows x64 release 实测（demo 仓库，空闲 10s）：工作集约 103 MB，私有内存约 49 MB，空闲 CPU 0%，release 可执行文件约 5.1 MB。界面采用事件驱动刷新（后台任务完成唤醒 + 文件监听），空闲时不做固定轮询。
+| 快捷键 | 动作 |
+| --- | --- |
+| `Ctrl+K` | 打开 Commit 页 |
+| `Ctrl+Enter` | 提交 |
+| `Ctrl+Shift+Enter` | 提交并推送 |
+| `Ctrl+Shift+K` | 推送 |
+| `Ctrl+P` | 拉取 |
+| `Ctrl+F` | Fetch |
+| `Ctrl+T` | Update Project（按更新策略 merge/rebase） |
+| `Ctrl+Alt+Y` | 刷新 |
+| `Ctrl+D` | 打开选中项（或第一个变更）的 diff |
+| `Ctrl+Shift+A` | Find Action |
+| `Alt+\`` | 打开 Git 菜单 |
+| `Ctrl+Alt+Z` | 丢弃选中的更改 |
 
 ### 项目结构
 
-```
-core/   gitloom-core：git 命令封装、输出解析、diff 布局、日志图形、设置、中英文案
-app/    gitloom：egui 界面（app/src/ui 下每个工具窗口一个文件）
-assets/ Logo
-docs/   设计文档与截图
-```
-
-中英文案表直接维护在 `core/src/i18n.rs`（纯 Rust 静态表），修改界面文字后编辑该表并运行 `cargo test -p gitloom-core i18n` 校验覆盖率与占位符一致性。
-
-`gitloom-core` 不依赖界面，可以单独使用。想看它对某个仓库的解析结果：
-
-```sh
-cargo run -p gitloom-core --example status -- /path/to/repo
+```text
+core/       gitloom-core：模型、Git CLI 服务、图布局、diff/highlight、设置与多语言
+app/        gitloom：GPUI 桌面程序（main / state / app_view / settings_ui / icon_art）
+assets/     应用与 README 图标
+docs/       设计文档与历史资料
+.github/    CI 与发布工作流
 ```
 
-测试：
+架构边界：`gitloom-core` 不依赖任何 GUI 库；`app` 只负责 GPUI 渲染、窗口状态和把用户动作派发给 core。
 
-```sh
-cargo test --workspace
+### 开发与验证
+
+```powershell
+# 编译检查（App 需要 nightly）
+cargo +nightly check -p gitloom --offline
+
+# core 单元测试
+cargo +nightly test -p gitloom-core --lib --offline
+
+# 真实 Git 端到端测试（需要本机可用的 git；Windows 上建议单独运行以免并发句柄干扰）
+cargo +nightly test -p gitloom-core --test repo -- --test-threads=1
 ```
 
-跨平台检查（需已安装对应 target）：
+界面重做的验收记录见 [docs/plans/ui-redesign-and-scan-fixes.md](docs/plans/ui-redesign-and-scan-fixes.md)，本轮图标、行内 blame、review 和跨平台工作的记录见 [docs/plans/product-polish-v3.md](docs/plans/product-polish-v3.md)。
 
-```sh
-cargo check --workspace --target x86_64-pc-windows-msvc
-cargo check --workspace --target aarch64-pc-windows-msvc
-cargo check --workspace --target x86_64-apple-darwin
-cargo check --workspace --target aarch64-apple-darwin
-cargo check --workspace --target x86_64-unknown-linux-gnu
-cargo check --workspace --target aarch64-unknown-linux-gnu
-```
+### 其他说明
 
-### 开发辅助
-
-运行时可设置以下环境变量，用来导出应用自身窗口的画面或自动执行一串操作（便于写文档和回归检查）：
-
-| 变量 | 作用 |
-| --- | --- |
-| `GITLOOM_SHOT=<png 路径>` | 界面加载完成后把窗口画面写到该文件 |
-| `GITLOOM_EXIT=1` | 写完画面后退出 |
-| `GITLOOM_TAB=commit\|log\|console\|worktree` | 启动后显示的工具窗口 |
-| `GITLOOM_POPUP=branches,settings,push,…` | 加载后自动打开的弹窗或对话框，逗号分隔 |
-| `GITLOOM_LANG=en\|zh`、`GITLOOM_THEME=dark\|light` | 界面语言与主题 |
-| `GITLOOM_DELAY=<秒>` | 多少秒后截图 |
-| `GITLOOM_NO_REPO=1` | 启动时不打开仓库（显示欢迎页） |
-| `GITLOOM_DO=stageall,commit:<说明>,fetch,push,…` | 加载后依次执行的操作 |
-| `GITLOOM_DOCK=left\|bottom` | 工具窗口停靠位置（用于布局回归） |
-| `GITLOOM_FLOAT=1` | 工具窗口以浮动窗口启动（用于布局回归） |
-
-### 路线图
-
-- 逐行级冲突编辑与 PR 详情/review
-- Commit checks / Reanalyze 面板
-
-### 致谢
-
-设计与交互参考了 IntelliJ IDEA 的 Git 集成，以及 NightGit、gitcraft、facett-git 和 [rebased](https://github.com/DetachHead/rebased) 等项目。
-
-IntelliJ IDEA 是 JetBrains s.r.o. 的商标。GitLoom 是独立项目，与 JetBrains 没有关联。
-
-### 许可证
-
-[Apache-2.0](LICENSE)
+- Pull requests 页面只展示可读取的列表，不创建或编辑 PR。
+- 应用不内置 Git 实现；仓库认证、SSH 和代理行为沿用本机 `git` 的配置。
 
 ---
 
 ## English
 
-### About
+### What it is
 
-GitLoom is a standalone desktop Git client written in Rust with egui. It brings the Git workflow of IntelliJ IDEA's VCS tool windows outside the IDE: the same tool windows, the same groups and wording, the same shortcuts, the same "select, then commit" flow.
+GitLoom is a standalone desktop Git client. Its workspace borrows the tool-window layout, dense object lists and detail panes of **IntelliJ IDEA's New UI**, while the quiet hierarchy and keyboard-first feel follow **Zed**.
 
-Every Git operation runs `git` on a background thread, so the interface stays responsive on large repositories.
+The interface is built with Rust, GPUI 0.3 and gpui-kit 1.1. All Git work lives in the `gitloom-core` crate, which drives the local `git` CLI on background threads. The repository ships both the `gitloom` desktop application and the reusable `gitloom-core` crate.
+
+### Download
+
+Current version: **0.3.0** — [GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest).
+
+| Platform | Architecture | Package |
+| --- | --- | --- |
+| Windows | x64 | `gitloom-windows-x64.zip` |
+| Windows | ARM64 | `gitloom-windows-arm64.zip` |
+| macOS | Intel | `gitloom-macos-x64.tar.gz` |
+| macOS | Apple Silicon | `gitloom-macos-arm64.tar.gz` |
+| Linux | x64 | `gitloom-linux-x64.tar.gz` |
+| Linux | ARM64 | `gitloom-linux-arm64.tar.gz` |
+
+Every archive has a matching `.sha256` checksum. Unzip and run `gitloom.exe` on Windows; on
+macOS and Linux extract the archive, then run `chmod +x gitloom && ./gitloom`. Release
+binaries are not code-signed or notarized, so the OS may warn about an unknown publisher.
+See [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md) for the bilingual release notes.
 
 ### Features
 
-- **Commit tool window**: groups as in IDEA (Merge Conflicts / Staged / Changes / Unversioned Files, with an optional Staging Area view), checkboxes, status colors, diff preview (side-by-side or unified, inline highlighting, whitespace options), changelist filtering and moves, commit message history with a 72-column ruler, amend, sign-off, author override, GPG/SSH signing, rollback, stage/unstage, undo commit, create/apply patch, shelve/unshelve, ignore to `.gitignore` or `.git/info/exclude`, commit and push.
-- **Push dialog**: commits per branch, "New branch" for new remotes, push tags, a warning and a force option when a branch is behind its remote (extra warning for main/master).
-- **Git log**: colored graph, branch and tag labels, filters (`user:`, `branch:`, `path:`/`file:`, `after:`/`since:`, `before:`/`until:`, hash prefixes), compare two commits, edit commit message, drop commit, interactive rebase from here (Pick/Reword/Squash/Fixup/Drop), details pane, diff preview along the bottom, cherry-pick/revert (with no-commit option), create patch, open commit on the hosting service, file history and annotate.
-- **Branches popup**: local, remote and tags, name filter, remote groups, favorites, ahead/behind counts, create, rename, delete, merge, merge options (no-ff / squash / no-commit / custom message), rebase.
-- **Conflict resolution**: in-progress banner (Continue / Skip / Abort), "Update and Push" after a rejected push, conflicts dialog (Merge…, Accept Yours, Accept Theirs), a three-way merge editor with base, auto-resolve, external merge tool, manual merged-text editing, and a prefilled merge message for finishing the operation.
-- **More**: multiple repositories in one window (Fetch/Update/Push All), stashes, tags, remotes, submodules, worktrees, recent checkouts (reflog), initialize repository, Git identity, Find Action (Ctrl+Shift+A), create pull request via `gh`/`glab` or browser compare page, console, notifications with Git's own error text.
-- Dark, light and system themes; English and 简体中文, switchable at any time.
+- **Changes and commits** — stage/unstage one file or everything, discard, unified or side-by-side diff with syntax highlighting and large-diff protection; select a diff line to see inline blame (author, time and commit summary); commit or amend, commit and push, sign-off, GPG signing, changelists, and ours/theirs/both conflict resolution.
+- **History and refs** — commit log with filtering; create, check out, merge, rebase onto, delete and favorite branches; tags; stashes (apply/pop/drop); worktrees; remotes; submodules; and a read-only Pull requests list.
+- **Rewrite and trace** — cherry-pick, revert, reword and drop commits; an interactive rebase plan (pick / reword / squash / fixup / drop / edit); line-by-line blame; and a file history that follows renames.
+- **Synchronization** — fetch, pull, push, sync and Update Project, with a merge/rebase update policy and Continue / Skip / Abort controls during in-progress merges and rebases.
+- **Workbench** — Find Action, editable keymap, command output console, completion inputs, pre/post-commit hooks and custom actions written as `name = command`.
+- **Appearance** — 12 built-in light and dark palettes plus six editable color roles, background image with transparency, UI font size and diff toggles. The navigation rail uses original multi-color icons, and changed/commit file lists carry 11 colored file-type glyphs. The interface and all built-in copy are translated into 10 languages; only output produced by `git` itself follows Git's locale.
 
-### Shortcuts
+### Screenshots
 
-`Ctrl+K` commit window · `Ctrl+Enter` commit · `Ctrl+Shift+K` push · `Ctrl+T` update project · `Ctrl+Alt+Z` rollback · `Ctrl+D` show diff · `Alt+0` / `Alt+9` commit / log tool window · `` Alt+` `` Git operations popup · `Ctrl+Shift+A` find action · `Ctrl+Alt+Y` / `F5` refresh · `Esc` close popup
+![Changes and inline blame](docs/screenshots/v0.3.0/inline-blame.png)
 
-### Build and run
+![Colored file type icons](docs/screenshots/v0.3.0/file-icons.png)
 
-You need a Rust toolchain and `git` on the `PATH`.
+### Run
 
-```sh
-cargo build --release
-# the executable is target/release/gitloom
+You need Git on `PATH` (or set its executable in Settings → Git), a **nightly** Rust toolchain with Cargo (GPUI 0.3 depends on nightly), and the usual platform build tooling: MSVC Build Tools on Windows, and X11/Wayland and font development packages on Linux (see [.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
+The CI matrix covers six targets on native runners: Windows x64/ARM64, macOS Intel/Apple Silicon and Linux x64/ARM64.
+
+```powershell
+git clone https://github.com/yiqiui/gitloom.git
+cd gitloom
+cargo +nightly run -p gitloom --release
 ```
 
-Settings live in `.gitloom/settings.toml` under your user profile.
+On first launch, open or clone a repository from the welcome page. Set `GITLOOM_REPOS=<repository path>` to open that repository at startup and watch its `.git/index`.
 
-### Platforms and performance
+Settings are stored at `~/.gitloom/settings.toml` (`%USERPROFILE%\.gitloom\settings.toml` on Windows). A corrupt file is moved aside as `settings.toml.bak` and defaults are used.
 
-Targets: Windows x64/arm64, macOS Intel/Apple Silicon, Linux x64/arm64. All six targets pass `cargo check --workspace --target <triple>` (cross-checked on Windows); CI is configured in `.github/workflows/ci.yml`. Only Windows x64 has been runtime-verified on a real machine.
+### Default shortcuts
 
-Windows x64 release (demo repo, idle 10s): ~103 MB working set, ~49 MB private memory, 0% idle CPU, ~5.1 MB release binary. The UI is event-driven (wakeup on background task completion + file watching), with no fixed polling while idle.
+The keymap is editable under Settings → Keymap; conflicting bindings are rejected, and accepted changes take effect immediately.
 
-### Project layout
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+K` | Open the Commit tab |
+| `Ctrl+Enter` | Commit |
+| `Ctrl+Shift+Enter` | Commit and push |
+| `Ctrl+Shift+K` | Push |
+| `Ctrl+P` | Pull |
+| `Ctrl+F` | Fetch |
+| `Ctrl+T` | Update Project (merge/rebase per update policy) |
+| `Ctrl+Alt+Y` | Refresh |
+| `Ctrl+D` | Open the diff for the selection (or the first change) |
+| `Ctrl+Shift+A` | Find Action |
+| `Alt+\`` | Open the Git menu |
+| `Ctrl+Alt+Z` | Discard the selected change |
 
+### Repository layout
+
+```text
+core/       gitloom-core: models, Git CLI service, graph layout, diff/highlight, settings, i18n
+app/        gitloom: GPUI desktop app (main / state / app_view / settings_ui / icon_art)
+assets/     Application and README artwork
+docs/       Design notes and historical material
+.github/    CI and release workflows
 ```
-core/   gitloom-core: git CLI wrapper, output parsers, diff layout, log graph, settings, i18n
-app/    gitloom: the egui interface (one file per tool window under app/src/ui)
-assets/ Logo
-docs/   design notes and screenshots
+
+`gitloom-core` never depends on a GUI library; `app` owns GPUI rendering, window state and dispatching user actions into the core.
+
+### Development checks
+
+```powershell
+cargo +nightly check -p gitloom --offline
+cargo +nightly test -p gitloom-core --lib --offline
+cargo +nightly test -p gitloom-core --test repo -- --test-threads=1
 ```
 
-```sh
-cargo test --workspace
-cargo run -p gitloom-core --example status -- /path/to/repo
-```
+The repo integration suite drives a real `git` executable and benefits from serial execution on Windows to avoid transient file-handle contention. UI-redesign acceptance notes are in [docs/plans/ui-redesign-and-scan-fixes.md](docs/plans/ui-redesign-and-scan-fixes.md); this round's icons, inline blame, review and cross-platform work are recorded in [docs/plans/product-polish-v3.md](docs/plans/product-polish-v3.md).
 
-For screenshots and scripted runs the app reads a few environment variables (`GITLOOM_SHOT`, `GITLOOM_TAB`, `GITLOOM_POPUP`, `GITLOOM_LANG`, `GITLOOM_THEME`, `GITLOOM_DELAY`, `GITLOOM_NO_REPO`, `GITLOOM_DO`); see the table in the Chinese section above.
+### Other notes
 
-### Roadmap
+- The Pull requests page only lists what it can read; it does not create or edit PRs.
+- GitLoom embeds no Git implementation. Authentication, SSH and proxy behavior come from the local `git` configuration.
 
-GitHub / GitLab pull request integration · interactive rebase todo editor · line-level editing in conflicted files · free docking of tool windows · submodule management.
+---
 
-### License
+## License
 
-[Apache-2.0](LICENSE)
-
-IntelliJ IDEA is a trademark of JetBrains s.r.o. GitLoom is an independent project and is not affiliated with JetBrains.
+Apache-2.0. See [LICENSE](LICENSE).

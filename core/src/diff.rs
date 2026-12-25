@@ -152,7 +152,8 @@ pub fn parse_unified(input: &str, spec: &DiffSpec) -> FileDiff {
     fd
 }
 
-const MAX_DIFF_BYTES: usize = 8 * 1024 * 1024;
+/// Refuse to materialize a single file diff larger than this.
+pub const MAX_DIFF_BYTES: usize = 8 * 1024 * 1024;
 
 /// Builds an "all lines added" diff for a file with no git side, e.g. an unversioned file.
 pub fn from_bytes(bytes: &[u8], spec: &DiffSpec) -> FileDiff {

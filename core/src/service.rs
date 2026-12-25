@@ -16,6 +16,58 @@ macro_rules! args {
 /// Hash of git's empty tree, used to diff the root commit.
 pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
+/// A command that opens and closes an editor without changing anything.
+///
+/// Git invokes an editor whenever it needs a commit message (`commit
+/// --amend`, `rebase --continue`, …). GitLoom always supplies the message
+/// itself, so the editor only has to leave the file untouched.
+///
+/// The editor is a tiny script in a scratch directory: a PowerShell script on
+/// Windows (the native command interpreter is always present and does not
+/// depend on the MSYS tools that ship with Git), a shell script elsewhere.
+fn noop_editor() -> &'static str {
+    static EDITOR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    EDITOR.get_or_init(|| {
+        if let Some(dir) = crate::scratch::stable_dir("gitloom-editor") {
+            #[cfg(windows)]
+            let (file, body) = (dir.join("noop.ps1"), "exit 0\r\n");
+            #[cfg(not(windows))]
+            let (file, body) = (dir.join("noop.sh"), "#!/bin/sh\nexit 0\n");
+            if std::fs::write(&file, body).is_ok() {
+                #[cfg(not(windows))]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(
+                        &file,
+                        std::fs::Permissions::from_mode(0o755),
+                    );
+                }
+                let path = file.to_string_lossy().into_owned();
+                #[cfg(windows)]
+                {
+                    // Git for Windows passes GIT_EDITOR through its bundled
+                    // POSIX shell. An unquoted Windows path therefore loses
+                    // every backslash (`D:\repo` becomes `D:repo`). Single
+                    // quotes keep the whole path literal; an apostrophe is
+                    // escaped for the shell only when it actually occurs.
+                    let path = path.replace('\'', "'\\''");
+                    return format!(
+                        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '{path}'"
+                    );
+                }
+                #[cfg(not(windows))]
+                return quote_posix_shell(&path);
+            }
+        }
+        // Fall back to the platform shell; both keep the message unchanged.
+        if cfg!(windows) {
+            "cmd /C exit 0".to_string()
+        } else {
+            "true".to_string()
+        }
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct GitCliService {
     pub git: String,
@@ -23,6 +75,10 @@ pub struct GitCliService {
     pub credential_prompt: bool,
     pub proxy: Option<String>,
     pub ssh_key: Option<String>,
+    /// Scratch directory of the interactive rebase that is waiting for a
+    /// conflict resolution. It must survive until `--continue` so Git uses the
+    /// prepared message editor for the remaining reword/squash steps.
+    rebase_editor: std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -253,7 +309,13 @@ pub trait RepoService: Send + Sync {
 
 impl GitCliService {
     pub fn new(git: impl Into<String>) -> Self {
-        GitCliService { git: git.into(), credential_prompt: false, proxy: None, ssh_key: None }
+        GitCliService {
+            git: git.into(),
+            credential_prompt: false,
+            proxy: None,
+            ssh_key: None,
+            rebase_editor: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        }
     }
 
     pub fn with_credential_prompt(mut self, enabled: bool) -> Self {
@@ -271,18 +333,39 @@ impl GitCliService {
         self
     }
 
+    fn take_rebase_editor(&self) -> Option<PathBuf> {
+        self.rebase_editor
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    /// Drops the prepared editor once Git has left the rebase state. Keeping
+    /// it alive while `rebase-merge`/`rebase-apply` exists is what lets a
+    /// conflict resolution continue with the planned messages.
+    fn finish_rebase_editor_if_done(&self, repo: &Repo) {
+        let in_progress = repo.git_dir.join("rebase-merge").exists()
+            || repo.git_dir.join("rebase-apply").exists();
+        if !in_progress {
+            if let Some(dir) = self.take_rebase_editor() {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
+
     fn raw(&self, dir: &Path, args: &[String]) -> Result<Raw> {
         self.raw_with_env(dir, args, &[])
     }
 
-    /// Runs git with extra environment variables (editors for interactive rebase, for one).
-    fn raw_with_env(&self, dir: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Raw> {
+    /// Build a git command with the app's configured environment. Callers that
+    /// need bounded output can use the same setup without duplicating it.
+    fn configured_command(&self, dir: &Path, args: &[String], envs: &[(&str, &str)]) -> Command {
         let mut cmd = Command::new(&self.git);
         cmd.args(["--literal-pathspecs", "-c", "core.quotepath=false"])
             .args(args)
             .current_dir(dir)
             .stdin(Stdio::null())
-            .env("GIT_EDITOR", "true")
+            .env("GIT_EDITOR", noop_editor())
             .env("GIT_OPTIONAL_LOCKS", "0");
         if !self.credential_prompt {
             cmd.env("GIT_TERMINAL_PROMPT", "0");
@@ -305,6 +388,12 @@ impl GitCliService {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000);
         }
+        cmd
+    }
+
+    /// Runs git with extra environment variables (editors for interactive rebase, for one).
+    fn raw_with_env(&self, dir: &Path, args: &[String], envs: &[(&str, &str)]) -> Result<Raw> {
+        let mut cmd = self.configured_command(dir, args, envs);
         let out = cmd
             .output()
             .map_err(|e| Error::Invalid(format!("Cannot start \"{}\": {}", self.git, e)))?;
@@ -313,6 +402,95 @@ impl GitCliService {
             stderr: out.stderr,
             code: out.status.code().unwrap_or(-1),
         })
+    }
+
+    fn ok_with_env(
+        &self,
+        dir: &Path,
+        args: &[String],
+        envs: &[(&str, &str)],
+    ) -> Result<CommandOutput> {
+        let r = self.raw_with_env(dir, args, envs)?;
+        let out = CommandOutput {
+            cmd: format!("{} - git {}", dir.display(), args.join(" ")),
+            stdout: decode(&r.stdout),
+            stderr: decode(&r.stderr),
+            code: r.code,
+        };
+        if out.code != 0 {
+            return Err(Error::Git {
+                args: args.join(" "),
+                code: out.code,
+                stderr: out.stderr,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Runs git while keeping at most `max_bytes` of stdout in memory. If the
+    /// limit is crossed the child is killed instead of reading a huge diff into
+    /// the UI process; stderr is drained on another thread so it cannot block.
+    fn raw_limited(&self, dir: &Path, args: &[String], max_bytes: usize) -> Result<(Raw, bool)> {
+        use std::io::Read;
+
+        let mut child = self
+            .configured_command(dir, args, &[])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| Error::Invalid(format!("Cannot start \"{}\": {}", self.git, e)))?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Error::Invalid("Cannot read Git output".into()))?;
+        let stderr_thread = child.stderr.take().map(|mut err| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = err.read_to_end(&mut buf);
+                buf
+            })
+        });
+
+        let mut out = Vec::new();
+        let mut exceeded = false;
+        let mut chunk = [0u8; 64 * 1024];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if out.len().saturating_add(n) > max_bytes {
+                        exceeded = true;
+                        break;
+                    }
+                    out.extend_from_slice(&chunk[..n]);
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(Error::Invalid(format!(
+                        "Cannot read \"{}\" output: {}",
+                        self.git, e
+                    )));
+                }
+            }
+        }
+        if exceeded {
+            let _ = child.kill();
+        }
+        let status = child
+            .wait()
+            .map_err(|e| Error::Invalid(format!("Cannot wait for \"{}\": {}", self.git, e)))?;
+        let stderr = stderr_thread
+            .and_then(|thread| thread.join().ok())
+            .unwrap_or_default();
+        Ok((
+            Raw {
+                stdout: out,
+                stderr,
+                code: status.code().unwrap_or(-1),
+            },
+            exceeded,
+        ))
     }
 
     /// Runs an arbitrary user-configured script/command in the repository directory.
@@ -960,7 +1138,30 @@ impl GitCliService {
             (InProgress::Revert, Progress::Skip) => ("revert", "--skip"),
             (InProgress::Revert, Progress::Abort) => ("revert", "--abort"),
         };
-        self.ok(&repo.root, &args![cmd, flag])
+        let is_rebase = matches!(kind, InProgress::Rebase);
+        let pending_editor = if is_rebase && matches!(action, Progress::Continue | Progress::Skip) {
+            self.rebase_editor.lock().ok().and_then(|slot| slot.clone())
+        } else {
+            None
+        };
+        let result = if let Some(dir) = pending_editor {
+            // A rebase stopped at a conflict still has reword/squash steps in
+            // its todo. Continuing must use the editor script prepared by
+            // `rebase_todo` instead of the no-op editor.
+            let script = dir.join("editor.sh");
+            if script.is_file() {
+                let editor = format!("sh {}", sh_path(&script));
+                self.ok_with_env(&repo.root, &args![cmd, flag], &[("GIT_EDITOR", &editor)])
+            } else {
+                self.ok(&repo.root, &args![cmd, flag])
+            }
+        } else {
+            self.ok(&repo.root, &args![cmd, flag])
+        };
+        if is_rebase {
+            self.finish_rebase_editor_if_done(repo);
+        }
+        result
     }
 
     /// Takes one side of a conflicted file and marks it resolved.
@@ -1296,7 +1497,18 @@ impl RepoService for GitCliService {
         match &req.spec {
             DiffSpec::None => return Err(Error::Invalid("Empty diff request".into())),
             DiffSpec::Untracked { path } => {
-                return Ok(diff::from_bytes(&fs::read(root.join(path))?, &req.spec))
+                let full = root.join(path);
+                let meta = fs::metadata(&full)?;
+                if meta.is_file() && meta.len() > diff::MAX_DIFF_BYTES as u64 {
+                    return Ok(diff::FileDiff {
+                        spec: req.spec.clone(),
+                        path: path.clone(),
+                        status: 'A',
+                        too_large: true,
+                        ..diff::FileDiff::default()
+                    });
+                }
+                return Ok(diff::from_bytes(&fs::read(full)?, &req.spec));
             }
             DiffSpec::Work { path, staged } => {
                 if *staged {
@@ -1323,7 +1535,27 @@ impl RepoService for GitCliService {
                 a.push(path.clone());
             }
         }
-        Ok(diff::parse_unified(&self.out(root, &a)?, &req.spec))
+        let (raw, exceeded) = self.raw_limited(root, &a, diff::MAX_DIFF_BYTES)?;
+        if exceeded {
+            return Ok(diff::FileDiff {
+                spec: req.spec.clone(),
+                path: req.spec.path().to_string(),
+                status: req.spec.status(),
+                too_large: true,
+                ..diff::FileDiff::default()
+            });
+        }
+        if raw.code != 0 {
+            return Err(Error::Git {
+                args: a.join(" "),
+                code: raw.code,
+                stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
+            });
+        }
+        Ok(diff::parse_unified(
+            &decode(&raw.stdout),
+            &req.spec,
+        ))
     }
 
     fn diff_names(&self, repo: &Repo, a: &str, b: &str) -> Result<Vec<FileChange>> {
@@ -1361,14 +1593,26 @@ impl RepoService for GitCliService {
             DiffSpec::Untracked { path } => {
                 // `/dev/null` is not a real path on Windows; use a platform-neutral
                 // empty temp file so the external diff works on all six targets.
-                let empty = std::env::temp_dir().join(format!(
-                    "gitloom-empty-{}-{}.tmp",
-                    std::process::id(),
-                    path.chars()
-                        .filter(|c| c.is_ascii_alphanumeric())
-                        .take(16)
-                        .collect::<String>()
-                ));
+                let empty = crate::scratch::scratch_file(
+                    "gitloom-empty",
+                    &format!(
+                        "{}.tmp",
+                        path.chars()
+                            .filter(|c| c.is_ascii_alphanumeric())
+                            .take(16)
+                            .collect::<String>()
+                    ),
+                )
+                .map(|(_, file)| file)
+                .unwrap_or_else(|_| {
+                    std::env::temp_dir().join(format!(
+                        "gitloom-empty-{}.tmp",
+                        path.chars()
+                            .filter(|c| c.is_ascii_alphanumeric())
+                            .take(16)
+                            .collect::<String>()
+                    ))
+                });
                 let _ = std::fs::write(&empty, b"");
                 a.push("--no-index".into());
                 a.push(empty.display().to_string());
@@ -1397,9 +1641,21 @@ impl RepoService for GitCliService {
 
     fn history(&self, repo: &Repo, path: &str) -> Result<Vec<HistoryEntry>> {
         let fmt = format!("--format={}%x02", parser::LOG_FORMAT);
+        // The history view renders at most 200 entries; reading every renamable
+        // commit's name-status for a large repository would waste memory and
+        // latency for rows the UI immediately discards.
         parser::parse_history(&self.out(
             &repo.root,
-            &args!["log", "-z", "--follow", "--name-status", fmt, "--", path],
+            &args![
+                "log",
+                "-z",
+                "--follow",
+                "--name-status",
+                "--max-count=200",
+                fmt,
+                "--",
+                path
+            ],
         )?)
     }
 
@@ -1442,15 +1698,7 @@ impl RepoService for GitCliService {
                 "Binary files cannot be merged as text. Choose Yours or Theirs instead.".into(),
             ));
         }
-        let dir = std::env::temp_dir().join(format!(
-            "gitloom-merge-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        fs::create_dir_all(&dir)?;
+        let dir = crate::scratch::scratch_dir("gitloom-merge")?;
         let _ = fs::write(dir.join("ours"), &tw.ours);
         let _ = fs::write(dir.join("base"), tw.base.as_deref().unwrap_or(&[]));
         let _ = fs::write(dir.join("theirs"), &tw.theirs);
@@ -1607,6 +1855,14 @@ fn sh_path(p: &Path) -> String {
     format!("\"{}\"", s.replace('"', "\\\""))
 }
 
+/// Quote an arbitrary literal for a POSIX shell. Unlike Git's own
+/// `core.quotePath` this is used for GIT_EDITOR values, which Git passes to
+/// `/bin/sh -c`; paths under macOS's `Application Support` contain spaces.
+#[cfg_attr(windows, allow(dead_code))]
+fn quote_posix_shell(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 impl GitCliService {
     pub fn merge_with(&self, repo: &Repo, branch: &str, o: &MergeOptions) -> Result<CommandOutput> {
         let mut a = args!["merge"];
@@ -1725,17 +1981,8 @@ impl GitCliService {
         if steps.is_empty() {
             return Err(Error::Invalid("Nothing to rebase".into()));
         }
-        let dir = std::env::temp_dir().join(format!(
-            "gitloom-rebase-{}-{:x}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        fs::create_dir_all(&dir)?;
+        let dir = crate::scratch::scratch_dir("gitloom-rebase")?;
         let mut todo = String::new();
-        let mut editors = 0;
         for s in steps {
             match s.action {
                 RebaseAction::Break => todo.push_str("break\n"),
@@ -1744,25 +1991,36 @@ impl GitCliService {
                 _ => todo.push_str(&format!("{} {}\n", s.action.verb(), s.hash)),
             }
             if matches!(s.action, RebaseAction::Reword | RebaseAction::Squash) {
-                editors += 1;
                 if let Some(m) = s.message.as_deref().filter(|m| !m.trim().is_empty()) {
                     let text = if m.ends_with('\n') { m.to_string() } else { format!("{m}\n") };
-                    fs::write(dir.join(format!("msg-{editors}")), text)?;
+                    // Keyed by commit so an editor invocation for a conflicted
+                    // `pick` cannot consume the message intended for a later
+                    // reword/squash step.
+                    fs::write(dir.join(format!("msg-{}", s.hash)), text)?;
                 }
             }
         }
         fs::write(dir.join("todo"), &todo)?;
         let script = dir.join("editor.sh");
+        // Git's `done` file lives in this repository's rebase state, while
+        // the helper scripts live in the shared scratch directory. Pass the
+        // absolute path because the two are not necessarily siblings.
+        let done_file = sh_path(&repo.git_dir.join("rebase-merge").join("done"));
         fs::write(
             &script,
             format!(
                 "#!/bin/sh\n\
                  d={}\n\
-                 n=$(cat \"$d/count\" 2>/dev/null || echo 0)\n\
-                 n=$((n+1))\n\
-                 echo \"$n\" > \"$d/count\"\n\
-                 if [ -f \"$d/msg-$n\" ]; then cp \"$d/msg-$n\" \"$1\"; fi\n",
-                sh_path(&dir)
+                 done={}\n\
+                 target=\"$1\"\n\
+                 verb=\n\
+                 hash=\n\
+                 while read -r a b rest; do verb=$a; hash=$b; done < \"$done\"\n\
+                 case \"$verb\" in\n\
+                   reword|squash) if [ -f \"$d/msg-$hash\" ]; then cp \"$d/msg-$hash\" \"$target\"; fi ;;\n\
+                 esac\n",
+                sh_path(&dir),
+                done_file
             ),
         )?;
         let seq = format!("cp {}", sh_path(&dir.join("todo")));
@@ -1775,18 +2033,31 @@ impl GitCliService {
             Some(b) => a.push(b.to_string()),
             None => a.push("--root".into()),
         }
-        let r = self.raw_with_env(
+        // Remember the scripts before Git may stop at a conflict. A later
+        // `progress(Continue)` needs the same editor to apply the reword and
+        // squash messages that are still in the todo list.
+        if let Ok(mut slot) = self.rebase_editor.lock() {
+            *slot = Some(dir.clone());
+        }
+        let r = match self.raw_with_env(
             &repo.root,
             &a,
             &[("GIT_SEQUENCE_EDITOR", &seq), ("GIT_EDITOR", &ed)],
-        )?;
-        let _ = fs::remove_dir_all(&dir);
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                self.take_rebase_editor();
+                let _ = fs::remove_dir_all(&dir);
+                return Err(e);
+            }
+        };
         let out = CommandOutput {
             cmd: format!("git {}", a.join(" ")),
             stdout: decode(&r.stdout),
             stderr: decode(&r.stderr),
             code: r.code,
         };
+        self.finish_rebase_editor_if_done(repo);
         if out.code != 0 {
             return Err(Error::Git {
                 args: a.join(" "),
@@ -2182,5 +2453,14 @@ mod tests {
             assert!(same_path("D:\\Repo\\", "d:/repo"));
         }
         assert!(!same_path("D:/Repo", "D:/Other"));
+    }
+
+    #[test]
+    fn posix_shell_quoting_preserves_spaces_and_apostrophes() {
+        assert_eq!(
+            quote_posix_shell("/Users/me/Library/Application Support/gitloom-editor/noop.sh"),
+            "'/Users/me/Library/Application Support/gitloom-editor/noop.sh'"
+        );
+        assert_eq!(quote_posix_shell("/tmp/it's here"), "'/tmp/it'\\''s here'");
     }
 }
