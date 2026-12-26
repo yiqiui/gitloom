@@ -145,6 +145,8 @@ pub struct GitLoomState {
     pub submodules: Vec<Submodule>,
     pub pr_list: String,
     pub log_filter: String,
+    /// Search every local/remote branch and tag for History instead of only HEAD.
+    pub log_all_branches: bool,
     pub active_tab: Tab,
     pub selected_change: Option<ChangeEntry>,
     pub selected_commit: Option<Commit>,
@@ -257,6 +259,7 @@ impl GitLoomState {
             submodules: Vec::new(),
             pr_list: String::new(),
             log_filter: String::new(),
+            log_all_branches: true,
             active_tab: Tab::Commit,
             selected_change: None,
             selected_commit: None,
@@ -1104,7 +1107,13 @@ impl GitLoomState {
             });
         } else {
             let grep = self.log_filter.clone();
+            let revs = if self.log_all_branches {
+                LogQuery::ALL.iter().map(|r| r.to_string()).collect()
+            } else {
+                Vec::new()
+            };
             self.spawn("log", move |s, r| s.log(r, &LogQuery {
+                revs,
                 limit: 150,
                 grep: (!grep.trim().is_empty()).then_some(grep),
                 ..Default::default()
@@ -1305,6 +1314,11 @@ impl GitLoomState {
             return;
         }
         if key == "refresh" {
+            self.refresh();
+            return;
+        }
+        if key == "log_all_toggle" {
+            self.log_all_branches = !self.log_all_branches;
             self.refresh();
             return;
         }

@@ -4,6 +4,21 @@ All notable changes to GitLoom are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versioning rules in
 [VERSIONING.md](VERSIONING.md).
 
+## [0.3.1] - 2026-12-26
+
+### Added
+- **Commit graph in History**: the Log tab now draws the selected history as a
+  colored lane-and-node graph with merge connectors. Branch rails keep their
+  color from the first fork through the merge, and commit rows remain compact
+  with author and date information intact.
+- **History scope toggle**: an "All branches" chip in the History header switches
+  between all branches, remotes and tags (the default) and the current branch
+  only. The current-branch view is labelled HEAD and reloads immediately.
+
+### Fixed
+- Corrected the malformed "All branches" translations for Traditional Chinese,
+  Japanese, Korean, French, German, Russian, Spanish and Portuguese.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

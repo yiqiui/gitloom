@@ -4,6 +4,7 @@
 //! a quiet, low-chrome surface. This module owns layout and rendering only;
 //! every Git operation still goes through `state.action` / `GitLoomState`.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
@@ -991,6 +992,26 @@ fn render_workspace(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> 
             tools.push(action_btn("tab-fetch", "Fetch", "fetch", cx).into_any_element());
         }
         Tab::Log => {
+            let scope_label: SharedString = if app.state.log_all_branches {
+                tr("All branches").into()
+            } else {
+                "HEAD".into()
+            };
+            tools.push(
+                Button::new("tab-log-all-branches")
+                    .label(scope_label)
+                    .ghost()
+                    .h(px(26.))
+                    .px_2()
+                    .text_xs()
+                    .when(app.state.log_all_branches, |b| {
+                        b.bg(p.accent_soft)
+                            .border_1()
+                            .border_color(p.accent.opacity(0.35))
+                    })
+                    .on_click(cx.listener(|this, _, _, _| this.state.action("log_all_toggle")))
+                    .into_any_element(),
+            );
             tools.push(action_btn("tab-log-fetch", "Fetch", "fetch", cx).into_any_element());
             tools.push(action_btn("tab-log-sync", "Sync", "sync", cx).into_any_element());
             tools.push(action_btn("tab-log-search", "Search", "prompt:log_filter", cx).into_any_element());
@@ -1431,13 +1452,120 @@ fn change_row(c: &ChangeEntry, app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &P
 // History page
 // ---------------------------------------------------------------------------
 
+fn graph_lane_color(lane: usize) -> gpui_kit::gpui::Rgba {
+    let hex = gitloom_core::graph::LANE_COLORS[lane % gitloom_core::graph::LANE_COLORS.len()]
+        .trim_start_matches('#');
+    gpui_kit::gpui::rgb(u32::from_str_radix(hex, 16).unwrap_or(0x888888))
+}
+
+/// One row of the IDEA-style commit lane diagram. Vertical rails are shown for
+/// every live lane; parent lanes split out horizontally from the commit dot.
+fn render_commit_graph(
+    row: &gitloom_core::graph::GraphRow,
+    lanes: usize,
+    p: &Palette,
+) -> AnyElement {
+    const LANE_W: f32 = 14.;
+    const DOT_X: f32 = 7.;
+    // The row is 52px tall, but the two text lines only need 36px. Keep the
+    // graph in that 36px layout box and let its rails overflow into the row's
+    // 8px top/bottom padding, so the date line is not pushed out of the button.
+    const CONTENT_H: f32 = 36.;
+    const MID: f32 = CONTENT_H / 2.;
+    const PAD_Y: f32 = 8.;
+    let lanes = lanes.max(1);
+    let own = row.pos.min(lanes - 1);
+    let x = |lane: usize| DOT_X + lane as f32 * LANE_W;
+    let width = DOT_X * 2. + LANE_W * (lanes - 1) as f32;
+    let mut parts: Vec<AnyElement> = Vec::new();
+    for lane in 0..lanes {
+        let color = graph_lane_color(lane);
+        let xl = x(lane) - 1.;
+        if row.lanes_in.get(lane).is_some_and(Option::is_some) {
+            parts.push(
+                div()
+                    .absolute()
+                    .left(px(xl))
+                    .top(px(-PAD_Y))
+                    .w(px(2.))
+                    .h(px(MID + 1. + PAD_Y))
+                    .bg(color)
+                    .into_any_element(),
+            );
+        }
+        if row.lanes_out.get(lane).is_some_and(Option::is_some) {
+            parts.push(
+                div()
+                    .absolute()
+                    .left(px(xl))
+                    .top(px(MID))
+                    .w(px(2.))
+                    .h(px(CONTENT_H - MID + PAD_Y))
+                    .bg(color)
+                    .into_any_element(),
+            );
+        }
+    }
+    for &parent_lane in &row.parent_lanes {
+        if parent_lane >= lanes || parent_lane == own {
+            continue;
+        }
+        let color = graph_lane_color(parent_lane);
+        let (left, right) = (x(own).min(x(parent_lane)), x(own).max(x(parent_lane)));
+        parts.push(
+            div()
+                .absolute()
+                .left(px(left - 1.))
+                .top(px(MID - 1.))
+                .w(px(right - left + 2.))
+                .h(px(2.))
+                .bg(color)
+                .into_any_element(),
+        );
+    }
+    parts.push(
+        div()
+            .absolute()
+            .left(px(x(own) - 5.))
+            .top(px(MID - 5.))
+            .w(px(10.))
+            .h(px(10.))
+            .rounded_full()
+            .bg(graph_lane_color(own))
+            .border_2()
+            .border_color(p.panel)
+            .into_any_element(),
+    );
+    div()
+        .relative()
+        .flex_shrink_0()
+        .w(px(width))
+        .h(px(CONTENT_H))
+        .children(parts)
+        .into_any_element()
+}
+
 fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let selected = app.state.selected_commit.as_ref().map(|c| c.hash.clone());
+    let visible = &app.state.commits[..app.state.commits.len().min(200)];
+    let graph_index: HashMap<&str, usize> = visible
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.hash.as_str(), i))
+        .collect();
+    let graph = gitloom_core::graph::build_graph(visible, &graph_index);
+    let graph_lanes = graph
+        .iter()
+        .map(|r| r.lanes_in.len().max(r.lanes_out.len()))
+        .max()
+        .unwrap_or(1)
+        .clamp(1, 8);
     let mut rows: Vec<AnyElement> = Vec::new();
-    for c in app.state.commits.iter().take(200) {
+    for (row_index, c) in visible.iter().enumerate() {
         let sel = selected.as_deref() == Some(c.hash.as_str());
         let cc = c.clone();
         let hash = c.hash.clone();
+        let graph_cell = render_commit_graph(&graph[row_index], graph_lanes, p);
         rows.push(
             Button::new(format!("commit-row-{hash}"))
                 .label("")
@@ -1468,6 +1596,7 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                                 .items_center()
                                 .gap_2()
                                 .min_w_0()
+                                .child(graph_cell)
                                 .child(
                                     div()
                                         .text_size(px(10.))
@@ -1548,7 +1677,7 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
     let left = div()
         .flex()
         .flex_col()
-        .w(px(480.))
+        .w(px(540.))
         .h_full()
         .flex_shrink_0()
         .bg(p.panel)

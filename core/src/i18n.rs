@@ -781,7 +781,7 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Go to Hash", "Go 雜湊", "Go 先 ハッシュ", "Go 로 해시", "Go vers hash", "Go nach Hash", "Go в хеш", "Go hacia hash", "Go para hash"),
     ("Commit hash or its prefix", "提交雜湊或其前置詞", "コミットハッシュまたはその接頭辞", "커밋 해시 또는 접두사", "Hash du commit ou son préfixe", "Commit-Hash oder Präfix", "Хеш коммита или его префикс", "Hash del commit o su prefijo", "Hash do commit ou seu prefixo"),
     ("Go", "前往", "移動", "이동", "Aller", "Gehen", "Перейти", "Ir", "Ir"),
-    ("All branches", "全部 分支es", "すべて ブランチes", "모두 브랜치es", "Versus la branchees", "Alle den Branches", "Все веткуes", "Haciados la ramaes", "Parados a branches"),
+    ("All branches", "全部分支", "すべてのブランチ", "모든 브랜치", "Toutes les branches", "Alle Branches", "Все ветки", "Todas las ramas", "Todos os branches"),
     ("Current branch", "目前 分支", "現在 ブランチ", "현재 브랜치", "Actuel la branche", "Aktuell den Branch", "Текущий ветку", "Actual la rama", "Atual a branch"),
     ("Filter by message, user:name, branch:name or hash", "篩選 by 訊息, user:名稱, 分支:名稱 或 雜湊", "フィルター by メッセージ, user:名前, ブランチ:名前 または ハッシュ", "필터 by 메시지, user:이름, 브랜치:이름 또는 해시", "Filtrer by message, user:nom, la branche:nom ou hash", "Filtern by Nachricht, user:Name, den Branch:Name oder Hash", "Фильтр by сообщение, user:имя, ветку:имя или хеш", "Filtrar by mensaje, user:nombre, la rama:nombre o hash", "Filtrar by mensagem, user:nome, a branch:nome ou hash"),
     ("Load more commits", "Lod m或e 提交s", "Load mまたはe コミットs", "Load m또는e 커밋s", "Load moue commits", "Load modere Commits", "Load mилиe коммитs", "Load moe commits", "Load moue commits"),
