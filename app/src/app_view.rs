@@ -9,13 +9,13 @@ use std::sync::{Arc, OnceLock};
 
 use gitloom_core::diff::{side_by_side, FileDiff, Hunk, LineKind, SideLine};
 use gitloom_core::i18n::{tr, trf};
-use gitloom_core::model::{format_date_time, format_log_date, ChangeEntry, InProgress};
+use gitloom_core::model::{format_date_time, format_log_date, ChangeEntry, InProgress, MergeSegment};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::theme::Theme;
 use gpui_kit::component::Icon;
-use gpui_kit::gpui::{
+use gpui_kit::gpui::{MouseButton,MouseDownEvent,
     div, hsla, img, px, relative, AnyElement, Context, FontWeight, HighlightStyle, Hsla, Image,
     ImageFormat, ImageSource, IntoElement, KeyDownEvent, ObjectFit, SharedString, StyledText,
     Window,
@@ -294,6 +294,7 @@ pub(crate) fn render_shell(
         .filter(|s| !s.trim().is_empty());
     let mut root = div()
         .id("gitloom-root")
+        .track_focus(&app.root_focus)
         .relative()
         .flex()
         .flex_col()
@@ -322,12 +323,14 @@ pub(crate) fn render_shell(
         .child(header)
         .child(body)
         .child(render_status(app, cx, &p))
+        .when(app.state.conflict_resolver_open, |d| d.child(crate::review_ui::render_resolver(app, cx, &p)))
         .when(app.state.prompt.is_some() || app.state.confirm.is_some(), |d| {
             d.child(render_dialog(app, cx, &p))
         })
         .when(!app.state.rebase_plan.is_empty(), |d| d.child(render_rebase_dialog(app, cx, &p)))
+        .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p)))
         .when(app.state.menu.is_some(), |d| d.child(render_menu(app, cx, &p)));
-    root.on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, _cx| {
+    root.on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
         let ks = &event.keystroke;
         let mut parts: Vec<String> = Vec::new();
         if ks.modifiers.control || ks.modifiers.platform {
@@ -341,6 +344,7 @@ pub(crate) fn render_shell(
         }
         parts.push(ks.key.to_uppercase());
         let pressed = gitloom_core::settings::normalize_binding(&parts.join("+"));
+        if review_ui_key(this, event, _window, cx) { return; }
         let action = this
             .state
             .settings
@@ -351,10 +355,83 @@ pub(crate) fn render_shell(
             })
             .map(|(action, _)| action.clone());
         if let Some(action) = action {
-            this.menu_action(&action);
+            if action.starts_with("history_") {
+                // Commit actions are contextual: the user records only the
+                // command (e.g. history_reword) in Settings, and dispatch binds
+                // it to the currently selected commit here.
+                let selected = this
+                    .state
+                    .selected_commit
+                    .as_ref()
+                    .filter(|c| this.state.commits.iter().any(|x| x.hash == c.hash))
+                    .map(|c| c.hash.clone());
+                match selected {
+                    Some(hash) => this.run_commit_command(&format!("{action}:{hash}"), cx),
+                    None => {
+                        this.state.error = Some(tr("Select a commit first"));
+                        cx.notify();
+                    }
+                }
+            } else {
+                this.menu_action(&action, cx);
+            }
         }
     }))
     .into_any_element()
+}
+
+fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<GitLoomApp>) -> bool {
+    let key = event.keystroke.key.to_ascii_lowercase();
+    if key == "escape" {
+        if !app.state.rebase_plan.is_empty() {
+            app.state.action("rebase_cancel");
+        }
+        app.state.confirm = None;
+        if app.state.rebase_plan.is_empty() && !app.state.conflict_resolver_open {
+            app.state.prompt = None;
+            app.state.menu = None;
+        }
+        app.state.close_context_menu();
+        cx.notify();
+        return true;
+    }
+    if key == "enter" && app.state.confirm.is_some() {
+        app.state.confirm_yes();
+        cx.notify();
+        return true;
+    }
+    if app.state.editing_line.is_some() {
+        return key == "enter" || key == "escape";
+    }
+    if app.state.menu.is_some() || app.state.confirm.is_some() || !app.state.rebase_plan.is_empty() { return true; }
+    if app.state.conflict_resolver_open {
+        if let Some(file) = app.state.conflict_file.as_ref() {
+            if let Some(i) = file.selected_line {
+                if key == "enter" {
+                    app.state.conflict_save_custom(app.inline_input_value.clone());
+                    cx.notify();
+                    return true;
+                }
+                if key == "down" || key == "up" {
+                    let mut next = i;
+                    for _ in 0..file.segments.len() {
+                        next = if key == "down" { (next + 1) % file.segments.len() } else { (next + file.segments.len() - 1) % file.segments.len() };
+                        if matches!(file.segments[next], MergeSegment::Conflict { .. }) {
+                            app.state.conflict_choose_line(next);
+                            cx.notify();
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return key == "tab";
+    }
+    if app.state.prompt.is_some() { return true; }
+    // Context-menu shortcuts are recorded in Settings and dispatched by the
+    // shared key handler on the currently selected commit.
+    let _ = (event, window);
+    false
 }
 
 fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
@@ -368,7 +445,7 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
             .px_2()
             .text_size(px(12.))
             .text_color(p.muted)
-            .on_click(cx.listener(move |this, _, _, _| this.menu_action(key)))
+            .on_click(cx.listener(move |this, _, _, cx| this.menu_action(key.as_ref(), cx)))
     };
 
     let mut right: Vec<AnyElement> = Vec::new();
@@ -452,7 +529,7 @@ fn render_rail(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
         .flex()
         .flex_col()
         .items_center()
-        .w(px(48.))
+        .w(px(52.))
         .h_full()
         .flex_shrink_0()
         .py_2()
@@ -474,19 +551,23 @@ fn rail_button(
     p: &Palette,
 ) -> AnyElement {
     Button::new(format!("rail-{}", tab as u8))
-        .child(ic.coloured(20., if active { p.accent } else { p.muted }))
+        .child(ic.coloured(23., if active { p.accent } else { p.muted }))
         .ghost()
         .compact()
-        .w(px(44.))
-        .h(px(38.))
+        .w(px(46.))
+        .h(px(40.))
         .rounded_md()
         .accessibility_label(tab_title(tab))
-        .when(active, |b| b.bg(p.accent_soft))
-        .on_click(cx.listener(move |this, _, _, _| {
+        .when(active, |b| {
+            b.bg(p.accent_soft)
+                .border_1()
+                .border_color(p.accent.opacity(0.35))
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
             if tab == Tab::Commit {
-                this.menu_action("open_commit");
+                this.menu_action("open_commit", cx);
             } else if tab == Tab::Settings {
-                this.menu_action("tab:settings");
+                this.menu_action("tab:settings", cx);
             } else {
                 this.state.set_tab(tab);
             }
@@ -563,7 +644,7 @@ fn render_status(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
     bar.child(div().text_color(p.faint).child("Ctrl+Shift+A").into_any_element()).into_any_element()
 }
 
-fn render_menu(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let kind = app.state.menu.clone().unwrap_or_default();
     let items: Vec<(String, &'static str)> = match kind.as_str() {
         "git" => vec![
@@ -610,10 +691,10 @@ fn render_menu(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
                 .px_2()
                 .text_xs()
                 .when(disabled, |b| b.text_color(p.faint))
-                .on_click(cx.listener(move |this, _, _, _| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.menu = None;
                     if !disabled {
-                        this.menu_action(&action);
+                        this.menu_action(&action, cx);
                     }
                 }))
                 .into_any_element(),
@@ -778,7 +859,7 @@ fn render_welcome(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> An
                 .h(px(38.))
                 .justify_start()
                 .px_2()
-                .on_click(cx.listener(move |this, _, _, _| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.open_repo(std::path::PathBuf::from(&path_for_click))
                 }))
                 .child(
@@ -1375,6 +1456,12 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                         .w_full()
                         .min_w_0()
                         .gap_1()
+                        .on_mouse_down(MouseButton::Right, cx.listener({
+                            let commit = c.clone();
+                            move |this, event: &MouseDownEvent, _, cx| {
+                                this.state.show_context_menu(commit.clone(), event.position, cx);
+                            }
+                        }))
                         .child(
                             div()
                                 .flex()
@@ -1510,7 +1597,7 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                         .h(px(26.))
                         .px_2()
                         .justify_start()
-                        .on_click(cx.listener(move |this, _, _, _| {
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.state.select_commit_file(
                                 hash.clone(),
                                 path_for_click.clone(),
@@ -1827,7 +1914,7 @@ fn render_rebase_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette)
                         .px_2()
                         .text_xs()
                         .text_color(color)
-                        .on_click(cx.listener(move |this, _, _, _| {
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.state.action(&format!("rebase_cycle:{idx}"));
                         })),
                 )
@@ -1959,6 +2046,14 @@ fn render_diff(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
         if app.state.diff_empty {
             return empty_state(IconName::FileDiff, tr("No differences"), "This file has no changes.", p);
         }
+        if !app.state.diff_loading {
+            return empty_state(
+                IconName::FileDiff,
+                tr("Select a file to view its diff"),
+                "",
+                p,
+            );
+        }
         return div()
             .flex()
             .flex_1()
@@ -2068,7 +2163,7 @@ fn render_unified(
                 .bg(bg)
                 .text_size(px(12.))
                 .font_family(mono.clone())
-                .on_click(cx.listener(move |this, _, _, _| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(no) = new_no {
                         this.state.select_diff_blame_line(no);
                     }
@@ -2238,7 +2333,7 @@ fn side_row(
         .flex()
         .w_full()
         .min_h(px(21.))
-        .on_click(cx.listener(move |this, _, _, _| {
+        .on_click(cx.listener(move |this, _, _, cx| {
             if let Some(no) = selected_no {
                 this.state.select_diff_blame_line(no);
             }

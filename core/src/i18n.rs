@@ -7,7 +7,8 @@ use crate::settings::Lang;
 static LANG: AtomicU8 = AtomicU8::new(0);
 
 pub fn set_lang(lang: Lang) {
-    LANG.store(lang as u8, Ordering::Relaxed);
+    // `System` is a preference, never a concrete translation column.
+    LANG.store(lang.resolved() as u8, Ordering::Relaxed);
 }
 
 pub fn lang() -> Lang {
@@ -1332,6 +1333,17 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Appearance mode", "外观模式", "外観モード", "모양 모드", "Mode d’apparence", "Modus", "Режим", "Modo", "Modo"),
     ("Advanced", "進階", "詳細設定", "고급", "Avancé", "Erweitert", "Дополнительно", "Avanzado", "Avançado"),
     ("General", "一般", "一般", "일반", "Général", "Allgemein", "Общие", "General", "Geral"),
+    ("All commits", "全部提交", "すべてのコミット", "모든 커밋", "Tous les commits", "Alle Commits", "Все коммиты", "Todos los commits", "Todos os commits"),
+    ("Left", "左侧", "左", "왼쪽", "Gauche", "Links", "Слева", "Izquierda", "Esquerda"),
+    ("Right", "右侧", "右", "오른쪽", "Droite", "Rechts", "Справа", "Derecha", "Direita"),
+    ("Use local", "使用本地版本", "ローカルを使用", "로컬 사용", "Utiliser la version locale", "Lokal verwenden", "Использовать локальную версию", "Usar local", "Usar local"),
+    ("Use incoming", "使用传入版本", "取り込み側を使用", "수신 사용", "Utiliser la version entrante", "Eingehend verwenden", "Использовать входящую версию", "Usar entrante", "Usar recebida"),
+    ("Use both (local first)", "保留两者（本地在前）", "両方を保持 (ローカルが先)", "둘 다 사용(로컬 먼저)", "Utiliser les deux (local en premier)", "Beide verwenden (lokal zuerst)", "Использовать оба (локальная первой)", "Usar ambas (local primero)", "Usar ambas (local primeiro)"),
+    ("Use both (incoming first)", "保留两者（传入在前）", "両方を保持 (取り込み側が先)", "둘 다 사용(수신 먼저)", "Utiliser les deux (entrant en premier)", "Beide verwenden (eingehend zuerst)", "Использовать оба (входящая первой)", "Usar ambas (entrante primero)", "Usar ambas (recebida primeiro)"),
+    ("No conflicts to resolve", "没有需要处理的冲突", "解決するコンフリクトはありません", "해결할 충돌이 없습니다", "Aucun conflit à résoudre", "Keine Konflikte zum Lösen", "Нет конфликтов для разрешения", "No hay conflictos que resolver", "Não há conflitos para resolver"),
+    ("Resolved", "已解决", "解決済み", "해결됨", "Résolu", "Gelöst", "Разрешено", "Resuelto", "Resolvido"),
+    ("Local", "本地", "ローカル", "로컬", "Local", "Lokal", "Локальная", "Local", "Local"),
+    ("Incoming", "传入", "取り込み側", "수신", "Entrant", "Eingehend", "Входящая", "Entrante", "Recebida"),
 ];
 
 #[path = "i18n_extra.rs"]
@@ -1352,6 +1364,7 @@ pub fn tr(key: &str) -> String {
             .unwrap_or_else(|| key.to_string()),
         Lang::ZhTw => 0, Lang::Ja => 1, Lang::Ko => 2, Lang::Fr => 3,
         Lang::De => 4, Lang::Ru => 5, Lang::Es => 6, Lang::Pt => 7,
+        Lang::System => return key.to_string(),
     };
     FULL.iter()
         .chain(i18n_ui::UI_FULL.iter())

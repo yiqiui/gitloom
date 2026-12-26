@@ -31,7 +31,7 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 
 ### 下载
 
-当前版本 **0.1.12**，发布页：[GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest)。
+当前版本 **0.3.0**，发布页：[GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest)。
 
 | 平台 | 架构 | 发布包 |
 | --- | --- | --- |
@@ -41,25 +41,31 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 | macOS | Apple Silicon | `gitloom-macos-arm64.tar.gz` |
 | Linux | x64 | `gitloom-linux-x64.tar.gz` |
 | Linux | ARM64 | `gitloom-linux-arm64.tar.gz` |
+| Windows | x64（安装版） | `gitloom-windows-setup.exe` |
 
-每个压缩包都附带同名 `.sha256` 校验和。Windows 解压后运行 `gitloom.exe`；macOS / Linux
-解压后执行 `chmod +x gitloom && ./gitloom`。发布包未做代码签名或公证，系统可能提示来源未知。
-本版本的详细更新说明见 [docs/releases/v0.1.12.md](docs/releases/v0.1.12.md)（中英文）。
+每个压缩包和安装程序都附带同名 `.sha256` 校验和。Windows 解压后运行 `gitloom.exe`，也可以
+使用安装程序：它为当前用户安装，可自选任意有写入权限的目录，无需管理员权限，并可创建开始
+菜单与可选桌面快捷方式。macOS / Linux 解压后执行 `chmod +x gitloom && ./gitloom`。发布包
+未做代码签名或公证，系统可能提示来源未知。本版本的详细更新说明见
+[docs/releases/v0.3.0.md](docs/releases/v0.3.0.md)（中英文）。
 
 ### 功能
 
-- **变更与提交**：按文件/全部暂存与取消暂存，丢弃更改，统一或并排 diff，语法高亮，大 diff 保护；选中 diff 行可查看作者、时间与提交摘要的行内 blame；提交、amend、提交并推送，Sign off，GPG 签名，changelists，冲突文件的 ours / theirs / both 解决。
-- **历史与分支**：提交日志与筛选，创建/切换/合并/rebase 到分支、删除、收藏；标签、stash（apply / pop / drop）、worktrees、remotes、submodules 和只读的 Pull requests 列表。
+- **变更与提交**：按文件/全部暂存与取消暂存，丢弃更改，统一或并排 diff，语法高亮，大 diff 保护；选中 diff 行可查看作者、时间与提交摘要的行内 blame；提交、amend、提交并推送，Sign off，GPG 签名，changelists；冲突审查页可对照本地、传入与共同基底版本，接受一侧、保留两者或手动编辑合并结果。
+- **历史与分支**：提交日志与筛选；选中提交后右键即可复制哈希/主题、reword、drop、cherry-pick、revert、reset、checkout、从此处新建分支或标签，或打开交互式 rebase；创建/切换/合并/rebase 到分支、删除、收藏；标签、stash（apply / pop / drop）、worktrees、remotes、submodules 和只读的 Pull requests 列表。
 - **改写与追溯**：cherry-pick、revert、reword、丢弃提交、交互式 rebase 计划（pick / reword / squash / fixup / drop / edit）、逐行 blame 和紧跟重命名历史的文件日志。
 - **同步**：fetch、pull、push、sync、Update Project；更新策略可选 merge 或 rebase；merge/rebase 过程可 Continue / Skip / Abort。
 - **工作台**：命令面板（Find Action）、可编辑快捷键、命令输出记录、补全输入、提交前/后 hook、自定义动作（`name = command`）。
-- **外观**：内置 12 套明暗配色，也可自定义六种界面颜色；支持背景图与透明度、界面字号和编辑器/差异开关。导航栏使用原创多色图标，变更与提交文件列表带 11 类彩色文件类型标识。界面与内置说明文字完整支持 10 种语言，仅 `git` 自身的输出沿用其本地化结果。
+- **更新与设备信息**：Settings → Updates 可选择 GitHub Releases 或 GitHub 镜像源，开关启动时自动检查，手动检查更新，查看近期版本说明并打开发布页；About 显示当前仓库、版本、操作系统、计算机名、架构与内存。
+- **外观**：内置 12 套明暗配色，也可自定义六种界面颜色；支持背景图与透明度；可选择本机字体家族与 10–28 px 的 14 档字号，界面语言默认跟随系统且可手动选择 10 种语言。应用图标以蓝、橙、粉、薄荷四色线路画出提交图，导航栏使用原创多色图标，变更与提交文件列表带 11 类彩色文件类型标识。仅 `git` 自身的输出沿用其本地化结果。
 
 ### 界面截图
 
-![变更与行内 Blame](docs/screenshots/v0.1.12/inline-blame.png)
+![提交详情、diff 与行内 Blame](docs/screenshots/v0.3.0/commit-diff-inline-blame.png)
 
-![彩色文件图标](docs/screenshots/v0.1.12/file-icons.png)
+![变更文件与彩色文件类型图标](docs/screenshots/v0.3.0/file-icons.png)
+
+![提交右键菜单与快捷键](docs/screenshots/v0.3.0/commit-actions.png)
 
 ### 运行
 
@@ -107,6 +113,8 @@ cargo +nightly build -p gitloom --release
 | `Alt+\`` | 打开 Git 菜单 |
 | `Ctrl+Alt+Z` | 丢弃选中的更改 |
 
+选中一个提交后：`F2` 改写提交说明，`Ctrl+Alt+P` cherry-pick，`Ctrl+Alt+U` revert，`Ctrl+Alt+D` drop，`Ctrl+Alt+R` 打开交互式 rebase；`Ctrl+Alt+S` / `M` / `H` 分别为 soft / mixed / hard reset，`Ctrl+Alt+O` checkout 该版本，`Ctrl+Alt+B` / `G` 从此处新建分支 / 标签，`Ctrl+Alt+C` / `X` 复制完整哈希 / 提交主题。
+
 ### 项目结构
 
 ```text
@@ -130,6 +138,12 @@ cargo +nightly test -p gitloom-core --lib --offline
 
 # 真实 Git 端到端测试（需要本机可用的 git；Windows 上建议单独运行以免并发句柄干扰）
 cargo +nightly test -p gitloom-core --test repo -- --test-threads=1
+
+# 全工作区测试
+cargo +nightly test --workspace --offline --no-fail-fast
+
+# 可选的 Windows 安装程序（需要 NSIS 3）
+./scripts/build-windows-installer.ps1 -ExePath target/release/gitloom.exe
 ```
 
 界面重做的验收记录见 [docs/plans/ui-redesign-and-scan-fixes.md](docs/plans/ui-redesign-and-scan-fixes.md)，本轮图标、行内 blame、review 和跨平台工作的记录见 [docs/plans/product-polish-v3.md](docs/plans/product-polish-v3.md)。
@@ -151,7 +165,7 @@ The interface is built with Rust, GPUI 0.3 and gpui-kit 1.1. All Git work lives 
 
 ### Download
 
-Current version: **0.1.12** — [GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest).
+Current version: **0.3.0** — [GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest).
 
 | Platform | Architecture | Package |
 | --- | --- | --- |
@@ -161,26 +175,33 @@ Current version: **0.1.12** — [GitLoom Releases](https://github.com/yiqiui/git
 | macOS | Apple Silicon | `gitloom-macos-arm64.tar.gz` |
 | Linux | x64 | `gitloom-linux-x64.tar.gz` |
 | Linux | ARM64 | `gitloom-linux-arm64.tar.gz` |
+| Windows | x64 (installer) | `gitloom-windows-setup.exe` |
 
-Every archive has a matching `.sha256` checksum. Unzip and run `gitloom.exe` on Windows; on
-macOS and Linux extract the archive, then run `chmod +x gitloom && ./gitloom`. Release
-binaries are not code-signed or notarized, so the OS may warn about an unknown publisher.
-See [docs/releases/v0.1.12.md](docs/releases/v0.1.12.md) for the bilingual release notes.
+Every archive and installer has a matching `.sha256` checksum. On Windows either unzip and run
+`gitloom.exe`, or use the installer: it installs for the current user, lets you choose any
+writable folder, needs no administrator rights and can add Start menu and optional desktop
+shortcuts. On macOS and Linux extract the archive, then run
+`chmod +x gitloom && ./gitloom`. Release binaries are not code-signed or notarized, so the OS
+may warn about an unknown publisher. See
+[docs/releases/v0.3.0.md](docs/releases/v0.3.0.md) for the bilingual release notes.
 
 ### Features
 
-- **Changes and commits** — stage/unstage one file or everything, discard, unified or side-by-side diff with syntax highlighting and large-diff protection; select a diff line to see inline blame (author, time and commit summary); commit or amend, commit and push, sign-off, GPG signing, changelists, and ours/theirs/both conflict resolution.
-- **History and refs** — commit log with filtering; create, check out, merge, rebase onto, delete and favorite branches; tags; stashes (apply/pop/drop); worktrees; remotes; submodules; and a read-only Pull requests list.
+- **Changes and commits** — stage/unstage one file or everything, discard, unified or side-by-side diff with syntax highlighting and large-diff protection; select a diff line to see inline blame (author, time and commit summary); commit or amend, commit and push, sign-off, GPG signing, changelists; a conflict review surface compares local, incoming and base versions and can accept one side, keep both, or edit and apply the merged result.
+- **History and refs** — commit log with filtering; right-click a selected commit to copy its hash or subject, reword, drop, cherry-pick, revert, reset, check out, create a branch or tag there, or open interactive rebase; create, check out, merge, rebase onto, delete and favorite branches; tags; stashes (apply/pop/drop); worktrees; remotes; submodules; and a read-only Pull requests list.
 - **Rewrite and trace** — cherry-pick, revert, reword and drop commits; an interactive rebase plan (pick / reword / squash / fixup / drop / edit); line-by-line blame; and a file history that follows renames.
 - **Synchronization** — fetch, pull, push, sync and Update Project, with a merge/rebase update policy and Continue / Skip / Abort controls during in-progress merges and rebases.
 - **Workbench** — Find Action, editable keymap, command output console, completion inputs, pre/post-commit hooks and custom actions written as `name = command`.
-- **Appearance** — 12 built-in light and dark palettes plus six editable color roles, background image with transparency, UI font size and diff toggles. The navigation rail uses original multi-color icons, and changed/commit file lists carry 11 colored file-type glyphs. The interface and all built-in copy are translated into 10 languages; only output produced by `git` itself follows Git's locale.
+- **Updates and device information** — Settings → Updates offers GitHub Releases or a GitHub mirror feed, optional startup checks, a manual check, recent release notes and a link to the release page. About shows the current repository, version, operating system, computer name, architecture and memory.
+- **Appearance** — 12 built-in light and dark palettes plus six editable color roles, background image with transparency, an installed font family and 14 sizes from 10 to 28 px for the interface and diff viewer, system-locale language detection and ten selectable UI languages. The app icon draws a commit graph as four blue, amber, pink and mint transit lines; the navigation rail uses original multi-color icons, and changed/commit file lists carry 11 colored file-type glyphs. Only output produced by `git` itself follows Git's locale.
 
 ### Screenshots
 
-![Changes and inline blame](docs/screenshots/v0.1.12/inline-blame.png)
+![Commit details, diff and inline blame](docs/screenshots/v0.3.0/commit-diff-inline-blame.png)
 
-![Colored file type icons](docs/screenshots/v0.1.12/file-icons.png)
+![Changed files with colored file type icons](docs/screenshots/v0.3.0/file-icons.png)
+
+![Commit context menu and shortcuts](docs/screenshots/v0.3.0/commit-actions.png)
 
 ### Run
 
@@ -217,6 +238,8 @@ The keymap is editable under Settings → Keymap; conflicting bindings are rejec
 | `Alt+\`` | Open the Git menu |
 | `Ctrl+Alt+Z` | Discard the selected change |
 
+With a commit selected: `F2` reword, `Ctrl+Alt+P` cherry-pick, `Ctrl+Alt+U` revert, `Ctrl+Alt+D` drop, `Ctrl+Alt+R` open the interactive rebase plan; `Ctrl+Alt+S` / `M` / `H` reset soft / mixed / hard, `Ctrl+Alt+O` check out that revision, `Ctrl+Alt+B` / `G` create a branch / tag there, and `Ctrl+Alt+C` / `X` copy the full hash / commit subject.
+
 ### Repository layout
 
 ```text
@@ -235,9 +258,10 @@ docs/       Design notes and historical material
 cargo +nightly check -p gitloom --offline
 cargo +nightly test -p gitloom-core --lib --offline
 cargo +nightly test -p gitloom-core --test repo -- --test-threads=1
+cargo +nightly test --workspace --offline --no-fail-fast
 ```
 
-The repo integration suite drives a real `git` executable and benefits from serial execution on Windows to avoid transient file-handle contention. UI-redesign acceptance notes are in [docs/plans/ui-redesign-and-scan-fixes.md](docs/plans/ui-redesign-and-scan-fixes.md); this round's icons, inline blame, review and cross-platform work are recorded in [docs/plans/product-polish-v3.md](docs/plans/product-polish-v3.md).
+The repo integration suite drives a real `git` executable and benefits from serial execution on Windows to avoid transient file-handle contention. To build the optional Windows installer (requires NSIS 3), run `./scripts/build-windows-installer.ps1 -ExePath target/release/gitloom.exe`. UI-redesign acceptance notes are in [docs/plans/ui-redesign-and-scan-fixes.md](docs/plans/ui-redesign-and-scan-fixes.md); icons, inline blame, review, installation and cross-platform work are recorded in [docs/plans/product-polish-v3.md](docs/plans/product-polish-v3.md).
 
 ### Other notes
 

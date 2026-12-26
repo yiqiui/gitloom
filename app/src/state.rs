@@ -1,7 +1,7 @@
 //! GPUI application state and background Git service bridge.
 //! Reuses `gitloom-core` services and executor without duplicating any Git logic.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,14 +11,16 @@ use gitloom_core::executor::Executor;
 use gitloom_core::i18n::{tr, trf};
 use gitloom_core::model::{
     change_entries, format_log_date, BlameLine, Branch, BranchInfo, ChangeEntry, Commit,
-    CommandOutput, DiffRequest, DiffSpec, Repo, RepoStatus,
+    CommandOutput, DiffRequest, DiffSpec, InProgress, MergeSegment, Repo, RepoStatus,
 };
 use gitloom_core::service::{
-    CommitOptions, GitCliService, LogQuery, Progress, RebaseAction, RebaseStep, RepoService,
-    Submodule, EMPTY_TREE,
+    CommitOptions, GitCliService, LogQuery, Progress, RebaseAction, RebaseStep,
+    RepoService, Submodule, ThreeWay, EMPTY_TREE,
 };
 use gitloom_core::settings::{Settings, UpdatePolicy};
-use gpui_kit::gpui::App;
+use gitloom_core::commit_menu::{commit_commands, default_shortcut};
+use gpui_kit::gpui::{App, Context};
+use crate::GitLoomApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -56,6 +58,7 @@ impl Tab {
 }
 
 pub struct GitEvent {
+    pub ticket: u64,
     pub key: String,
     pub value: Box<dyn std::any::Any + Send>,
     /// Read-only results from an older refresh must not overwrite a newer repository view.
@@ -90,6 +93,43 @@ fn blame_matches(line: &BlameLine, text: &str) -> bool {
     line.content.trim_end_matches('\r') == text.trim_end_matches('\r')
 }
 
+/// A compact edit of the result, not a replacement for the three stored stages.
+/// Unapplied edits stay in the resolver; refreshing merges preserves the choices.
+#[derive(Clone, Debug)]
+pub struct FileConflict {
+    pub path: String,
+    pub segments: Vec<MergeSegment>,
+    pub selected_line: Option<usize>,
+    pub editing: bool,
+}
+
+impl FileConflict {
+    pub fn from_segments(path: String, segments: Vec<MergeSegment>) -> Self {
+        Self { path, segments, selected_line: None, editing: false }
+    }
+
+    pub fn conflict_count(&self) -> usize {
+        self.segments.iter().filter(|s| matches!(s, MergeSegment::Conflict { .. })).count()
+    }
+
+    pub fn pending(&self) -> usize {
+        self.segments.iter().filter(|s| matches!(s, MergeSegment::Conflict { resolved: None, custom: None, .. })).count()
+    }
+
+    pub fn text(&self) -> String {
+        gitloom_core::model::merge_text(&self.segments)
+    }
+
+    pub fn pick_hunk(&mut self, index: usize, resolution: Option<gitloom_core::model::Side>) -> bool {
+        let Some(MergeSegment::Conflict { resolved, custom, .. }) = self.segments.get_mut(index) else {
+            return false;
+        };
+        *custom = None;
+        *resolved = resolution;
+        true
+    }
+}
+
 pub struct GitLoomState {
     pub settings: Settings,
     pub service: GitCliService,
@@ -110,6 +150,9 @@ pub struct GitLoomState {
     pub selected_commit: Option<Commit>,
     pub commit_files: Vec<gitloom_core::model::FileChange>,
     pub diff: Option<FileDiff>,
+    /// True only while a diff request is actually in flight. A selected commit
+    /// without a selected file has no request and must not look like loading.
+    pub diff_loading: bool,
     /// Side-by-side layout is computed once per loaded diff, not on every frame.
     pub diff_side_rows: Vec<Vec<SideRow>>,
     pub diff_empty: bool,
@@ -136,6 +179,32 @@ pub struct GitLoomState {
     pub prompt_version: u64,
     pub confirm: Option<(String, String, String)>,
     pub menu: Option<String>,
+    /// Commit and its window-space position while the log context menu is open.
+    pub context_menu: Option<(Commit, gpui_kit::gpui::Point<gpui_kit::gpui::Pixels>)>,
+    /// Full conflict set for the conflict resolver.
+    pub conflict_paths: Vec<String>,
+    pub conflict_selected: usize,
+    pub conflict_three_way: Option<ThreeWay>,
+    /// Selected hunk editing state, keyed by path and latest request generation.
+    pub conflict_file: Option<FileConflict>,
+    pub conflict_resolver_open: bool,
+    pub conflict_error: Option<String>,
+    pub editing_line: Option<usize>,
+    pub conflict_loading: bool,
+    conflict_seq: u64,
+    pub conflict_drafts: HashMap<String, FileConflict>,
+    pub conflict_status: HashMap<String, &'static str>,
+    /// Resolved path awaiting a shift-click bulk action, if any.
+    pub conflict_marked: Vec<String>,
+    /// Revision the next created branch/tag should start from.
+    pub history_base: Option<String>,
+    history_op: Option<(u64, String)>,
+    pub commit_menu: Vec<gitloom_core::commit_menu::CommitCommand>,
+    pub clipboard_hash: Option<String>,
+    pub conflict_notice: Option<String>,
+    conflict_resolve_seq: u64,
+    event_seq: u64,
+    pub clipboard_subject: Option<String>,
     pub sidebar_groups: HashMap<String, bool>,
     pub conflicts: Vec<String>,
     pub conflict_text: String,
@@ -145,6 +214,11 @@ pub struct GitLoomState {
     /// Settings sub-page: appearance, git, languages, keymap, hooks, about
     pub settings_tab: String,
     pub pending_save: bool,
+    pub update_entries: Vec<crate::updates::ReleaseEntry>,
+    pub update_error: Option<String>,
+    pub update_expanded: Option<usize>,
+    pub update_checked: bool,
+    pub update_loading: bool,
     epoch: u64,
     diff_blame_seq: u64,
     blame_seq: u64,
@@ -188,6 +262,7 @@ impl GitLoomState {
             selected_commit: None,
             commit_files: Vec::new(),
             diff: None,
+            diff_loading: false,
             diff_side_rows: Vec::new(),
             diff_empty: false,
             diff_blame: Vec::new(),
@@ -208,6 +283,27 @@ impl GitLoomState {
             prompt_version: 0,
             confirm: None,
             menu: std::env::var("GITLOOM_MENU").ok(),
+            context_menu: None,
+            conflict_paths: Vec::new(),
+            conflict_selected: 0,
+            conflict_three_way: None,
+            conflict_file: None,
+            conflict_resolver_open: false,
+            conflict_error: None,
+            conflict_loading: false,
+            conflict_seq: 0,
+            conflict_resolve_seq: 0,
+            event_seq: 0,
+            history_op: None,
+            commit_menu: Vec::new(),
+            clipboard_hash: None,
+            editing_line: None,
+            conflict_notice: None,
+            conflict_drafts: HashMap::new(),
+            conflict_status: HashMap::new(),
+            conflict_marked: Vec::new(),
+            history_base: None,
+            clipboard_subject: None,
             sidebar_groups: HashMap::from([
                 ("branches".to_string(), true),
                 ("tags".to_string(), true),
@@ -219,6 +315,11 @@ impl GitLoomState {
             keymap_action: None,
             settings_tab: "appearance".to_string(),
             pending_save: false,
+            update_entries: Vec::new(),
+            update_error: None,
+            update_expanded: None,
+            update_checked: false,
+            update_loading: false,
             epoch: 0,
             diff_blame_seq: 0,
             blame_seq: 0,
@@ -262,6 +363,11 @@ impl GitLoomState {
                 state.open_repo(path);
             }
         }
+        if state.settings.auto_check_updates
+            && std::env::var_os("GITLOOM_NO_UPDATE_CHECK").is_none()
+        {
+            state.check_updates();
+        }
         state
     }
 
@@ -291,6 +397,8 @@ impl GitLoomState {
         let key = key.into();
         let epoch = self.epoch;
         let events = self.events.clone();
+        self.event_seq = self.event_seq.wrapping_add(1);
+        let ticket = self.event_seq;
         self.pending += 1;
         self.loading = true;
         self.executor.spawn(0, move || {
@@ -309,10 +417,52 @@ impl GitLoomState {
                         )))
                     });
             let value: Box<dyn std::any::Any + Send> = Box::new(result);
+            let key = if key.starts_with("op:resolve:") {
+            // Closed modal edits never target a later merge operation.
+            format!("op:resolve:{ticket}")
+        } else { key };
             if let Ok(mut q) = events.lock() {
-                q.push(GitEvent { key, value, epoch });
+                q.push(GitEvent { ticket, key: key.clone(), value, epoch });
             }
             GitEvent {
+                ticket,
+                key: String::new(),
+                value: Box::new(()),
+                epoch,
+            }
+        });
+    }
+
+    /// Run an app-wide job (no repository required). `updates` is exempt from
+    /// repository-epoch invalidation: opening another repository must not throw
+    /// away an in-flight release check.
+    pub fn check_updates(&mut self) {
+        if self.update_loading {
+            return;
+        }
+        let source = crate::updates::source_id(&self.settings.update_source).to_string();
+        self.update_loading = true;
+        self.update_error = None;
+        self.pending += 1;
+        self.loading = true;
+        let events = self.events.clone();
+        let epoch = self.epoch;
+        self.executor.spawn(0, move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::updates::fetch(&source)
+            }))
+            .unwrap_or_else(|_| Err("Update check panicked".to_string()));
+            let value: Box<dyn std::any::Any + Send> = Box::new(result);
+            if let Ok(mut q) = events.lock() {
+                q.push(GitEvent {
+                    ticket: 0,
+                    key: "updates".to_string(),
+                    value,
+                    epoch,
+                });
+            }
+            GitEvent {
+                ticket: 0,
                 key: String::new(),
                 value: Box::new(()),
                 epoch,
@@ -397,7 +547,157 @@ impl GitLoomState {
         self.spawn("op", job);
     }
 
+    /// A history operation changes the branches or the working tree. Do not
+    /// apply its outcome to another repository selected while Git was running.
+    pub fn launch_history<F>(&mut self, action: &str, job: F)
+    where
+        F: FnOnce(&GitCliService, &Repo) -> gitloom_core::Result<CommandOutput> + Send + 'static,
+    {
+        self.history_op = Some((self.epoch, action.to_string()));
+        self.spawn(format!("op:_history_{action}"), job);
+    }
+    pub fn set_clipboard(&mut self, text: String, cx: &mut Context<GitLoomApp>) {
+        cx.write_to_clipboard(gpui_kit::gpui::ClipboardItem::new_string(text));
+        self.clipboard_hash = None;
+        self.clipboard_subject = None;
+        self.notice = Some(tr("Copied to clipboard"));
+    }
+    pub fn show_context_menu(&mut self, commit: Commit, position: gpui_kit::gpui::Point<gpui_kit::gpui::Pixels>, cx: &mut Context<GitLoomApp>) {
+        // A right-click selects the commit just like a left click, so keyboard
+        // actions and the detail pane always refer to the row the menu is on.
+        // Compute availability first: select_commit starts a background job,
+        // and a snapshot taken after it would be disabled until that job ends.
+        let menu = self.history_commands(&commit);
+        self.select_commit(commit.clone());
+        self.context_menu = Some((commit.clone(), position));
+        self.commit_menu = menu;
+        cx.notify();
+    }
+    fn history_commands(&self, commit: &Commit) -> Vec<gitloom_core::commit_menu::CommitCommand> {
+        let full = commit.hash.len() >= 40 && commit.parents.len() == 1;
+        let mut out = commit_commands(&commit.hash, &commit.subject, full);
+        let merging = self.status.in_progress.is_some();
+        for cmd in &mut out {
+            let allowed = match cmd.action.split_once(':').map(|x| x.0).unwrap_or_default() {
+                gitloom_core::commit_menu::COMMAND_CHERRY | gitloom_core::commit_menu::COMMAND_REVERT => !self.pending_operations() && !merging,
+                gitloom_core::commit_menu::COMMAND_REWORD | gitloom_core::commit_menu::COMMAND_DROP |
+                gitloom_core::commit_menu::COMMAND_RESET_SOFT | gitloom_core::commit_menu::COMMAND_RESET_MIXED |
+                gitloom_core::commit_menu::COMMAND_RESET_HARD | gitloom_core::commit_menu::COMMAND_REBASE_PLAN => full && !self.pending_operations() && !merging,
+                gitloom_core::commit_menu::COMMAND_CHECKOUT => !self.pending_operations() && !self.status.detached,
+                gitloom_core::commit_menu::COMMAND_BRANCH | gitloom_core::commit_menu::COMMAND_TAG => !self.pending_operations(),
+                _ => cmd.enabled,
+            };
+            cmd.enabled = allowed;
+            if !cmd.enabled { cmd.shortcut = None; }
+        }
+        out
+    }
+    pub fn edit_commit_message(&mut self, hash: &str, message: &str) {
+        let target = hash.to_string();
+        let text = message.to_string();
+        self.launch_history("reword", move |s, r| s.reword_commit(r, &target, &text));
+    }
+
+    fn clear_resolver(&mut self) {
+        self.conflict_seq = self.conflict_seq.wrapping_add(1);
+        self.conflict_file = None;
+        self.conflict_three_way = None;
+        self.conflict_loading = false;
+        self.conflict_error = None;
+        self.conflict_drafts.clear();
+        self.conflict_status.clear();
+        self.conflict_paths.clear();
+        self.editing_line = None;
+    }
+
+    pub fn open_resolver(&mut self) {
+        self.clear_resolver();
+        self.conflict_paths = self.conflicts.clone();
+        self.conflict_selected = 0;
+        if let Some(p) = self.conflicts.first().cloned() {
+            self.select_conflict(p);
+        }
+    }
+
+    pub fn select_conflict(&mut self, path: String) {
+        if !self.conflicts.contains(&path) { return; }
+        self.conflict_seq = self.conflict_seq.wrapping_add(1);
+        self.conflict_selected = self.conflicts.iter().position(|p| *p == path).unwrap_or(0);
+        let ticket = self.conflict_seq;
+        self.conflict_file = None;
+        self.conflict_three_way = None;
+        self.conflict_loading = true;
+        self.conflict_error = None;
+        self.conflict_notice = None;
+        self.editing_line = None;
+        self.spawn(format!("conflict_file:{ticket}"), move |svc, repo| {
+            let tw = RepoService::three_way(svc, repo, &path)?;
+            let segments = if tw.binary { Vec::new() } else { RepoService::merge_segments(svc, &tw)?.0 };
+            Ok::<_, gitloom_core::Error>((path, tw, segments))
+        });
+    }
+
+    pub fn conflict_pick(&mut self, hunk: usize, side: Option<gitloom_core::model::Side>) {
+        if let Some(file) = self.conflict_file.as_mut() { file.pick_hunk(hunk, side); }
+    }
+
+    pub fn apply_conflict(&mut self, path: String) {
+        let Some(file) = self.conflict_file.as_ref().filter(|f| f.path == path) else { return; };
+        if file.pending() > 0 {
+            self.error = Some(tr("Merge result is incomplete. Resolve every conflict or manually edit the result."));
+            return;
+        }
+        let text = file.text();
+        let bytes = text.into_bytes();
+        if self.conflict_status.get(&path) == Some(&"applied") { return; }
+        self.conflict_resolve_seq = self.conflict_resolve_seq.wrapping_add(1);
+        self.conflict_status.insert(path.clone(), "staged");
+        let draft = file.clone();
+        let ticket = self.conflict_resolve_seq;
+        self.conflict_drafts.insert(path.clone(), draft);
+        self.conflict_notice = Some(tr("Staging the merge result…"));
+        self.spawn(format!("op:resolve:{ticket}"), move |svc, repo| svc.resolve_with(repo, &path, &bytes));
+    }
+
+    pub fn conflict_line_text(&self, index: usize, side: gitloom_core::model::Side) -> Option<String> {
+        let file = self.conflict_file.as_ref()?;
+        match file.segments.get(index)? {
+            MergeSegment::Conflict { ours, theirs, resolved, .. } if resolved.is_none() => Some(
+                if side == gitloom_core::model::Side::Ours { ours } else { theirs }.to_string()
+            ),
+            _ => None,
+        }
+    }
+
+    pub fn conflict_edit_line(&mut self, index: usize, text: String) {
+        let Some(file) = self.conflict_file.as_mut() else { return; };
+        if self.conflict_status.get(&file.path) == Some(&"applied") { return; }
+        if let Some(MergeSegment::Conflict { custom, .. }) = file.segments.get_mut(index) {
+            *custom = Some(text);
+            file.selected_line = Some(index);
+            file.editing = true;
+        }
+    }
+
     pub fn drain(&mut self) {
+        self.drain_events();
+        // The menu snapshot follows background loading. Right-clicking starts
+        // commit-file loading; once the queue is idle the rewrite actions that
+        // were waiting on it must become clickable without reopening the menu.
+        if let Some((commit, _)) = self.context_menu.clone() {
+            let menu = self.history_commands(&commit);
+            if !menu.is_empty() {
+                self.commit_menu = menu;
+            }
+        }
+        if self.conflict_resolver_open && self.conflict_error.is_none()
+            && self.conflict_file.is_none() && !self.conflict_loading
+            && !self.conflicts.is_empty() {
+            self.select_conflict(self.conflicts.first().unwrap().clone());
+        }
+    }
+
+    fn drain_events(&mut self) {
         let items: Vec<GitEvent> = self
             .events
             .lock()
@@ -408,7 +708,7 @@ impl GitLoomState {
         }
         for ev in items {
             self.pending = self.pending.saturating_sub(1);
-            let is_control = ev.key == "op" || ev.key == "cloned";
+            let is_control = ev.key == "op" || ev.key == "cloned" || ev.key == "updates" || ev.key.starts_with("op:");
             if ev.epoch != self.epoch && !is_control {
                 continue;
             }
@@ -418,7 +718,23 @@ impl GitLoomState {
                         match *v {
                             Ok(status) => {
                                 self.changes = change_entries(&status);
+                                let previous = self.conflicts.clone();
                                 self.conflicts = status.conflicts();
+                                self.conflict_three_way = None;
+                                if self.conflict_resolver_open {
+                                    let tab = self.active_tab;
+                                    if status.in_progress.is_none() || self.conflicts.is_empty() {
+                                        self.conflict_resolver_open = false;
+                                        self.clear_resolver();
+                                    } else if previous != self.conflicts {
+                                        let keep = self.conflict_file.as_ref().map(|f| f.path.clone());
+                                        self.open_resolver();
+                                        if let Some(path) = keep.filter(|p| self.conflicts.contains(p)) {
+                                            self.select_conflict(path);
+                                        }
+                                    }
+                                    self.active_tab = tab;
+                                }
                                 self.status = status;
                                 if self.selected_change.is_none() {
                                     if let Some(first) = self.changes.first().cloned() {
@@ -430,10 +746,48 @@ impl GitLoomState {
                         }
                     }
                 }
+                key if key.starts_with("conflict_file:") => {
+                    if key.strip_prefix("conflict_file:") != Some(self.conflict_seq.to_string().as_str()) { continue; }
+                    self.conflict_loading = false;
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<(String, ThreeWay, Vec<MergeSegment>)>>() {
+                        match *v {
+                            Ok((path, tw, segments)) => {
+                                self.conflict_error = None;
+                                self.conflict_three_way = Some(tw);
+                                let mut file = FileConflict::from_segments(path.clone(), segments);
+                                if self.conflict_status.get(&path) == Some(&"applied") {
+                                    file.selected_line = file.segments.iter().position(|s| matches!(s, MergeSegment::Conflict { .. }));
+                                    file.editing = false;
+                                }
+                                if file.selected_line.is_some_and(|i| i >= file.segments.len()) {
+                                    file.selected_line = None;
+                                    file.editing = false;
+                                }
+                                self.conflict_file = Some(file);
+                            }
+                            Err(e) => self.conflict_error = Some(e.to_string()),
+                        }
+                    }
+                }
                 "log" => {
                     if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<Commit>>>() {
                         if let Ok(commits) = *v {
                             self.commits = commits;
+                            if let Some(selected) = self.selected_commit.clone() {
+                                if let Some(fresh) = self.commits.iter().find(|c| c.hash == selected.hash) {
+                                    self.selected_commit = Some(fresh.clone());
+                                } else {
+                                    // A history rewrite moved or removed the selected
+                                    // commit. Never leave its stale details on screen.
+                                    self.selected_commit = None;
+                                    self.commit_files.clear();
+                                    self.diff = None;
+                                    self.diff_loading = false;
+                                    self.diff_side_rows.clear();
+                                    self.diff_empty = false;
+                                    self.set_diff_blame_target(None);
+                                }
+                            }
                         }
                     }
                 }
@@ -562,6 +916,7 @@ impl GitLoomState {
                     }
                 }
                 "diff" => {
+                    self.diff_loading = false;
                     if let Ok(v) = ev.value.downcast::<gitloom_core::Result<FileDiff>>() {
                         match *v {
                             Ok(d) => {
@@ -580,7 +935,7 @@ impl GitLoomState {
                         }
                     }
                 }
-                "op" => {
+                key if key == "op" || key.starts_with("op:") => {
                     if let Ok(v) = ev.value.downcast::<gitloom_core::Result<CommandOutput>>() {
                         match *v {
                             Ok(out) => {
@@ -597,15 +952,21 @@ impl GitLoomState {
                                 // still open is stale, and a failed plan is
                                 // deliberately kept by the error branch.
                                 self.rebase_plan.clear();
-                                let selected = self.selected_change.clone();
-                                self.refresh();
-                                if let Some(c) = selected {
-                                    self.select_change(c);
+                                self.conflict_marked.clear();
+                                self.history_base = None;
+                                if key == "op:rebase" { self.conflict_drafts.clear(); self.conflict_status.clear(); }
+                                if key.starts_with("op:resolve:") {
+                                    if let Some(file) = self.conflict_file.clone().filter(|f| matches!(self.conflict_status.get(&f.path), Some(&"staged"))) {
+                                        self.conflict_drafts.insert(file.path.clone(), file);
+                                    }
                                 }
+                                self.refresh();
                             }
                             Err(e) => {
                                 self.console.push((false, e.to_string()));
                                 self.error = Some(e.to_string());
+                                if key.starts_with("op:resolve:") { self.conflict_status.remove(&self.conflict_file.as_ref().map(|f| f.path.clone()).unwrap_or_default()); }
+                                else { self.history_base = None; }
                             }
                         }
                     }
@@ -622,6 +983,28 @@ impl GitLoomState {
                         }
                     }
                 }
+                "updates" => {
+                    self.update_loading = false;
+                    self.update_checked = true;
+                    if let Ok(v) = ev
+                        .value
+                        .downcast::<Result<Vec<crate::updates::ReleaseEntry>, String>>()
+                    {
+                        match *v {
+                            Ok(entries) => {
+                                self.update_entries = entries;
+                                self.update_error = None;
+                                if self
+                                    .update_expanded
+                                    .is_some_and(|index| index >= self.update_entries.len())
+                                {
+                                    self.update_expanded = None;
+                                }
+                            }
+                            Err(error) => self.update_error = Some(error),
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -634,6 +1017,9 @@ impl GitLoomState {
     pub fn open_repo(&mut self, path: PathBuf) {
         // Invalidate anything still in flight for the previous repository.
         self.epoch = self.epoch.wrapping_add(1);
+        self.clear_resolver();
+        self.conflict_resolver_open = false;
+        self.context_menu = None;
         match self.service.open(&path) {
             Ok(repo) => {
                 self.repo = Some(repo);
@@ -642,6 +1028,12 @@ impl GitLoomState {
                 self.changes.clear();
                 self.status = RepoStatus::default();
                 self.conflicts.clear();
+                self.conflict_paths.clear();
+                self.conflict_selected = 0;
+                self.conflict_three_way = None;
+                self.conflict_marked.clear();
+                self.history_base = None;
+                self.context_menu = None;
                 self.commits.clear();
                 self.branches.clear();
                 self.worktrees.clear();
@@ -652,6 +1044,7 @@ impl GitLoomState {
                 self.pr_list.clear();
                 self.commit_files.clear();
                 self.diff = None;
+                self.diff_loading = false;
                 self.diff_side_rows.clear();
                 self.diff_empty = false;
                 self.set_diff_blame_target(None);
@@ -753,12 +1146,23 @@ impl GitLoomState {
         self.load_active_tab();
     }
 
+    pub fn commit_menu_shortcut(&self, action: &str) -> Option<String> {
+        let command = action.split_once(':').map(|(key, _)| key)?;
+        let configured = self.settings.keymap.iter()
+            .find(|(id, _)| id.as_str() == command)
+            .map(|(_, binding)| binding.clone());
+        configured.filter(|s| !s.trim().is_empty())
+            .or_else(|| default_shortcut(command).map(str::to_string))
+    }
+
     pub fn select_commit(&mut self, c: Commit) {
         self.selected_commit = Some(c.clone());
         self.diff = None;
+        self.diff_loading = false;
         self.diff_side_rows.clear();
         self.diff_empty = false;
         self.commit_files = Vec::new();
+        self.error = None;
         self.set_diff_blame_target(None);
         let h = c.hash.clone();
         self.spawn("commit_files", move |s, r| s.commit_files(r, &h));
@@ -788,6 +1192,7 @@ impl GitLoomState {
         };
         let target = blame_target(&spec);
         self.diff = None;
+        self.diff_loading = true;
         self.diff_side_rows.clear();
         self.diff_empty = false;
         self.spawn("diff", move |s, r| s.file_diff(r, &DiffRequest::new(spec)));
@@ -810,9 +1215,9 @@ impl GitLoomState {
             }
             let _ = out_msg;
             if let Ok(mut q) = events.lock() {
-                q.push(GitEvent { key: "cloned".into(), value: Box::new(res), epoch });
+                q.push(GitEvent { ticket: 0, key: "cloned".into(), value: Box::new(res), epoch });
             }
-            GitEvent { key: String::new(), value: Box::new(()), epoch }
+            GitEvent { ticket: 0, key: String::new(), value: Box::new(()), epoch }
         });
     }
 
@@ -830,6 +1235,7 @@ impl GitLoomState {
         self.selected_commit = None;
         self.selected_change = Some(c.clone());
         self.diff = None;
+        self.diff_loading = true;
         self.diff_side_rows.clear();
         self.diff_empty = false;
         let spec = if c.untracked {
@@ -885,6 +1291,19 @@ impl GitLoomState {
 
     /// Common Git operations, all executed on the background executor.
     pub fn action(&mut self, key: &str) {
+        if key == "updates:check" {
+            self.check_updates();
+            return;
+        }
+        if let Some(source) = key.strip_prefix("updates:source:") {
+            let source = crate::updates::source_id(source);
+            if self.settings.update_source != source {
+                self.settings.update_source = source.to_string();
+                self.update_expanded = None;
+                self.save_settings();
+            }
+            return;
+        }
         if key == "refresh" {
             self.refresh();
             return;
@@ -1010,7 +1429,7 @@ impl GitLoomState {
             // Keep the plan until the operation succeeds. A conflict or a
             // stale range then leaves the editor open so it can be retried.
             let steps = self.rebase_plan.clone();
-            self.run_op(move |s, r| s.rebase_steps(r, &steps));
+            self.launch_history("rebase", move |s, r| s.rebase_steps(r, &steps));
             return;
         }
         if key == "rebase_cancel" {
@@ -1258,6 +1677,10 @@ impl GitLoomState {
                 "amend" => {
                     self.amend = !self.amend;
                 }
+                "auto_check_updates" => {
+                    self.settings.auto_check_updates = !self.settings.auto_check_updates;
+                    self.save_settings();
+                }
                 _ => {}
             }
             return;
@@ -1398,7 +1821,26 @@ impl GitLoomState {
 
     pub fn confirm_yes(&mut self) {
         let Some((_, _, key)) = self.confirm.take() else { return };
-        if let Some(name) = key.strip_prefix("delete_branch:") {
+        let key = key.as_str();
+        if key.starts_with("history_rebase_plan:") {
+            let hash = key["history_rebase_plan:".len()..].to_string();
+            self.selected_commit = Some(Commit { hash: hash.clone(), ..Commit::default() });
+            self.rebase_plan.clear();
+            self.spawn("rebase_plan", move |s, r| s.rebase_list(r, &hash));
+        } else if key.starts_with("history_drop:") {
+            let target = key["history_drop:".len()..].to_string();
+            self.launch_history("drop", move |s, r| s.drop_commit(r, &target));
+        } else if let Some(arg) = key.strip_prefix("history_reset_") {
+            let (target, mode) = match arg.rsplit_once(':') {
+                Some((mode, hash)) => (hash.to_string(), mode.to_string()),
+                None => return,
+            };
+            self.launch_history("reset", move |s, r| s.reset(r, &target, match mode.as_str() { "soft" => 0, "mixed" => 1, _ => 2 }));
+        } else if key.starts_with("history_checkout:") {
+            let target = key["history_checkout:".len()..].to_string();
+            self.launch_history("checkout", move |s, r| s.checkout_detached(r, &target));
+        } else if let Some(name) = key.strip_prefix("delete_branch:") {
+            let _ = name;
             let n = name.to_string();
             self.run_op(move |s, r| {
                 let b = s.branches(r)?.branches.into_iter().find(|b| b.name == n);
@@ -1449,10 +1891,30 @@ impl GitLoomState {
             self.error = Some(tr("This field cannot be empty"));
             return;
         }
+        if let Some(hash) = what.strip_prefix("history_reword:") {
+            self.prompt.take();
+            let target = hash.to_string();
+            self.edit_commit_message(&target, &value);
+            return;
+        }
         self.prompt.take();
+        if !matches!(what.as_str(), "new_branch" | "new_tag")
+            && !what.starts_with("history_new_branch:")
+            && !what.starts_with("history_new_tag:")
+        {
+            self.history_base = None;
+        }
         match what.as_str() {
-            "new_branch" => self.run_op(move |s, r| s.new_branch(r, &value, None, true)),
-            "new_tag" => self.run_op(move |s, r| s.create_tag(r, &value, None, None, false)),
+            "new_branch" => { let base = self.history_base.take(); self.launch_history("new_branch", move |s, r| s.new_branch(r, &value, base.as_deref(), true)); },
+            "new_tag" => { let base = self.history_base.take(); self.launch_history("new_tag", move |s, r| s.create_tag(r, &value, base.as_deref(), None, false)); },
+            w if w.starts_with("history_new_branch:") => {
+                let base = self.history_base.take();
+                self.launch_history("new_branch", move |s, r| s.new_branch(r, &value, base.as_deref(), true));
+            }
+            w if w.starts_with("history_new_tag:") => {
+                let base = self.history_base.take();
+                self.launch_history("new_tag", move |s, r| s.create_tag(r, &value, base.as_deref(), None, false));
+            }
             "stash" => self.run_op(move |s, r| s.stash_push(r, Some(&value), false, false, &[])),
             "remote_add" => {
                 let parts: Vec<&str> = value.splitn(2, char::is_whitespace).collect();
@@ -1562,7 +2024,7 @@ impl GitLoomState {
             }
             w if w.starts_with("reword:") => {
                 let hash = w["reword:".len()..].to_string();
-                self.run_op(move |s, r| s.reword_commit(r, &hash, &value));
+                self.edit_commit_message(&hash, &value);
             }
             "clone_url" => {
                 let parent = self.settings.default_clone_dir.clone().map(PathBuf::from)
@@ -1654,4 +2116,114 @@ impl GitLoomState {
             .map(|r| r.name.clone())
             .unwrap_or_else(|| "origin".to_string())
     }
+
+    pub fn close_context_menu(&mut self) {
+        self.context_menu = None;
+    }
+
+    pub fn conflict_choose_line(&mut self, index: usize) {
+        if let Some(file) = self.conflict_file.as_mut() {
+            if matches!(file.segments.get(index), Some(MergeSegment::Conflict { .. })) {
+                file.selected_line = Some(index);
+                file.editing = true;
+                self.editing_line = Some(index);
+            }
+        }
+    }
+
+    pub fn conflict_input_text(&self, path: &str, index: usize) -> String {
+        let Some(file) = self.conflict_file.as_ref().filter(|f| f.path == path) else { return String::new(); };
+        file.segments.get(index).and_then(|s| s.resolved_text()).unwrap_or("").to_string()
+    }
+
+    pub fn conflict_pick_both(&mut self, index: usize) {
+        let Some(file) = self.conflict_file.as_mut() else { return; };
+        if let Some(MergeSegment::Conflict { ours, theirs, .. }) = file.segments.get(index) {
+            let mut both = ours.clone();
+            if !both.is_empty() && !both.ends_with('\n') { both.push('\n'); }
+            both.push_str(theirs);
+            self.conflict_edit_line(index, both);
+        }
+    }
+
+    pub fn conflict_fill_empty_combinations(&mut self) {
+        let count = self.conflict_file.as_ref().map(|f| f.segments.len()).unwrap_or(0);
+        for index in 0..count {
+            let unresolved = self.conflict_file.as_ref().and_then(|f| f.segments.get(index)).is_some_and(|s| matches!(s, MergeSegment::Conflict { resolved: None, custom: None, .. }));
+            if unresolved { self.conflict_pick_both(index); }
+        }
+    }
+
+    pub fn conflict_save_custom(&mut self, text: String) {
+        let Some(file) = self.conflict_file.as_mut() else { return; };
+        if self.conflict_status.get(&file.path) == Some(&"applied") { return; }
+        let Some(index) = self.editing_line.or(file.selected_line) else { return; };
+        if let Some(MergeSegment::Conflict { custom, .. }) = file.segments.get_mut(index) {
+            *custom = Some(text);
+            file.selected_line = Some(index);
+        }
+        file.editing = false;
+        self.editing_line = None;
+    }
+
+    pub fn pending_operations(&self) -> bool { self.pending > 0 }
+
+    pub fn commit_action(&mut self, command: &str, arg: &str) {
+        if !command.starts_with("history_") || arg.is_empty() { return; }
+        self.context_menu = None;
+        self.commit_menu.clear();
+        let Some(commit) = self.commits.iter().find(|c| c.hash == arg).cloned() else {
+            self.error = Some(tr("Select a commit first"));
+            return;
+        };
+        let hash = commit.hash.clone();
+        let short = commit.short_hash().to_string();
+        if !self.history_commands(&commit).iter().any(|cmd| cmd.action == format!("{command}:{hash}") && cmd.enabled) {
+            self.error = Some(tr("Unsupported action"));
+            return;
+        }
+        match command {
+            "history_reword" => self.open_prompt(tr("Edit Commit Message"), commit.subject.clone(), format!("history_reword:{hash}")),
+            "history_drop" => self.confirm = Some((
+                tr("Drop Commit"),
+                trf(
+                    r#"Drop commit "{subject}"? Its descendant commits will be replayed."#,
+                    &[("subject", &commit.subject)],
+                ),
+                format!("history_drop:{hash}"),
+            )),
+            "history_reset_soft" | "history_reset_mixed" | "history_reset_hard" => {
+                let mode = match command { "history_reset_soft" => "soft", "history_reset_mixed" => "mixed", _ => "hard" };
+                let text = match mode {
+                    "hard" => trf(
+                        "Reset to {short} in hard mode? This will discard all uncommitted changes.",
+                        &[("short", &short)],
+                    ),
+                    "mixed" => trf(
+                        "Reset to {short} in mixed mode? This will reset your current branch index and leave uncommitted changes.",
+                        &[("short", &short)],
+                    ),
+                    _ => trf(
+                        "Reset to {short} in soft mode? This will move branch HEAD but leave both index and working tree unchanged.",
+                        &[("short", &short)],
+                    ),
+                };
+                self.confirm = Some((tr("Reset"), text, format!("history_reset_{mode}:{hash}")));
+            }
+            "history_checkout" => self.confirm = Some((
+                tr("Checkout"),
+                trf("Checkout {short} (detached HEAD)?", &[("short", &short)]),
+                format!("history_checkout:{hash}"),
+            )),
+            "history_new_branch" => { self.history_base = Some(hash.clone()); self.open_prompt(tr("New Branch"), String::new(), format!("history_new_branch:{hash}")); },
+            "history_new_tag" => { self.history_base = Some(hash.clone()); self.open_prompt(tr("New Tag"), String::new(), format!("history_new_tag:{hash}")); },
+            "history_rebase_plan" => self.confirm = Some((tr("Interactive Rebase…"), tr("Choose which commits to rewrite on the current branch.").into(), format!("history_rebase_plan:{hash}"))),
+            "history_copy_hash" => { self.clipboard_hash = Some(hash); }
+            "history_copy_subject" => { self.clipboard_subject = Some(commit.subject.clone()); }
+            "history_cherry_pick" => { self.launch_history("cherry", move |s, r| s.cherry_pick(r, &hash, false)); }
+            "history_revert" => { self.launch_history("revert", move |s, r| s.revert(r, &hash)); }
+            _ => self.error = Some(tr("Unsupported action")),
+        }
+    }
+
 }

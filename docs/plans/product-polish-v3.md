@@ -1,6 +1,7 @@
 # 商业级产品化：图标、行内 Blame、布局验收与平台/功能对齐
 
-> Status: Done
+> Status: 0.3.0 local release candidate verified; remaining IDEA gaps listed below
+> Updated: 2026-12-26
 > Created: 2026-12-25
 
 ## 1. 背景与目标
@@ -95,9 +96,10 @@
   Inline blame 开关，View 菜单和 Find Action 也可切换。中文实机截图
   `.tmp/inline-blame-demo2.png` 已验证选中行、作者/时间/摘要和注解条排版。
 - **图标体系。** 导航栏换成原创多色 SVG 图标（`app/src/icon_art.rs`），不再全部依赖
-  Lucide 单色字形；变更列表和提交文件列表增加 11 类原创彩色文件类型标识，保留原有
-  M/A/D 状态徽标。应用 logo、窗口图标和欢迎页原资产不变。`.tmp/icons-colour.png`、
-  `.tmp/icons-files.png` 已做实机截图验收。
+   Lucide 单色字形；变更列表和提交文件列表增加 11 类原创彩色文件类型标识，保留原有
+  M/A/D 状态徽标。0.3.0 的应用 logo、窗口/安装器图标、README 与欢迎页已统一为四色
+  地铁线网（`assets/logo.svg`、`app/assets/icon.ico`）。0.3.0 的界面证据见
+  `docs/screenshots/v0.3.0/` 的提交详情、彩色文件列表与提交操作菜单三张实机截图。
 - **Code review 整改。** 修复了会导致静默丢提交或跨仓库改写 HEAD 的问题：交互式 rebase
   与 Drop Commit 必须经过完整提交链校验，分支移动或过滤视图不会绕过校验；amend 随仓库
   切换复位。修复了 merge / cherry-pick / revert 冲突时 Continue / Skip / Abort 误用
@@ -114,15 +116,36 @@
   windows-latest x64、windows-11-arm ARM64、macos-15-intel x64、macos-15 arm64、
   ubuntu-latest x64、ubuntu-24.04-arm arm64；固定 nightly，执行 check/test、release
   构建、`gitloom --version` 冒烟和归档/校验和；所有目标成功后由单独 publish job 发布。
-  YAML 已做静态校验。`gitloom --version` 本地实测输出 `gitloom 0.2.0`。
-- **验证。** 最终修改后 `cargo +nightly test --workspace --offline` 全通过：app 7、
-  core 单元 34、真实 Git 集成 14、doc-tests 0；`cargo +nightly check --workspace
-  --offline` 通过（8 个未使用/死代码类 warning）。已用 GPUI 调试构建在 Windows x64
-  实机截图检查中文 Commit 页、图标、inline blame 和设置页。CI 配置只做了本地 YAML
-  校验与 Windows x64 实跑；macOS/Linux 及 ARM64 runner 尚需在 GitHub Actions 上验证。
-- **尚未对齐的 IDEA 能力（后续可继续）**：多冲突列表与三路合并编辑器、全分支 log
-  graph / 丰富筛选 / reflog、log 右键 reset/checkout/new branch/tag、分支重命名与
-  upstream/compare 菜单、merge 选项 / commit template、Compare / external diff、
+  YAML 已做静态校验。`gitloom --version` 曾实测输出 `gitloom 0.2.0`（当时的未发布本地构建）。
+- **收尾验证（2026-12-26）：** 最终 0.3.0 的 `cargo +nightly test --workspace --offline
+  --no-fail-fast` 通过：app 10、core 单元 38、真实 Git 集成 14；`cargo +nightly check
+  --workspace --offline` 通过（19 个既有 warning）。`cargo +nightly build -p gitloom
+  --release --offline` 通过，产物 `--version` 为 `gitloom 0.3.0`，并用它生成
+  `dist/gitloom-windows-setup.exe`。`cargo +nightly fmt --all -- --check` 因该 nightly
+  toolchain 未安装 rustfmt 未能执行。此前的 Windows x64 实机截图验收见上文；CI 配置只
+  做了本地 YAML 校验与 Windows x64 编译/测试，macOS/Linux 及 ARM64 runner 仍以 GitHub
+  Actions 实跑为准。
+- **0.3.0 产品化收尾（2026-12-26）。** 根视图原先没有可聚焦的 FocusHandle，只有在
+  prompt 打开后才偶然收到快捷键；`main.rs` 现持有 `root_focus`，启动时聚焦并在 prompt
+  关闭后恢复。选中提交后 `show_context_menu` 先构造菜单再选择提交，`drain` 在打开期间
+  重新计算可用项；history 菜单标签、确认框和 Esc / Enter 行为已本地化。真实窗口逐项验证：
+  F2 reword、Drop、Cherry-pick、Revert、soft/mixed/hard reset、checkout、新建分支、复制哈希
+  与主题，以及交互式 rebase 的 Esc 取消。更新中心新增 GitHub Releases / 镜像源、自动检查、
+  检查按钮、近期 release 列表和仓库/设备信息；语言系统默认、字体家族与 14 档字号已接入。
+  图标改为四色地铁线网（`assets/logo.svg` → `app/assets/icon.ico` 九档 16–256px，并用于
+  安装器）。Windows NSIS 安装器支持自选安装目录、双语页面与卸载。README、CHANGELOG、
+  `VERSIONING.md`、`docs/releases/v0.3.0.md` 已按 0.3.0 更新；发布 workflow 补上 publish
+  checkout、`GH_REPO` 与 Windows setup 构建/上传。
+- **尚未对齐的 IDEA 能力（后续可继续）**：全分支 log graph / 丰富筛选 / reflog、分支
+  重命名与 upstream/compare 菜单、merge 选项 / commit template、Compare / external diff、
   annotated tag / stash 预览与选项、patch/shelve、blame 跳转提交或 annotate 指定
-  revision，以及 worktree/remote/submodule/PR/console 的低频补齐。README 已删去未
-  实现的“分支重命名”声明，其余未实现项不写成已支持。
+  revision，以及 worktree/remote/submodule/PR/console 的低频补齐。Windows x64 已实窗
+  验收；其他平台依赖原生 CI 构建。更新源 / 发布 feed 的联网检查要在发布后用真实窗口
+  复查，发布前不应把本地构建当成 GitHub Release 已发布。
+- **Windows 安装器烟雾测试（2026-12-26）：** 以隔离的 TEMP 目录运行
+  `gitloom-windows-setup.exe /S /D=<临时目录>` 成功（无 TEMP 时本机 NSIS 报
+  `Error writing temporary file`）：gitloom.exe、README、CHANGELOG、LICENSE、uninstall.exe
+  落地，安装后的 `gitloom --version` 为 0.3.0；`uninstall.exe /S` 能删除目录。此主机上
+  NSIS（包括最小独立探针）向 HKCU 写注册表失败，因此开始菜单快捷方式、桌面快捷方式和
+  “已安装的应用”卸载项未能在本机实窗验证，仍需在普通 Windows 环境复核。安装器源脚本
+  包含这些功能，发布前请把这三点视为未实测项。

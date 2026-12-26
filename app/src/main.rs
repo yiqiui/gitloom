@@ -5,9 +5,11 @@
 //! and the small amount of view state needed to drive it.
 
 mod app_view;
+mod review_ui;
 mod icon_art;
 mod settings_ui;
 mod state;
+mod updates;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -16,8 +18,8 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::gpui::{
-    px, size, App, Bounds, Context, Entity, Hsla, IntoElement, Render, Rgba, Window,
-    WindowBounds, WindowOptions,
+    px, size, App, Bounds, Context, Entity, FocusHandle, Hsla, IntoElement, Render, Rgba,
+    SharedString, Window, WindowBounds, WindowOptions,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::Focusable;
@@ -28,9 +30,19 @@ pub(crate) struct GitLoomApp {
     pub(crate) commit_input: Entity<TextareaState>,
     pub(crate) prompt_input: Entity<InputState>,
     prompt_version_seen: u64,
+    pub(crate) root_focus: FocusHandle,
+    prompt_was_open: bool,
+    pub(crate) inline_version_seen: Option<(String, usize)>,
+    pub(crate) inline_input_value: String,
+    pub(crate) inline_focus: bool,
+    pub(crate) inline_version_seen_prompt: Option<String>,
     pub(crate) pending_theme: Option<ThemeMode>,
     pub(crate) pending_custom_theme: bool,
     pub(crate) pending_font_size: bool,
+    pub(crate) default_font_family: SharedString,
+    pub(crate) default_mono_font_family: SharedString,
+    pub(crate) font_family_picker_open: bool,
+    pub(crate) font_size_picker_open: bool,
 }
 
 /// Convert a `#rrggbb` setting value into a GPUI color.
@@ -64,7 +76,49 @@ fn apply_custom_theme_colors(t: &gitloom_core::settings::CustomTheme, cx: &mut A
 }
 
 impl GitLoomApp {
-    pub(crate) fn menu_action(&mut self, action: &str) {
+    pub(crate) fn menu_action(&mut self, action: &str, cx: &mut Context<Self>) {
+        // Presets change the palette through the App context, not a window.
+        // Apply a queued palette before the palette snapshot is taken for this frame.
+        if let Some(mode) = self.pending_theme.take() {
+            Theme::change(mode, None, cx);
+            self.pending_custom_theme = true;
+        }
+        if std::mem::take(&mut self.pending_custom_theme) {
+            apply_custom_theme_colors(&self.state.settings.custom_theme, cx);
+        }
+        if action == "font_picker:family" {
+            self.font_family_picker_open = !self.font_family_picker_open;
+            self.font_size_picker_open = false;
+            return;
+        }
+        if action == "font_picker:size" {
+            self.font_size_picker_open = !self.font_size_picker_open;
+            self.font_family_picker_open = false;
+            return;
+        }
+        if let Some(size) = action.strip_prefix("font_size:") {
+            if let Ok(size) = size.parse::<f32>() {
+                let size = size.clamp(8.0, 32.0);
+                if (self.state.settings.font_size - size).abs() > f32::EPSILON {
+                    self.state.settings.font_size = size;
+                    self.pending_font_size = true;
+                    self.state.save_settings();
+                }
+            }
+            self.font_family_picker_open = false;
+            self.font_size_picker_open = false;
+            return;
+        }
+        if let Some(family) = action.strip_prefix("font_family:") {
+            if self.state.settings.font_family != family {
+                self.state.settings.font_family = family.to_string();
+                self.pending_font_size = true;
+                self.state.save_settings();
+            }
+            self.font_family_picker_open = false;
+            self.font_size_picker_open = false;
+            return;
+        }
         match action {
             "open_commit" | "tab:commit" => {
                 self.state.set_tab(Tab::Commit);
@@ -82,9 +136,34 @@ impl GitLoomApp {
             }
             "font:+" => self.adjust_font(1.0),
             "font:-" => self.adjust_font(-1.0),
+            "font_family_system" => {
+                self.font_family_picker_open = false;
+                self.font_size_picker_open = false;
+                if !self.state.settings.font_family.is_empty() {
+                    self.state.settings.font_family.clear();
+                    self.pending_font_size = true;
+                    self.state.save_settings();
+                }
+            }
             "none" => {}
             _ => self.state.action(action),
         }
+    }
+
+    pub(crate) fn run_commit_command(&mut self, action: &str, cx: &mut Context<Self>) {
+        let Some((command, arg)) = action.split_once(':') else { return; };
+        if !arg.trim().is_empty() {
+            self.state.commit_action(command, arg);
+        }
+        self.state.close_context_menu();
+        cx.notify();
+    }
+
+    pub(crate) fn select_resolver_file(&mut self, path: String, cx: &mut Context<Self>) {
+        self.state.conflict_notice = None;
+        self.state.editing_line = None;
+        self.state.select_conflict(path);
+        cx.notify();
     }
 
     fn switch_theme(&mut self, light: bool) {
@@ -103,12 +182,13 @@ impl GitLoomApp {
             ThemeMode::Dark
         });
         self.pending_custom_theme = true;
+        self.pending_font_size = true;
         self.state.save_settings();
     }
 
     fn adjust_font(&mut self, delta: f32) {
         let current = self.state.settings.font_size;
-        let next = (current + delta).clamp(10.0, 20.0);
+        let next = (current + delta).clamp(8.0, 32.0);
         if (next - current).abs() > f32::EPSILON {
             self.state.settings.font_size = next;
             self.pending_font_size = true;
@@ -120,6 +200,15 @@ impl GitLoomApp {
 impl Render for GitLoomApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.state.drain();
+        review_ui::sync_inline_editor(self, window, cx);
+        let prompt_open = self.state.prompt.is_some();
+        if self.prompt_was_open && !prompt_open {
+            window.focus(&self.root_focus, cx);
+        }
+        self.prompt_was_open = prompt_open;
+        if std::mem::take(&mut self.inline_focus) {
+            self.prompt_input.update(cx, |input, cx| input.focus(window, cx));
+        }
         if self.prompt_version_seen != self.state.prompt_version {
             self.prompt_version_seen = self.state.prompt_version;
             let initial = self
@@ -147,13 +236,32 @@ impl Render for GitLoomApp {
         if self.pending_font_size {
             self.pending_font_size = false;
             let fs = px(self.state.settings.font_size * 1.15);
+            let chosen = self.state.settings.font_family.trim().to_string();
+            let (family, mono_family) = if chosen.is_empty() {
+                (
+                    self.default_font_family.clone(),
+                    self.default_mono_font_family.clone(),
+                )
+            } else {
+                (SharedString::from(chosen.clone()), SharedString::from(chosen))
+            };
             Theme::update(cx, |t| {
                 t.font_size = fs;
                 t.mono_font_size = fs * 0.86;
+                t.font_family = family;
+                t.mono_font_family = mono_family;
             });
         }
         if std::mem::take(&mut self.state.pending_save) {
             self.state.save_settings();
+        }
+        if let Some(text) = self
+            .state
+            .clipboard_hash
+            .take()
+            .or_else(|| self.state.clipboard_subject.take())
+        {
+            self.state.set_clipboard(text, cx);
         }
 
         app_view::render_shell(self, window, cx)
@@ -220,16 +328,29 @@ fn main() {
                     };
                     Theme::change(mode, None, cx);
                     apply_custom_theme_colors(&state.settings.custom_theme, cx);
+                    let theme = Theme::global(cx).clone();
 
-                    let app = cx.new(|_| GitLoomApp {
+                    let app = cx.new(|cx| GitLoomApp {
                         state,
                         commit_input: commit_input.clone(),
                         prompt_input: prompt_input.clone(),
                         prompt_version_seen: 0,
+                        root_focus: cx.focus_handle(),
+                        prompt_was_open: false,
+                        inline_version_seen: None,
+                        inline_input_value: String::new(),
+                        inline_focus: false,
+                        inline_version_seen_prompt: None,
                         pending_theme: None,
                         pending_custom_theme: false,
                         pending_font_size: true,
+                        default_font_family: theme.font_family.clone(),
+                        default_mono_font_family: theme.mono_font_family.clone(),
+                        font_family_picker_open: false,
+                        font_size_picker_open: false,
                     });
+                    let root_focus = app.read(cx).root_focus.clone();
+                    window.focus(&root_focus, cx);
 
                     let weak = app.downgrade();
                     let commit_ref = commit_input.clone();
@@ -250,10 +371,25 @@ fn main() {
                             match ev {
                                 InputEvent::Change => {
                                     let value = prompt_ref.read(cx).value().to_string();
-                                    app.update(cx, |this, _| this.state.input = value);
+                                    app.update(cx, |this, _| {
+                                        if let Some(index) = this.state.editing_line {
+                                            if !value.contains('\n') {
+                                                this.inline_input_value = value.clone();
+                                                this.state.conflict_edit_line(index, value.clone());
+                                            }
+                                        }
+                                        this.state.input = value;
+                                    });
                                 }
                                 InputEvent::PressEnter { .. } => {
-                                    app.update(cx, |this, _| this.state.submit_prompt());
+                                    app.update(cx, |this, cx| {
+                                        if this.state.editing_line.is_some() {
+                                            this.state.conflict_save_custom(this.inline_input_value.clone());
+                                        } else {
+                                            this.state.submit_prompt();
+                                        }
+                                        cx.notify();
+                                    });
                                 }
                                 _ => {}
                             }

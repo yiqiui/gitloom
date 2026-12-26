@@ -1,20 +1,63 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <!-- GitLoom logo: two branch lines woven into one commit node -->
+  <!-- GitLoom logo: a commit-graph branch loop drawn as a four-colour metro map. -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3574F0"/>
-      <stop offset="1" stop-color="#1E4FBF"/>
+    <radialGradient id="bg" cx="50%" cy="40%" r="80%">
+      <stop offset="0" stop-color="#1C3558"/>
+      <stop offset="0.55" stop-color="#102139"/>
+      <stop offset="1" stop-color="#091321"/>
+    </radialGradient>
+    <linearGradient id="blue" gradientUnits="userSpaceOnUse" x1="30" y1="106" x2="30" y2="22">
+      <stop offset="0" stop-color="#5C8BFF"/>
+      <stop offset="0.5" stop-color="#36C6FF"/>
+      <stop offset="1" stop-color="#6CE5FF"/>
+    </linearGradient>
+    <linearGradient id="amber" gradientUnits="userSpaceOnUse" x1="30" y1="36" x2="108" y2="36">
+      <stop offset="0" stop-color="#FFD166"/>
+      <stop offset="0.5" stop-color="#FFA94D"/>
+      <stop offset="1" stop-color="#FF873D"/>
+    </linearGradient>
+    <linearGradient id="pink" gradientUnits="userSpaceOnUse" x1="108" y1="46" x2="108" y2="80">
+      <stop offset="0" stop-color="#FF7AA8"/>
+      <stop offset="1" stop-color="#F04CB0"/>
+    </linearGradient>
+    <linearGradient id="mint" gradientUnits="userSpaceOnUse" x1="108" y1="80" x2="30" y2="80">
+      <stop offset="0" stop-color="#2DD4BF"/>
+      <stop offset="0.55" stop-color="#42E6A4"/>
+      <stop offset="1" stop-color="#97E56A"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7DDFFF" stop-opacity=".48"/>
+      <stop offset=".48" stop-color="#FFFFFF" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#FF8AC4" stop-opacity=".35"/>
     </linearGradient>
   </defs>
+
   <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
-  <!-- main line (white) -->
-  <path d="M40 22 V58 Q40 70 52 70 H76 Q88 70 88 82 V106" fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-  <!-- feature branch (orange) -->
-  <path d="M40 58 Q40 46 52 46 H64 Q76 46 76 34 V22" fill="none" stroke="#FC801D" stroke-width="10" stroke-linecap="round"/>
-  <!-- join node -->
-  <circle cx="88" cy="70" r="11" fill="#FFFFFF"/>
-  <circle cx="88" cy="70" r="5" fill="#1E4FBF"/>
-  <!-- start nodes -->
-  <circle cx="40" cy="22" r="8" fill="#FFFFFF"/>
-  <circle cx="76" cy="22" r="8" fill="#FC801D"/>
+  <rect x="5.25" y="5.25" width="117.5" height="117.5" rx="26.75" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
+
+  <!-- The branch leaves the trunk in amber, turns pink round the east side, and rejoins in mint. -->
+  <path d="M30 46 H44 Q56 46 56 34 V33 Q56 25 66 25 H96 Q108 25 108 37 V46"
+        fill="none" stroke="url(#amber)" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M108 46 V80"
+        fill="none" stroke="url(#pink)" stroke-width="10.5" stroke-linecap="round"/>
+  <path d="M108 80 V82 Q108 94 96 94 H66 Q56 94 56 84 V80 Q56 68 44 68 H30"
+        fill="none" stroke="url(#mint)" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- The blue trunk carries commit stops and two interchange stations. -->
+  <path d="M30 106 V22"
+        fill="none" stroke="url(#blue)" stroke-width="11" stroke-linecap="round"/>
+
+  <circle cx="78" cy="25" r="5.2" fill="#0E2138" stroke="#FFE3A6" stroke-width="2.4"/>
+  <circle cx="108" cy="63" r="5.2" fill="#0E2138" stroke="#FFB5D1" stroke-width="2.4"/>
+  <circle cx="78" cy="94" r="5.2" fill="#0E2138" stroke="#BFF6DB" stroke-width="2.4"/>
+  <circle cx="30" cy="88" r="4.8" fill="#0E2138" stroke="#9BEAFF" stroke-width="2.4"/>
+
+  <circle cx="30" cy="22" r="8.6" fill="#F8FCFF"/>
+  <circle cx="30" cy="22" r="4.3" fill="#4CCBFF"/>
+  <circle cx="30" cy="106" r="8.6" fill="#F8FCFF"/>
+  <circle cx="30" cy="106" r="4.3" fill="#5C8BFF"/>
+
+  <circle cx="30" cy="46" r="9.5" fill="#F8FCFF"/>
+  <circle cx="30" cy="46" r="5.2" fill="#102139"/>
+  <circle cx="30" cy="68" r="9.5" fill="#F8FCFF"/>
+  <circle cx="30" cy="68" r="5.2" fill="#102139"/>
 </svg>

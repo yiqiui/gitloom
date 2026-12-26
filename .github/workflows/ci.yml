@@ -134,6 +134,10 @@ jobs:
           Remove-Item "dist/gitloom.exe"
           $h = (Get-FileHash "dist/${{ matrix.artifact }}.zip" -Algorithm SHA256).Hash.ToLower()
           "$h  ${{ matrix.artifact }}.zip" | Out-File -Encoding ascii "dist/${{ matrix.artifact }}.zip.sha256"
+      - name: Build Windows installer
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: ./scripts/build-windows-installer.ps1 -ExePath "target/${{ matrix.target }}/release/gitloom.exe" -OutputDir dist
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: |
@@ -150,6 +154,15 @@ jobs:
             dist/${{ matrix.artifact }}.zip.sha256
             dist/${{ matrix.artifact }}.tar.gz
             dist/${{ matrix.artifact }}.tar.gz.sha256
+      - name: Upload Windows installer
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitloom-windows-setup
+          if-no-files-found: error
+          path: |
+            dist/gitloom-windows-setup.exe
+            dist/gitloom-windows-setup.exe.sha256
 
   publish:
     name: Publish GitHub Release
@@ -159,6 +172,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The release notes live in the repository, and gh needs a git remote to
+      # resolve the repository for `gh release ...` commands.
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: gitloom-*
@@ -168,6 +184,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           NOTES="docs/releases/${GITHUB_REF_NAME}.md"

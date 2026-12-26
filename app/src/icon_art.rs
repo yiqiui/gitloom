@@ -1,12 +1,15 @@
 //! GitLoom's hand-drawn icon family.
 //!
-//! The icons share a single 24px grid and a woven-ribbon language: crisp
-//! `currentColor` line work with one warm thread woven into every glyph.  The
-//! accent thread keeps the rail recognisable at a glance even when inactive,
-//! while the main stroke follows the theme (muted grey or accent blue).
+//! The navigation icons use a **transit-map** language: thick, rounded metro
+//! lines in distinct operation colours, station rings and interchange nodes.
+//! Each tab owns a palette (commit blue + amber, history teal + gold, branches
+//! blue + green, stash violet + cyan, …) so the rail stays readable at a glance
+//! even without labels.  Fixed colours are deliberate: replacing the whole
+//! glyph with a single theme ink erased the personality the rail had earned.
 //!
-//! They are embedded as raw SVG bytes so GPUI's icon renderer can recolour
-//! them without touching the asset bundle.
+//! They are embedded as raw SVG bytes so GPUI can paint them without touching
+//! the asset bundle.  The mask `Icon` path remains available for compact
+//! controls where a monochrome silhouette is the right choice.
 
 use std::sync::Arc;
 
@@ -53,79 +56,81 @@ impl Glyph {
 
     pub(crate) fn svg(self) -> &'static [u8] {
         match self {
-            Self::Commit => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M12 3.4 20.6 12 12 20.6 3.4 12Z" stroke-width="1.65"/>
-  <circle cx="12" cy="12" r="2.7" fill="#F2A33C" stroke="none"/>
-  <path d="M12 6.2v2.2M12 15.6v2.2" stroke-width="1.45" opacity=".55"/>
+            Self::Commit => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2.6 12h5.1M16.3 12h5.1" stroke="#56A8FF" stroke-width="2.7"/>
+  <circle cx="12" cy="12" r="4.3" fill="#171B26" stroke="#FFB454" stroke-width="2.5"/>
+  <circle cx="12" cy="12" r="1.3" fill="#FFB454"/>
+  <path d="M5.4 16.7h4.1M14.5 16.7h4.1" stroke="#8E7CFF" stroke-width="2" opacity=".9"/>
 </svg>"##,
-            Self::History => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M20 12a8 8 0 1 1-2.3-5.7" stroke-width="1.65"/>
-  <path d="M20.2 4.7v4.7h-4.7" stroke-width="1.65"/>
-  <path d="M12 8.2v4.4l2.9 1.7" stroke="#E7BC62" stroke-width="1.9"/>
+            Self::History => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="12" cy="12" r="8.3" fill="#5EEAD4" fill-opacity=".1" stroke="#40C8BE" stroke-width="2.5"/>
+  <path d="M12 7.2V12l3.2 2" stroke="#FFB454" stroke-width="2.4"/>
+  <circle cx="12" cy="12" r="1.65" fill="#FFB454"/>
+  <path d="M18.5 5.9a8.4 8.4 0 0 1 1.4 2" stroke="#8E7CFF" stroke-width="2.4"/>
+  <circle cx="20.2" cy="9.3" r="1.25" fill="#8E7CFF"/>
 </svg>"##,
-            Self::Branches => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <circle cx="6.6" cy="5.6" r="2.15"/>
-  <circle cx="6.6" cy="18.4" r="2.15"/>
-  <path d="M6.6 7.8v8.4"/>
-  <path d="M6.6 13.1c3.4 0 5.2-1.2 7.2-3.2 1.1-1.1 2.5-1.7 3.9-1.7"/>
-  <circle cx="18.9" cy="8.1" r="2.1" fill="#69C8A2" stroke="none"/>
+            Self::Branches => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M6.5 5.3v13.4" stroke="#56A8FF" stroke-width="2.6"/>
+  <path d="M6.5 13.3c.2-3 2.6-4 5.3-4h3.6" stroke="#62D39B" stroke-width="2.6"/>
+  <circle cx="6.5" cy="5.2" r="2.35" fill="#56A8FF"/>
+  <circle cx="6.5" cy="18.9" r="2.35" fill="#56A8FF"/>
+  <circle cx="18" cy="9.3" r="2.55" fill="#62D39B"/>
+  <circle cx="18" cy="9.3" r="1" fill="#171B26"/>
 </svg>"##,
-            Self::Worktree => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M3.6 8.1V6.5c0-1 .8-1.8 1.8-1.8h4.1l2 2h7.4c1 0 1.7.8 1.7 1.8v8c0 1-.8 1.8-1.8 1.8H5.3c-1 0-1.7-.8-1.7-1.8Z"/>
-  <path d="M8.9 16.4v-4.3" stroke="#6BB9F0" stroke-width="1.9"/>
-  <circle cx="8.9" cy="11.8" r="1.55" fill="#6BB9F0" stroke="none"/>
-  <path d="M8.9 14.3c1.8 0 2.5.9 4.3.9h1.6" stroke="#6BB9F0" stroke-width="1.9"/>
-  <circle cx="15.6" cy="15.2" r="1.55" fill="#6BB9F0" stroke="none"/>
+            Self::Worktree => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3.1 7.1c0-1.2.9-2.1 2.1-2.1h4l2.1 2.2h7.4c1.2 0 2.1.9 2.1 2.1v7.6c0 1.2-.9 2.1-2.1 2.1H5.2c-1.2 0-2.1-.9-2.1-2.1Z" fill="#56A8FF" fill-opacity=".13" stroke="#5DB6FF" stroke-width="2.25"/>
+  <path d="M8.6 16.3v-4.1m0 2.1c2.1 0 3.3-2 5.6-2" stroke="#FFB454" stroke-width="2.2"/>
+  <circle cx="8.6" cy="11.6" r="1.7" fill="#FFB454"/>
+  <circle cx="15.1" cy="12.3" r="1.7" fill="#F472B6"/>
 </svg>"##,
-            Self::Stashes => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M12 3.4 20.6 8 12 12.6 3.4 8Z"/>
-  <path d="M4.3 12.2 12 16 19.7 12.2" opacity=".72"/>
-  <path d="M4.3 16.2 12 20 19.7 16.2" opacity=".4"/>
-  <path d="M12 6.4v3" stroke="#A796F5" stroke-width="1.9"/>
-  <circle cx="12" cy="10.1" r="1.35" fill="#A796F5" stroke="none"/>
+            Self::Stashes => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 3.4 20.4 7.5 12 11.6 3.6 7.5Z" fill="#A78BFA" fill-opacity=".22" stroke="#B794F4" stroke-width="2.15"/>
+  <path d="M4.3 11.4 12 15.1l7.7-3.7" stroke="#56A8FF" stroke-width="2.5"/>
+  <path d="M4.3 15.5 12 19.2l7.7-3.7" stroke="#5EEAD4" stroke-width="2.5"/>
+  <circle cx="12" cy="7.5" r="1.55" fill="#FFD166"/>
 </svg>"##,
-            Self::Tags => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M3.6 11.4V5.5c0-1 .8-1.8 1.8-1.8h5.9l9.1 9.1a1.5 1.5 0 0 1 0 2.1l-6.9 6.9a1.5 1.5 0 0 1-2.1 0Z"/>
-  <circle cx="8.1" cy="8.1" r="1.65" fill="#E88BA5" stroke="none"/>
-  <path d="M12.1 12.2 16 16.1" stroke="#E88BA5" stroke-width="1.7" opacity=".8"/>
+            Self::Tags => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3.3 11.2V5.3c0-1.1.9-2 2-2h5.9c.6 0 1.1.2 1.5.6l8.1 8.1c.8.8.8 2.2 0 3l-6.1 6.1a2.1 2.1 0 0 1-3 0l-8.1-8.1a2.1 2.1 0 0 1-.3-1.8Z" fill="#F472B6" fill-opacity=".14" stroke="#F472B6" stroke-width="2.15"/>
+  <circle cx="8" cy="8" r="1.8" fill="#FFD166"/>
+  <path d="M11.6 11.6 15.9 16" stroke="#F9A8D4" stroke-width="2"/>
+  <circle cx="16.4" cy="16.4" r="1.55" fill="#5EEAD4"/>
 </svg>"##,
-            Self::Remotes => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M7.1 18.1h9.2a4 4 0 0 0 .8-7.9A5.7 5.7 0 0 0 6 11.2a3.5 3.5 0 0 0 1.1 6.9Z"/>
-  <path d="M12 16.2v-4.4m-2 2 2-2 2 2" stroke="#6BB9F0" stroke-width="1.9"/>
+            Self::Remotes => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="11.8" cy="12" r="8.3" fill="#56A8FF" fill-opacity=".12" stroke="#56A8FF" stroke-width="2.3"/>
+  <path d="M3.6 12h16.4" stroke="#5EEAD4" stroke-width="2.05"/>
+  <ellipse cx="11.8" cy="12" rx="3.7" ry="8.3" stroke="#8E7CFF" stroke-width="1.95"/>
+  <circle cx="18.4" cy="6.4" r="2.15" fill="#FFB454" stroke="#171B26" stroke-width="1.1"/>
 </svg>"##,
-            Self::Submodules => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <rect x="8.1" y="3.2" width="7.8" height="7.8" rx="2.2"/>
-  <rect x="2.7" y="14.2" width="6.8" height="6.8" rx="2"/>
-  <rect x="14.5" y="14.2" width="6.8" height="6.8" rx="2"/>
-  <path d="M12 11v2.3M12 13.3H6.1v.9M12 13.3h5.9v.9" opacity=".75"/>
-  <circle cx="12" cy="7.1" r="1.3" fill="#A796F5" stroke="none"/>
+            Self::Submodules => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 9.5v3M6.3 14.3v-1c0-1.1.9-2 2-2h7c1.1 0 2 .9 2 2v1" stroke="#8E7CFF" stroke-width="2.05"/>
+  <rect x="8.2" y="2.8" width="7.6" height="6.6" rx="2.2" fill="#56A8FF" fill-opacity=".18" stroke="#56A8FF" stroke-width="2.25"/>
+  <rect x="2.7" y="14.2" width="7.2" height="6.8" rx="2.1" fill="#FFB454" fill-opacity=".18" stroke="#FFB454" stroke-width="2.25"/>
+  <rect x="14.1" y="14.2" width="7.2" height="6.8" rx="2.1" fill="#F472B6" fill-opacity=".18" stroke="#F472B6" stroke-width="2.25"/>
 </svg>"##,
-            Self::PullRequests => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <circle cx="5.9" cy="5.8" r="2.1"/>
-  <circle cx="5.9" cy="18.2" r="2.1"/>
-  <path d="M5.9 7.9v8.2"/>
-  <path d="M5.9 11.7h6.5a3.7 3.7 0 0 0 3.7-3.7V5.7"/>
-  <path d="M14 7.8 16.1 5.7l2.1 2.1" stroke="#EA8AA8" stroke-width="1.9"/>
-  <circle cx="16.1" cy="18.2" r="1.4" fill="#EA8AA8" stroke="none"/>
-  <path d="M16.1 16.8V9" stroke="#EA8AA8" stroke-width="1.7" opacity=".6"/>
+            Self::PullRequests => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="6.4" cy="5.1" r="2.3" fill="#56A8FF"/>
+  <circle cx="17.6" cy="5.1" r="2.3" fill="#F472B6"/>
+  <path d="M6.4 7.4v2.2c0 2.3 1.8 3.5 5.6 3.5" stroke="#56A8FF" stroke-width="2.45"/>
+  <path d="M17.6 7.4v2.2c0 2.3-1.8 3.5-5.6 3.5" stroke="#F472B6" stroke-width="2.45"/>
+  <path d="M12 13.1v5.8m-2.9-2.7L12 19l2.9-2.8" stroke="#62D39B" stroke-width="2.45"/>
 </svg>"##,
-            Self::Console => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <rect x="3" y="4.1" width="18" height="15.8" rx="3"/>
-  <path d="M7 9.3 10.5 12 7 14.7" stroke="#69C8A2" stroke-width="1.95"/>
-  <path d="M12.8 15.2h4.2" stroke-width="1.8"/>
+            Self::Console => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="2.8" y="3.8" width="18.4" height="16.4" rx="3.2" fill="#56A8FF" fill-opacity=".1" stroke="#56A8FF" stroke-width="2.25"/>
+  <path d="m6.8 8.9 3.3 3.1-3.3 3.1" stroke="#5EEAD4" stroke-width="2.35"/>
+  <path d="M12.4 15.1h4.8" stroke="#FFB454" stroke-width="2.45"/>
+  <circle cx="18.6" cy="7.2" r="1.15" fill="#F472B6"/>
 </svg>"##,
-            Self::Settings => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M4 7h3.4M11.5 7H20M4 12h8.1M16.3 12H20M4 17h4.4M12 17H20"/>
-  <circle cx="7.5" cy="7" r="2.3"/>
-  <circle cx="14.2" cy="12" r="2.3" fill="#E7BC62" stroke="none"/>
-  <circle cx="8.2" cy="17" r="2.3"/>
+            Self::Settings => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3.4 6.8h17.2M3.4 12h17.2M3.4 17.2h17.2" stroke="#6E85B5" stroke-width="2.1"/>
+  <circle cx="8.2" cy="6.8" r="2.55" fill="#5EEAD4" stroke="#171B26" stroke-width="1.2"/>
+  <circle cx="15.2" cy="12" r="2.55" fill="#FFB454" stroke="#171B26" stroke-width="1.2"/>
+  <circle cx="7.8" cy="17.2" r="2.55" fill="#F472B6" stroke="#171B26" stroke-width="1.2"/>
 </svg>"##,
-            Self::Refresh => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M19.7 8.4A8.1 8.1 0 0 0 5.2 7.6"/>
-  <path d="M5.3 4.3v4.5h4.5"/>
-  <path d="M4.3 15.6a8.1 8.1 0 0 0 14.5.8"/>
-  <path d="M18.7 19.7v-4.5h-4.5"/>
-  <circle cx="12" cy="12" r="1.55" fill="#6BB9F0" stroke="none"/>
+            Self::Refresh => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M20 12a8 8 0 1 0-2.4 5.7" stroke="#56A8FF" stroke-width="2.5"/>
+  <path d="M20.5 5.5v4.8h-4.8" stroke="#56A8FF" stroke-width="2.45"/>
+  <circle cx="12" cy="12" r="1.9" fill="#FFB454"/>
+  <path d="M4.2 15.8a8.1 8.1 0 0 0 2.9 2.7" stroke="#5EEAD4" stroke-width="2.2"/>
 </svg>"##,
         }
     }
@@ -134,12 +139,12 @@ impl Glyph {
         Icon::default().data(self.svg()).size(px(size))
     }
 
-    /// Coloured variant for the rail.
+    /// Full-colour variant for the transit-map rail.
     ///
     /// GPUI's `Icon` element renders SVG as an alpha mask, which would flatten
-    /// the accent thread into the foreground colour.  `img` keeps the full
-    /// colour painting, so we bake the requested ink colour into the
-    /// `currentColor` slots first.
+    /// a multi-colour glyph.  `img` keeps the painted colours; `ink` is retained
+    /// for any future `currentColor` placeholders, while today's rail glyphs
+    /// use an intentional per-operation palette.
     pub(crate) fn coloured(self, size: f32, ink: Hsla) -> Img {
         let rgb = ink.to_rgb();
         let hex = format!(

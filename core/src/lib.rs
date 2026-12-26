@@ -2,6 +2,7 @@
 //! user's command-line git (credentials, hooks, SSH and configuration all come for free).
 
 pub mod diff;
+pub mod commit_menu;
 pub mod error;
 pub mod executor;
 pub mod graph;

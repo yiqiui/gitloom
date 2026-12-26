@@ -1683,7 +1683,7 @@ impl RepoService for GitCliService {
             b.as_ref()
                 .is_some_and(|v| v[..v.len().min(8000)].contains(&0))
         };
-        let is_binary = binary(&ours) || binary(&theirs);
+        let is_binary = binary(&ours) || binary(&theirs) || binary(&base);
         Ok(ThreeWay {
             ours: ours.unwrap_or_default(),
             base,

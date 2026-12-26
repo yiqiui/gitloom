@@ -1937,21 +1937,25 @@ checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
 name = "gitloom"
-version = "0.1.12"
+version = "0.3.0"
 dependencies = [
+ "fontdb 0.23.0",
  "gitloom-core",
  "gpui-kit",
  "rfd",
+ "sysinfo",
+ "windows-sys 0.59.0",
  "winresource",
 ]
 
 [[package]]
 name = "gitloom-core"
-version = "0.1.12"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
  "serde",
+ "sys-locale",
  "toml 0.8.23",
 ]
 

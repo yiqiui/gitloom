@@ -413,6 +413,13 @@ impl MergeSegment {
                 }),
         }
     }
+
+    /// Keep a selected side or manual edit while (re)calculating other hunks.
+    pub fn refresh_conflict_text(&mut self, fresh: &str) {
+        if let MergeSegment::Conflict { ours, .. } = self {
+            *ours = fresh.to_string();
+        }
+    }
 }
 
 /// Writes the merged result. Unresolved conflicts keep the diff3 markers, like git would.

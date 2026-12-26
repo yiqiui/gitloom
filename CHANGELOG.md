@@ -4,6 +4,60 @@ All notable changes to GitLoom are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versioning rules in
 [VERSIONING.md](VERSIONING.md).
 
+## [0.3.0] - 2026-12-26
+
+### Added
+- **Commit actions without leaving the history**: right-click a commit or use its
+  keyboard shortcut to copy the full hash or subject, reword, drop, cherry-pick,
+  revert, reset (soft / mixed / hard), check out a detached revision, create a
+  branch or tag at that commit, or open the interactive rebase plan. Destructive
+  actions show a localized confirmation with the target short hash.
+- **Keyboard-first history**: `Ctrl+Alt+C / X` copy the hash or subject, `F2`
+  rewords, `Ctrl+Alt+D` drops, `Ctrl+Alt+P / U` cherry-picks / reverts,
+  `Ctrl+Alt+S / M / H` resets, `Ctrl+Alt+O` checks out, and `Ctrl+Alt+B / G / R`
+  create a branch, create a tag or open the rebase plan. Existing profiles
+  receive new default bindings without overwriting custom ones.
+- **Update center**: choose GitHub Releases or the GitHub mirror feed, turn
+  startup checks on or off, run a manual check, read recent release notes and
+  open a release page. The About page now shows the current repository, running
+  version, operating system, machine name, architecture and memory.
+- **A new metro-map app icon**: four coloured lines (blue trunk, amber branch,
+  pink east branch and mint return line) form a commit graph that stays legible
+  from 16 to 256 pixels. The SVG, window/taskbar icon and installer icon now
+  share one source.
+- **Typography and locale controls**: interface language defaults to the system
+  locale and can still be overridden by any of the ten UI languages; choose an
+  installed font family and any of 14 sizes from 10 to 28 px for the interface
+  and diff viewer.
+- **Windows setup**: a per-user NSIS installer with a freely selectable install
+  directory, Start menu and optional desktop shortcuts, an uninstaller, and
+  bilingual English / Simplified Chinese pages. It never modifies user settings.
+- **Conflict review**: conflict files can be compared and edited in a dedicated
+  review surface with local / incoming / base views and actions to accept a
+  side, keep both, or edit and apply the merged result.
+
+### Changed
+- The commit context menu keeps its actions enabled after selecting a commit,
+  localizes its labels and displays the real shortcut for each action. Menu
+  rows now align to the left and the keyboard hint is translated.
+- The release workflow checks out the repository before publishing, sets the
+  GitHub repository explicitly for `gh`, and attaches the Windows installer to
+  the release alongside the six archives and their checksums.
+- README, screenshots, version metadata and the bilingual release notes have
+  been brought up to date for this release.
+
+### Fixed
+- The workspace root now has keyboard focus at startup and regains it after a
+  prompt closes, so history shortcuts work before any click and continue to
+  work after editing a reword message or cancelling a prompt.
+- Escape closes the interactive rebase plan and Enter confirms a pending
+  destructive action, matching the buttons in the dialog.
+- Selecting another commit clears a stale diff and shows an empty-state prompt
+  instead of leaving the previous diff or a permanent loading message behind.
+- Soft / mixed / hard reset and checkout confirmations now use the correct
+  action and localized copy; commit action labels in Japanese and other
+  languages no longer fall back to English.
+
 ## [0.1.12] - 2026-12-25
 
 ### Changed

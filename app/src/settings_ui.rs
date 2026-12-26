@@ -9,6 +9,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::gpui::{div, img, px, AnyElement, Context, FontWeight, SharedString};
 use gpui_kit::prelude::*;
+use std::sync::OnceLock;
 
 use gitloom_core::i18n::{tr, trf};
 use gitloom_core::settings::{conflicting_action, default_keymap, Lang, UpdatePolicy};
@@ -98,6 +99,7 @@ const TABS: &[(&str, &str, IconName)] = &[
     ("languages", "Languages", IconName::Globe),
     ("keymap", "Keymap", IconName::Keyboard),
     ("hooks", "Hooks & Actions", IconName::SquareTerminal),
+    ("updates", "Updates", IconName::RefreshCw),
     ("about", "About", IconName::Github),
 ];
 
@@ -311,6 +313,7 @@ pub(crate) fn render_settings(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Pa
         "languages" => language_blocks(app, cx, p),
         "keymap" => keymap_blocks(app, cx, p),
         "hooks" => hook_blocks(app, cx, p),
+        "updates" => updates_blocks(app, cx, p),
         _ => about_blocks(app, cx, p),
     };
 
@@ -658,92 +661,232 @@ fn appearance_background_card(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Pa
     )
 }
 
+const FONT_SIZE_CHOICES: &[f32] = &[10., 11., 12., 13., 14., 15., 16., 17., 18., 20., 22., 24., 26., 28.];
+
+/// Installed UI font families. Font enumeration is expensive and the settings
+/// page re-renders as the user opens menus, so do it once for the process.
+fn available_font_families() -> &'static [String] {
+    static FONTS: OnceLock<Vec<String>> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        let mut names = std::collections::BTreeSet::new();
+        for face in db.faces() {
+            for (family, _) in &face.families {
+                let name = family.trim();
+                if !name.is_empty() {
+                    names.insert(name.to_string());
+                }
+            }
+        }
+        let all: Vec<String> = names.into_iter().collect();
+        let preferred = [
+            "Microsoft YaHei",
+            "SimSun",
+            "NSimSun",
+            "KaiTi",
+            "FangSong",
+            "SimHei",
+            "Microsoft JhengHei",
+            "PingFang SC",
+            "Noto Sans CJK SC",
+            "Source Han Sans SC",
+            "Meiryo",
+            "Yu Gothic",
+            "Malgun Gothic",
+            "Segoe UI",
+            "Arial",
+            "Consolas",
+        ];
+        let mut ordered = Vec::new();
+        for name in preferred {
+            if let Some(found) = all.iter().find(|font| font.eq_ignore_ascii_case(name)) {
+                ordered.push(found.clone());
+            }
+        }
+        for name in all {
+            if !ordered.iter().any(|font| font.eq_ignore_ascii_case(&name)) {
+                ordered.push(name);
+            }
+        }
+        ordered
+    })
+}
+
+fn font_family_panel(cx: &Context<GitLoomApp>, p: &Palette, current: &str) -> AnyElement {
+    let mut choices: Vec<AnyElement> = Vec::new();
+    let selected = current.trim().is_empty();
+    choices.push(
+        Button::new("font-family-system")
+            .label(tr("System default"))
+            .ghost()
+            .h(px(28.))
+            .px_3()
+            .rounded_md()
+            .border_1()
+            .border_color(if selected { p.accent } else { p.border_soft })
+            .when(selected, |b| b.bg(p.accent_soft))
+            .text_size(px(12.))
+            .text_color(if selected { p.accent } else { p.fg })
+            .on_click(cx.listener(|this, _, _, cx| this.menu_action("font_family_system", cx)))
+            .into_any_element(),
+    );
+    for (index, family) in available_font_families().iter().enumerate() {
+        let active = current == family;
+        let action = format!("font_family:{family}");
+        choices.push(
+            Button::new(format!("font-family-choice-{index}"))
+                .label(family.clone())
+                .ghost()
+                .h(px(28.))
+                .px_3()
+                .rounded_md()
+                .border_1()
+                .border_color(if active { p.accent } else { p.border_soft })
+                .when(active, |b| b.bg(p.accent_soft))
+                .text_size(px(12.))
+                .text_color(if active { p.accent } else { p.fg })
+                .on_click(cx.listener(move |this, _, _, cx| this.menu_action(&action, cx)))
+                .into_any_element(),
+        );
+    }
+    div()
+        .id("font-family-list")
+        .flex()
+        .flex_wrap()
+        .gap_1()
+        .px_2()
+        .py_2()
+        .max_h(px(280.))
+        .overflow_y_scroll()
+        .border_t_1()
+        .border_color(p.border_soft)
+        .children(choices)
+        .into_any_element()
+}
+
+fn font_size_panel(cx: &Context<GitLoomApp>, p: &Palette, current: f32) -> AnyElement {
+    let mut choices: Vec<AnyElement> = Vec::new();
+    for (index, size) in FONT_SIZE_CHOICES.iter().copied().enumerate() {
+        let active = (current - size).abs() < 0.01;
+        let action = format!("font_size:{size}");
+        choices.push(
+            Button::new(format!("font-size-choice-{index}"))
+                .label(format!("{size:.0} px"))
+                .ghost()
+                .h(px(28.))
+                .min_w(px(62.))
+                .px_3()
+                .rounded_md()
+                .border_1()
+                .border_color(if active { p.accent } else { p.border_soft })
+                .when(active, |b| b.bg(p.accent_soft))
+                .text_size(px(12.))
+                .text_color(if active { p.accent } else { p.fg })
+                .on_click(cx.listener(move |this, _, _, cx| this.menu_action(&action, cx)))
+                .into_any_element(),
+        );
+    }
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_1()
+        .px_2()
+        .py_2()
+        .border_t_1()
+        .border_color(p.border_soft)
+        .children(choices)
+        .into_any_element()
+}
+
 fn appearance_editor_card(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let mut children: Vec<AnyElement> = vec![
+        toggle_row(
+            "toggle-sbs",
+            "Side-by-side diff",
+            "Show old and new versions next to each other",
+            app.state.settings.side_by_side,
+            "toggle:side_by_side",
+            cx,
+            p,
+        ),
+        toggle_row(
+            "toggle-syntax",
+            "Syntax highlighting",
+            "Color keywords, strings, numbers and comments in diffs",
+            app.state.settings.syntax_highlight,
+            "toggle:syntax_highlight",
+            cx,
+            p,
+        ),
+        toggle_row(
+            "toggle-inline-blame",
+            "Inline blame in diffs",
+            "Show the author, time and commit summary on the selected diff line",
+            app.state.settings.inline_blame,
+            "toggle:inline_blame",
+            cx,
+            p,
+        ),
+        toggle_row(
+            "toggle-staging",
+            "Staging area",
+            "Group changes into Staged and Unstaged lists. Turn off for a single Changes list",
+            app.state.settings.staging_area,
+            "toggle:staging_area",
+            cx,
+            p,
+        ),
+    ];
+    let family_label: SharedString = if app.state.settings.font_family.trim().is_empty() {
+        tr("System default").into()
+    } else {
+        app.state.settings.font_family.clone().into()
+    };
+    children.push(row(
+        "Font family",
+        "Used for the interface and the diff viewer",
+        Button::new("font-family-toggle")
+            .label(format!("{family_label} ▾"))
+            .ghost()
+            .h(px(28.))
+            .px_3()
+            .rounded_md()
+            .border_1()
+            .border_color(if app.font_family_picker_open { p.accent } else { p.border_soft })
+            .text_size(px(12.))
+            .text_color(p.fg)
+            .on_click(cx.listener(|this, _, _, cx| this.menu_action("font_picker:family", cx)))
+            .into_any_element(),
+        p,
+    ));
+    if app.font_family_picker_open {
+        children.push(font_family_panel(cx, p, &app.state.settings.font_family));
+    }
+    children.push(row(
+        "Font size",
+        "Applies to the interface and the diff viewer",
+        Button::new("font-size-toggle")
+            .label(format!("{:.0} px ▾", app.state.settings.font_size))
+            .ghost()
+            .h(px(28.))
+            .px_3()
+            .rounded_md()
+            .border_1()
+            .border_color(if app.font_size_picker_open { p.accent } else { p.border_soft })
+            .text_size(px(12.))
+            .text_color(p.fg)
+            .on_click(cx.listener(|this, _, _, cx| this.menu_action("font_picker:size", cx)))
+            .into_any_element(),
+        p,
+    ));
+    if app.font_size_picker_open {
+        children.push(font_size_panel(cx, p, app.state.settings.font_size));
+    }
     card(
         "Editor & diff",
         Some("These switches take effect immediately in the commit and history views."),
-        vec![
-            toggle_row(
-                "toggle-sbs",
-                "Side-by-side diff",
-                "Show old and new versions next to each other",
-                app.state.settings.side_by_side,
-                "toggle:side_by_side",
-                cx,
-                p,
-            ),
-            toggle_row(
-                "toggle-syntax",
-                "Syntax highlighting",
-                "Color keywords, strings, numbers and comments in diffs",
-                app.state.settings.syntax_highlight,
-                "toggle:syntax_highlight",
-                cx,
-                p,
-            ),
-            toggle_row(
-                "toggle-inline-blame",
-                "Inline blame in diffs",
-                "Show the author, time and commit summary on the selected diff line",
-                app.state.settings.inline_blame,
-                "toggle:inline_blame",
-                cx,
-                p,
-            ),
-            toggle_row(
-                "toggle-staging",
-                "Staging area",
-                "Group changes into Staged and Unstaged lists. Turn off for a single Changes list",
-                app.state.settings.staging_area,
-                "toggle:staging_area",
-                cx,
-                p,
-            ),
-            row(
-                "Editor font size",
-                "10–20 pt. Applies to the interface and the diff viewer",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Button::new("font-dec")
-                            .label("−")
-                            .ghost()
-                            .compact()
-                            .w(px(24.))
-                            .h(px(24.))
-                            .rounded_md()
-                            .border_1()
-                            .border_color(p.border_soft)
-                            .text_color(p.muted)
-                            .on_click(cx.listener(|this, _, _, _| this.menu_action("font:-"))),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(44.))
-                            .text_center()
-                            .text_size(px(12.))
-                            .text_color(p.fg)
-                            .child(format!("{:.0} px", app.state.settings.font_size)),
-                    )
-                    .child(
-                        Button::new("font-inc")
-                            .label("+")
-                            .ghost()
-                            .compact()
-                            .w(px(24.))
-                            .h(px(24.))
-                            .rounded_md()
-                            .border_1()
-                            .border_color(p.border_soft)
-                            .text_color(p.muted)
-                            .on_click(cx.listener(|this, _, _, _| this.menu_action("font:+"))),
-                    )
-                    .into_any_element(),
-                p,
-            ),
-        ],
+        children,
         p,
     )
 }
@@ -946,6 +1089,7 @@ fn policy_button(policy: UpdatePolicy, current: UpdatePolicy, cx: &Context<GitLo
 // ---------------------------------------------------------------------------
 
 const LANGS: &[Lang] = &[
+    Lang::System,
     Lang::En,
     Lang::Zh,
     Lang::ZhTw,
@@ -960,6 +1104,7 @@ const LANGS: &[Lang] = &[
 
 fn lang_label(lang: Lang) -> &'static str {
     match lang {
+        Lang::System => "System default",
         Lang::En => "English",
         Lang::Zh => "简体中文",
         Lang::ZhTw => "繁體中文",
@@ -1005,7 +1150,7 @@ fn language_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> V
                         } else {
                             div().w(px(14.)).into_any_element()
                         })
-                        .child(div().text_size(px(12.)).text_color(p.fg).child(lang_label(lang))),
+                        .child(div().text_size(px(12.)).text_color(p.fg).child(tr(lang_label(lang)))),
                 )
                 .into_any_element(),
         );
@@ -1038,6 +1183,19 @@ const KEYMAP_ACTIONS: &[(&str, &str)] = &[
     ("diff", "Show Diff"),
     ("prompt:find_action", "Find Action"),
     ("menu:git", "Git Menu"),
+    ("history_cherry_pick", "Cherry-pick"),
+    ("history_revert", "Revert"),
+    ("history_reword", "Reword…"),
+    ("history_drop", "Drop…"),
+    ("history_reset_soft", "Reset (Soft)…"),
+    ("history_reset_mixed", "Reset (Mixed)…"),
+    ("history_reset_hard", "Reset (Hard)…"),
+    ("history_checkout", "Checkout Revision (detached)…"),
+    ("history_new_branch", "New Branch Here…"),
+    ("history_new_tag", "New Tag Here…"),
+    ("history_rebase_plan", "Interactive Rebase…"),
+    ("history_copy_hash", "Copy Commit Hash"),
+    ("history_copy_subject", "Copy Commit Subject"),
 ];
 
 fn keymap_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<AnyElement> {
@@ -1244,15 +1402,240 @@ fn hook_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<A
 }
 
 // ---------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------
+
+fn updates_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<AnyElement> {
+    let current = env!("CARGO_PKG_VERSION");
+    let mut blocks: Vec<AnyElement> = vec![page_intro(
+        "Updates",
+        "Check GitHub Releases for a newer GitLoom build.",
+        p,
+    )];
+
+    let mut source_children = Vec::new();
+    for (id, label, desc) in [
+        ("github", "GitHub Releases", "Read the official release feed directly from GitHub."),
+        ("mirror", "GitHub mirror", "Read the same releases through gh-proxy.com."),
+    ] {
+        let active = crate::updates::source_id(&app.state.settings.update_source) == id;
+        source_children.push(row(
+            label,
+            desc,
+            Button::new(format!("update-source-{id}"))
+                .label(if active { tr("Selected") } else { tr("Select") })
+                .ghost()
+                .h(px(26.))
+                .px_2()
+                .rounded_md()
+                .border_1()
+                .border_color(if active { p.accent } else { p.border_soft })
+                .when(active, |b| b.bg(p.accent_soft))
+                .text_xs()
+                .text_color(if active { p.accent } else { p.fg })
+                .on_click(cx.listener({
+                    let action = format!("updates:source:{id}");
+                    move |this, _, _, cx| this.menu_action(&action, cx)
+                }))
+                .into_any_element(),
+            p,
+        ));
+    }
+    blocks.push(card(
+        "Update source",
+        Some("Choose where GitLoom reads release announcements."),
+        source_children,
+        p,
+    ));
+
+    let mut check_children: Vec<AnyElement> = vec![row(
+        "Installed version",
+        "The version running on this computer",
+        div().text_size(px(12.)).text_color(p.fg).child(format!("v{current}")).into_any_element(),
+        p,
+    )];
+    check_children.push(toggle_row(
+        "updates-auto-check",
+        "Check for updates automatically",
+        "Look for a newer release when GitLoom starts",
+        app.state.settings.auto_check_updates,
+        "toggle:auto_check_updates",
+        cx,
+        p,
+    ));
+    if app.state.update_loading {
+        check_children.push(text_note("Checking for updates…", p));
+    } else if let Some(error) = &app.state.update_error {
+        check_children.push(text_note(
+            trf("Update check failed: {error}", &[("error", error.as_str())]),
+            p,
+        ));
+    } else if app.state.update_checked {
+        let newer = app
+            .state
+            .update_entries
+            .first()
+            .filter(|entry| crate::updates::is_newer(&entry.version, current));
+        match newer {
+            Some(entry) => check_children.push(text_note(
+                trf(
+                    "GitLoom v{version} is available. Open its release notes below.",
+                    &[("version", entry.version.as_str())],
+                ),
+                p,
+            )),
+            None => check_children.push(text_note("You are up to date.", p)),
+        }
+    }
+    check_children.push(row(
+        "Check for updates",
+        "Fetch the latest releases from the selected source",
+        Button::new("updates-check")
+            .label(if app.state.update_loading { tr("Checking…") } else { tr("Check for updates") })
+            .ghost()
+            .h(px(28.))
+            .px_3()
+            .rounded_md()
+            .border_1()
+            .border_color(p.border_soft)
+            .text_xs()
+            .text_color(p.fg)
+            .on_click(cx.listener(|this, _, _, cx| this.menu_action("updates:check", cx)))
+            .into_any_element(),
+        p,
+    ));
+    blocks.push(card(
+        "Updates",
+        Some("Release checks run in the background and never interrupt your work."),
+        check_children,
+        p,
+    ));
+
+    let mut note_children: Vec<AnyElement> = Vec::new();
+    if app.state.update_entries.is_empty() {
+        note_children.push(text_note(
+            if app.state.update_loading {
+                "Checking for updates…"
+            } else {
+                "No releases loaded yet. Use Check for updates above."
+            },
+            p,
+        ));
+    } else {
+        for (index, entry) in app.state.update_entries.iter().enumerate() {
+            let open = app.state.update_expanded == Some(index);
+            let url = entry.url.clone();
+            let date = entry.date.chars().take(10).collect::<String>();
+            note_children.push(
+                Button::new(format!("release-note-{index}"))
+                    .label("")
+                    .ghost()
+                    .w_full()
+                    .h(px(38.))
+                    .px_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(if open { p.accent } else { p.border_soft })
+                    .when(open, |b| b.bg(p.accent_soft))
+                    .on_click(cx.listener(move |this, _, _, _| {
+                        this.state.update_expanded = if this.state.update_expanded == Some(index) {
+                            None
+                        } else {
+                            Some(index)
+                        };
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .w_full()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.fg)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(format!("v{}", entry.version)),
+                            )
+                            .child(div().text_size(px(11.)).text_color(p.muted).child(date))
+                            .child(div().flex_1())
+                            .child(div().text_size(px(12.)).text_color(p.muted).child(if open { "▾" } else { "▸" })),
+                    )
+                    .into_any_element(),
+            );
+            if open {
+                note_children.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .px_3()
+                        .pb_3()
+                        .child(
+                            div()
+                                .w_full()
+                                .text_size(px(12.))
+                                .text_color(p.fg)
+                                .child(if entry.notes.trim().is_empty() {
+                                    tr("No release notes for this version.").to_string()
+                                } else {
+                                    entry.notes.clone()
+                                }),
+                        )
+                        .child(
+                            Button::new(format!("release-open-{index}"))
+                                .label(tr("Open release"))
+                                .ghost()
+                                .h(px(26.))
+                                .px_2()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(p.border_soft)
+                                .text_xs()
+                                .text_color(p.fg)
+                                .on_click(cx.listener(move |_, _, _, _| open_url(&url)))
+                                .into_any_element(),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+    }
+    blocks.push(card(
+        "Release notes",
+        Some("Recent releases from the selected update source."),
+        note_children,
+        p,
+    ));
+    blocks
+}
+
+// ---------------------------------------------------------------------------
 // About
 // ---------------------------------------------------------------------------
 
 fn open_url(url: &str) {
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn();
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let widen = |text: &str| -> Vec<u16> {
+            text.encode_utf16().chain(std::iter::once(0)).collect()
+        };
+        let operation = widen("open");
+        let target = widen(url);
+        // ShellExecuteW hands the URL to the default browser without spawning
+        // a console window (which made `cmd /C start` flash on screen).
+        unsafe {
+            let _ = ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            );
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -1268,7 +1651,40 @@ fn open_url(url: &str) {
     }
 }
 
-fn about_blocks(_app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<AnyElement> {
+struct DeviceSummary {
+    os: String,
+    host: String,
+    memory: String,
+    arch: String,
+}
+
+fn device_summary() -> &'static DeviceSummary {
+    static DEVICE: OnceLock<DeviceSummary> = OnceLock::new();
+    DEVICE.get_or_init(|| {
+        let os = sysinfo::System::long_os_version()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| std::env::consts::OS.to_string());
+        let host = sysinfo::System::host_name()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "Unknown".to_string());
+        let mut system = sysinfo::System::new();
+        system.refresh_memory();
+        let total = system.total_memory();
+        let memory = if total > 0 {
+            format!("{:.1} GB", total as f64 / (1024.0 * 1024.0 * 1024.0))
+        } else {
+            "Unknown".to_string()
+        };
+        DeviceSummary {
+            os,
+            host,
+            memory,
+            arch: std::env::consts::ARCH.to_string(),
+        }
+    })
+}
+
+fn about_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<AnyElement> {
     let version = env!("CARGO_PKG_VERSION");
     let link_row = |id: &'static str, label: &'static str, url: &'static str, cx: &Context<GitLoomApp>, p: &Palette| {
         row(
@@ -1293,6 +1709,24 @@ fn about_blocks(_app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec
         )
     };
 
+    let info_value = |text: String, p: &Palette| -> AnyElement {
+        div().text_size(px(11.)).text_color(p.muted).child(text).into_any_element()
+    };
+    let device = device_summary();
+    let (repo_desc, branch) = match &app.state.repo {
+        Some(repo) => {
+            let branch = if app.state.status.detached {
+                tr("Detached HEAD").to_string()
+            } else if let Some(branch) = app.state.status.branch.as_deref() {
+                branch.to_string()
+            } else {
+                "—".to_string()
+            };
+            (repo.root.display().to_string(), branch)
+        }
+        None => (tr("No repository").to_string(), "—".to_string()),
+    };
+
     vec![
         page_intro("About GitLoom", "A native Git client built with Rust and GPUI.", p),
         card(
@@ -1315,6 +1749,28 @@ fn about_blocks(_app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec
                         .child(div().text_size(px(11.)).text_color(p.muted).child(tr("Fast, local-first and keyboard-first."))),
                 )
                 .into_any_element()],
+            p,
+        ),
+        card(
+            "Repository",
+            None,
+            vec![row(
+                "Current repository",
+                repo_desc,
+                info_value(branch, p),
+                p,
+            )],
+            p,
+        ),
+        card(
+            "Device",
+            None,
+            vec![
+                row("Operating system", "", info_value(device.os.clone(), p), p),
+                row("Computer name", "", info_value(device.host.clone(), p), p),
+                row("Architecture", "", info_value(device.arch.clone(), p), p),
+                row("Memory", "", info_value(device.memory.clone(), p), p),
+            ],
             p,
         ),
         card(

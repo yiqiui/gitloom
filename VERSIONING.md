@@ -40,8 +40,9 @@ Examples already used in this repo: `CI: use macos-latest ...`, `GitLoom: IDEA-s
 3. Run and pass locally: `cargo build -q`, `cargo test -q`, `cargo build --release -q`.
 4. Push to `main`; GitHub Actions CI must pass all 6 platform targets:
    Windows x64/ARM64, macOS x64/ARM64, Linux x64/ARM64.
-5. Tag `vX.Y.Z` and push the tag. The `release` workflow builds the six release
-   binaries and uploads them as release artifacts.
+5. Tag `vX.Y.Z` and push the tag. The `release` workflow tests and builds all six
+   targets, packages the six archives plus the Windows x64 setup program, and
+   uploads them as release artifacts.
 6. Write bilingual release notes to `docs/releases/vX.Y.Z.md` (Chinese + English)
    and commit it **before** tagging. The publish job uses that file as the GitHub
    Release body and marks the release as `--latest`.
@@ -56,13 +57,15 @@ Examples already used in this repo: `CI: use macos-latest ...`, `GitLoom: IDEA-s
 | `aarch64-apple-darwin` | `gitloom-macos-arm64.tar.gz` |
 | `x86_64-unknown-linux-gnu` | `gitloom-linux-x64.tar.gz` |
 | `aarch64-unknown-linux-gnu` | `gitloom-linux-arm64.tar.gz` |
+| `x86_64-pc-windows-msvc` | `gitloom-windows-setup.exe` (additional installer) |
 
 Release profile is optimised for size and low overhead: `opt-level = 3`, fat LTO,
 one codegen unit, `strip = "symbols"`.
 
-Each archive is published with a matching `.sha256` checksum. Release notes are
+Each archive and installer is published with a matching `.sha256` checksum. Release notes are
 bilingual (Chinese and English) and live in `docs/releases/v<version>.md`; the publish
-job reads that file for the GitHub Release body.
+job reads that file for the GitHub Release body. The Windows installer reads its version from
+the Cargo workspace and offers a user-selectable install directory.
 
 ## 5. Licence
 

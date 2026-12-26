@@ -18,7 +18,6 @@ pub enum Theme {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
-    #[default]
     En,
     Zh,
     ZhTw,
@@ -29,6 +28,46 @@ pub enum Lang {
     Ru,
     Es,
     Pt,
+    /// Follow the operating system's UI language, evaluated when applied.
+    #[default]
+    System,
+}
+
+impl Lang {
+    /// Resolve the selected language against the current system locale.
+    pub fn resolved(self) -> Lang {
+        if self == Lang::System {
+            Lang::from_locale(sys_locale::get_locale().as_deref().unwrap_or("en"))
+        } else {
+            self
+        }
+    }
+
+    /// Map a BCP-47 style locale to one of the bundled translations.
+    pub fn from_locale(locale: &str) -> Lang {
+        let locale = locale.to_lowercase().replace('_', "-");
+        let mut parts = locale.split('-');
+        let language = parts.next().unwrap_or_default();
+        match language {
+            "zh" => {
+                if locale.contains("hant")
+                    || parts.any(|part| matches!(part, "tw" | "hk" | "mo"))
+                {
+                    Lang::ZhTw
+                } else {
+                    Lang::Zh
+                }
+            }
+            "ja" => Lang::Ja,
+            "ko" => Lang::Ko,
+            "fr" => Lang::Fr,
+            "de" => Lang::De,
+            "ru" => Lang::Ru,
+            "es" => Lang::Es,
+            "pt" => Lang::Pt,
+            _ => Lang::En,
+        }
+    }
 }
 
 /// User-customizable RGB colors for the UI (hex strings like "#2B2D30").
@@ -79,6 +118,9 @@ pub enum UpdatePolicy {
 pub struct Settings {
     pub theme: Theme,
     pub lang: Lang,
+    /// Empty means the system UI font.  A concrete family name is applied to
+    /// both the chrome and the editor.
+    pub font_family: String,
     pub git_path: Option<String>,
     pub default_clone_dir: Option<String>,
     /// The repositories to open again at the next start, in the order they were shown.
@@ -118,13 +160,19 @@ pub struct Settings {
     pub credential_prompt: bool,
     /// Custom RGB theme colors and optional background image.
     pub custom_theme: CustomTheme,
+    /// Which endpoint the Updates page asks for release notes (`github` or
+    /// `mirror`).
+    pub update_source: String,
+    /// Check the release feed when a new app session starts.
+    pub auto_check_updates: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: Theme::System,
-            lang: Lang::En,
+            lang: Lang::System,
+            font_family: String::new(),
             git_path: None,
             default_clone_dir: None,
             open_repos: Vec::new(),
@@ -148,6 +196,8 @@ impl Default for Settings {
             inline_blame: true,
             credential_prompt: false,
             custom_theme: CustomTheme::default(),
+            update_source: "github".to_string(),
+            auto_check_updates: true,
         }
     }
 }
@@ -177,6 +227,7 @@ impl Settings {
                     s.keymap = default_keymap();
                 }
                 migrate_legacy_keymap(&mut s.keymap);
+                backfill_default_keymap(&mut s.keymap);
                 s
             }
             Err(_) => {
@@ -280,6 +331,13 @@ pub fn default_keymap() -> std::collections::HashMap<String, String> {
         ("pull", "Ctrl+P"), ("fetch", "Ctrl+F"), ("update", "Ctrl+T"),
         ("refresh", "Ctrl+Alt+Y"), ("rollback", "Ctrl+Alt+Z"), ("diff", "Ctrl+D"),
         ("prompt:find_action", "Ctrl+Shift+A"), ("menu:git", "Alt+`"),
+        ("history_cherry_pick", "Ctrl+Alt+P"), ("history_revert", "Ctrl+Alt+U"),
+        ("history_reword", "F2"), ("history_drop", "Ctrl+Alt+D"),
+        ("history_new_branch", "Ctrl+Alt+B"), ("history_new_tag", "Ctrl+Alt+G"),
+        ("history_rebase_plan", "Ctrl+Alt+R"), ("history_copy_hash", "Ctrl+Alt+C"),
+        ("history_reset_soft", "Ctrl+Alt+S"), ("history_reset_mixed", "Ctrl+Alt+M"),
+        ("history_reset_hard", "Ctrl+Alt+H"), ("history_checkout", "Ctrl+Alt+O"),
+        ("history_copy_subject", "Ctrl+Alt+X"),
     ] {
         m.insert(action.to_string(), key.to_string());
     }
@@ -303,6 +361,19 @@ pub fn migrate_legacy_keymap(map: &mut std::collections::HashMap<String, String>
     }
     if let Some(binding) = map.remove("ops") {
         map.entry("menu:git".into()).or_insert(binding);
+    }
+}
+
+/// Add shortcuts introduced by newer releases to an existing keymap. A user's
+/// binding is never overwritten, and a new default is skipped when it would
+/// collide with a custom binding. This is what makes commit context-menu
+/// shortcuts work for profiles saved before those actions existed.
+pub fn backfill_default_keymap(map: &mut std::collections::HashMap<String, String>) {
+    for (action, binding) in default_keymap() {
+        if map.contains_key(&action) || conflicting_action(map, &action, &binding).is_some() {
+            continue;
+        }
+        map.insert(action, binding);
     }
 }
 
@@ -362,5 +433,26 @@ mod keymap_tests {
         let snapshot = new.clone();
         migrate_legacy_keymap(&mut new);
         assert_eq!(new, snapshot);
+    }
+
+    #[test]
+    fn backfills_new_shortcuts_into_an_old_profile() {
+        let mut old = std::collections::HashMap::from([
+            ("commit".to_string(), "Ctrl+K".to_string()),
+            ("find".to_string(), "Ctrl+Shift+A".to_string()),
+            ("ops".to_string(), "Alt+`".to_string()),
+        ]);
+        migrate_legacy_keymap(&mut old);
+        backfill_default_keymap(&mut old);
+        assert_eq!(old.get("history_reword").map(String::as_str), Some("F2"));
+        assert_eq!(old.get("history_copy_subject").map(String::as_str), Some("Ctrl+Alt+X"));
+        assert_eq!(old.get("open_commit").map(String::as_str), Some("Ctrl+K"));
+        assert_eq!(old.get("find"), None);
+
+        let mut custom = default_keymap();
+        custom.remove("history_reword");
+        custom.insert("my_action".into(), "F2".into());
+        backfill_default_keymap(&mut custom);
+        assert_eq!(custom.get("history_reword"), None);
     }
 }
