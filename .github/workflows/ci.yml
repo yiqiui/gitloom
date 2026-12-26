@@ -137,7 +137,9 @@ jobs:
       - name: Build Windows installer
         if: matrix.target == 'x86_64-pc-windows-msvc'
         shell: pwsh
-        run: ./scripts/build-windows-installer.ps1 -ExePath "target/${{ matrix.target }}/release/gitloom.exe" -OutputDir dist
+        run: |
+          choco install nsis --no-progress -y
+          ./scripts/build-windows-installer.ps1 -ExePath "target/${{ matrix.target }}/release/gitloom.exe" -OutputDir dist
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: |
