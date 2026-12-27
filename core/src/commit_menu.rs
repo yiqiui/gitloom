@@ -31,16 +31,17 @@ pub const COMMAND_COPY_HASH: &str = "history_copy_hash";
 pub const COMMAND_COPY_SUBJECT: &str = "history_copy_subject";
 pub const COMMAND_REBASE_PLAN: &str = "history_rebase_plan";
 
-/// Build the list of commands for one commit. Availability mirrors the
-/// detail-pane buttons: destructive history rewrites are only offered for a
-/// commit that is already loaded (a real commit, not a placeholder) and has a
-/// parent; the root commit can still be reverted, checked out or tagged.
+/// Build the actions for one full commit record. Branch-local resets require
+/// the commit to be reachable from HEAD; reword, drop and rebase require a
+/// single-parent commit in that lineage. Callers validate those graph rules
+/// before enabling the menu; operations on another commit remain possible.
 pub fn commit_commands(
     hash: &str,
     subject: &str,
     has_parent: bool,
+    local_reset: bool,
 ) -> Vec<CommitCommand> {
-    let mut out = Vec::with_capacity(12);
+    let mut out = Vec::with_capacity(13);
     let mut push = |key: &str, label: &'static str, enabled: bool, danger: bool| {
         out.push(CommitCommand {
             action: format!("{key}:{hash}"),
@@ -50,18 +51,19 @@ pub fn commit_commands(
             danger,
         });
     };
-    // History rewrites that rely on a parent commit.
+    // Rewrites and branch moves. Only hard reset discards local changes.
     push(COMMAND_CHERRY, "Cherry-pick", true, false);
     push(COMMAND_REVERT, "Revert", true, false);
-    push(COMMAND_REWORD, "Reword…", has_parent, false);
-    push(COMMAND_DROP, "Drop…", has_parent, true);
-    push(COMMAND_RESET_SOFT, "Reset (Soft)…", has_parent, false);
-    push(COMMAND_RESET_MIXED, "Reset (Mixed)…", has_parent, false);
-    push(COMMAND_RESET_HARD, "Reset (Hard)…", has_parent, true);
+    let soft = has_parent && local_reset;
+    push(COMMAND_REWORD, "Reword…", soft, false);
+    push(COMMAND_DROP, "Drop…", soft, true);
+    push(COMMAND_RESET_SOFT, "Reset (Soft)…", soft, false);
+    push(COMMAND_RESET_MIXED, "Reset (Mixed)…", soft, false);
+    push(COMMAND_RESET_HARD, "Reset (Hard)…", local_reset, true);
     push(COMMAND_CHECKOUT, "Checkout Revision (detached)…", true, true);
     push(COMMAND_BRANCH, "New Branch Here…", true, false);
     push(COMMAND_TAG, "New Tag Here…", true, false);
-    push(COMMAND_REBASE_PLAN, "Interactive Rebase…", has_parent, false);
+    push(COMMAND_REBASE_PLAN, "Interactive Rebase…", soft, false);
     // Copy commands are not Git mutations and are safe at any commit.
     out.push(CommitCommand {
         action: format!("{COMMAND_COPY_HASH}:{hash}"),
@@ -110,7 +112,7 @@ mod tests {
 
     #[test]
     fn root_commit_disables_rewrites_that_need_a_parent() {
-        let commands = commit_commands("abc123", "initial", false);
+        let commands = commit_commands("abc123", "initial", false, false);
         let by_name = |name: &str| {
             commands
                 .iter()
@@ -121,6 +123,9 @@ mod tests {
         assert!(!by_name(COMMAND_DROP).enabled);
         assert!(!by_name(COMMAND_RESET_HARD).enabled);
         assert!(!by_name(COMMAND_REBASE_PLAN).enabled);
+        assert!(!by_name(COMMAND_RESET_SOFT).enabled);
+        assert!(!by_name(COMMAND_RESET_MIXED).enabled);
+        assert!(!by_name(COMMAND_RESET_HARD).enabled);
         assert!(by_name(COMMAND_CHERRY).enabled);
         assert!(by_name(COMMAND_REVERT).enabled);
         assert!(by_name(COMMAND_BRANCH).enabled);
@@ -129,7 +134,7 @@ mod tests {
 
     #[test]
     fn commit_commands_bind_the_requested_hash() {
-        let commands = commit_commands("deadbeef", "message", true);
+        let commands = commit_commands("deadbeef", "message", true, true);
         assert!(commands.iter().all(|c| c.action.ends_with("deadbeef")));
         assert!(commands
             .iter()

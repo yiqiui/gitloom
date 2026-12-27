@@ -12,8 +12,14 @@ pub struct GraphRow {
     pub lanes_in: Vec<Option<usize>>,
     /// Lanes leaving the row downwards, holding the parents.
     pub lanes_out: Vec<Option<usize>>,
+    /// Line color identity for each lane in `lanes_out`. A commit continues
+    /// the color of the line entering its position.
+    pub out_colors: Vec<usize>,
     /// Lanes the parents were placed in.
     pub parent_lanes: Vec<usize>,
+    /// Lane that directly owns the line reaching the next row's commit. Used to
+    /// keep a branch-coloured line continuous when its lane changes on reuse.
+    pub lanes_below: Vec<Option<usize>>,
 }
 
 /// Colors used for graph lanes, taken from IDEA's log palette.
@@ -42,6 +48,11 @@ pub fn build_graph(commits: &[Commit], index: &HashMap<&str, usize>) -> Vec<Grap
                 *l = None;
             }
         }
+        let mut below: Vec<Option<usize>> = lanes
+            .iter()
+            .enumerate()
+            .map(|(lane, target)| target.is_some().then_some(lane))
+            .collect();
         // The commit's own lane is preferred for its first parent.
         let mut free: Vec<usize> = (0..lanes.len()).filter(|k| lanes[*k].is_none()).collect();
         if let Some(p) = free.iter().position(|k| *k == pos) {
@@ -57,6 +68,7 @@ pub fn build_graph(commits: &[Commit], index: &HashMap<&str, usize>) -> Vec<Grap
                 }),
             };
             if let Some(k) = lanes.iter().position(|l| *l == Some(pid)) {
+                below[k] = Some(pos);
                 parent_lanes.push(k);
                 continue;
             }
@@ -64,20 +76,33 @@ pub fn build_graph(commits: &[Commit], index: &HashMap<&str, usize>) -> Vec<Grap
                 Some(k) => k,
                 None => {
                     lanes.push(Some(pid));
+                    below.push(Some(pos));
                     lanes.len() - 1
                 }
             };
             lanes[k] = Some(pid);
+            below[k] = Some(pos);
             parent_lanes.push(k);
         }
         while lanes.last() == Some(&None) {
             lanes.pop();
         }
+        while below.last() == Some(&None) {
+            below.pop();
+        }
+        while lanes.len() < below.len() {
+            lanes.push(None);
+        }
+        while below.len() < lanes.len() {
+            below.push(None);
+        }
         rows.push(GraphRow {
             pos,
             lanes_in,
             lanes_out: lanes.clone(),
+            out_colors: below.iter().map(|c| c.unwrap_or(0)).collect(),
             parent_lanes,
+            lanes_below: below,
         });
     }
     rows
@@ -129,5 +154,50 @@ mod tests {
             assert!(r.pos < r.lanes_in.len());
         }
         assert!(rows[3].lanes_out.is_empty());
+    }
+
+    #[test]
+    fn cross_lane_parent_connects_to_existing_lane() {
+        // A side branch (b, c) brings an older fork point into a lane that is
+        // already active lower down, as with a merge of an older feature branch.
+        let (cs, ix) = commits(&[
+            ("m", &["d", "b"]),
+            ("d", &["c"]),
+            ("c", &["a"]),
+            ("b", &["a"]),
+            ("a", &[]),
+        ]);
+        let rows = build_graph(&cs, &ix);
+        assert_eq!(rows.len(), 5);
+        // Merge parents keep the two lanes they were placed in.
+        assert_eq!(rows[0].parent_lanes, vec![0, 1]);
+        // `b` sits on lane 1 and joins `a` on lane 0 without creating a third lane.
+        assert_eq!(rows[3].pos, 1);
+        assert_eq!(rows[3].parent_lanes, vec![0]);
+        assert!(rows.iter().all(|r| r.lanes_in.len() <= 2 && r.lanes_out.len() <= 2));
+        assert_eq!(rows[4].pos, 0);
+        assert!(rows[4].lanes_out.is_empty());
+    }
+
+    #[test]
+    fn shared_older_fork_keeps_the_existing_lane() {
+        // Both the side branch and the continuing first-parent line land on `b`.
+        let (cs, ix) = commits(&[
+            ("m", &["d", "c"]),
+            ("c", &["b"]),
+            ("d", &["b"]),
+            ("b", &["a"]),
+            ("a", &[]),
+        ]);
+        let rows = build_graph(&cs, &ix);
+        // The merge's first-parent `c` continues lane 0. The side branch `d`
+        // is still pointing at `b` on lane 1 and joins that lane in place.
+        assert_eq!(rows[1].parent_lanes, vec![1]);
+        assert_eq!(rows[2].parent_lanes, vec![1]);
+        // `d` joins the already-running `b` lane; that rail is not overwritten.
+        assert_eq!(rows[2].lanes_in[1], Some(3));
+        assert_eq!(rows[3].lanes_in[1], Some(3));
+        assert_eq!(rows[1].lanes_below[1], Some(1));
+        assert!(rows.iter().all(|r| r.lanes_below.len() == r.lanes_out.len()));
     }
 }

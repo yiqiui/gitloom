@@ -9,7 +9,7 @@ const US: char = '\x01';
 
 /// Log format: fields separated by unit separators, records by NUL (`-z`).
 pub const LOG_FORMAT: &str = "%H%x01%P%x01%an%x01%ae%x01%at%x01%cn%x01%ce%x01%ct%x01%D%x01%s%x01%b";
-pub const BRANCH_FORMAT: &str = "%(refname:short)%01%(refname)%01%(objectname)%01%(HEAD)%01%(upstream:short)%01%(upstream:track)%01%(committerdate:unix)%01%(contents:subject)";
+pub const BRANCH_FORMAT: &str = "%(refname:short)%01%(refname)%01%(objectname)%01%(HEAD)%01%(upstream:short)%01%(upstream:track)%01%(committerdate:unix)%01%(contents:subject)%01%(symref)";
 pub const TAG_FORMAT: &str = "%(refname:short)%01%(objectname)%01%(objecttype)%01%(creatordate:unix)%01%(taggername)%01%(*objectname)";
 pub const STASH_FORMAT: &str = "%gd%x01%H%x01%P%x01%ct%x01%gs%x01%an";
 
@@ -218,6 +218,12 @@ pub fn parse_branches(input: &str) -> Result<Vec<Branch>> {
         }
         let full = f[1].trim().to_string();
         let is_remote = full.starts_with("refs/remotes/");
+        // refs/remotes/origin/HEAD is a symbolic alias for the remote's
+        // default branch. Git prints its short name as "origin", which made
+        // the Branches page show a fake branch next to origin/main.
+        if f.get(8).is_some_and(|value| !value.trim().is_empty()) {
+            continue;
+        }
         let (ahead, behind, gone) = parse_track(f[5]);
         out.push(Branch {
             name: f[0].trim().to_string(),
@@ -454,6 +460,17 @@ mod tests {
         let b = parse_branches(&raw.replace('\0', &US.to_string())).unwrap();
         assert!(b[0].current);
         assert_eq!((b[0].ahead, b[0].behind, b[0].gone), (1, 3, false));
+    }
+
+    #[test]
+    fn parses_branch_skips_symbolic_remote_head() {
+        let raw = format!(
+            "main\0refs/heads/main\0abcdef\0*\0\0\017000000000\0Subject\0\n\
+             origin\0refs/remotes/origin/HEAD\0abcdef\0\0\0\017000000000\0Subject\0refs/remotes/origin/main",
+        );
+        let b = parse_branches(&raw.replace('\0', &US.to_string())).unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].name, "main");
     }
 
     #[test]

@@ -25,9 +25,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::Focusable;
 use state::{GitLoomState, Tab};
 
+
 pub(crate) struct GitLoomApp {
     pub(crate) state: GitLoomState,
     pub(crate) commit_input: Entity<TextareaState>,
+    commit_input_version_seen: u64,
     pub(crate) prompt_input: Entity<InputState>,
     prompt_version_seen: u64,
     pub(crate) root_focus: FocusHandle,
@@ -145,6 +147,7 @@ impl GitLoomApp {
                     self.state.save_settings();
                 }
             }
+            "url:github" => settings_ui::open_url("https://github.com/yiqiui/gitloom"),
             "none" => {}
             _ => self.state.action(action),
         }
@@ -199,7 +202,7 @@ impl GitLoomApp {
 
 impl Render for GitLoomApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.state.drain();
+        self.state.drain(cx);
         review_ui::sync_inline_editor(self, window, cx);
         let prompt_open = self.state.prompt.is_some();
         if self.prompt_was_open && !prompt_open {
@@ -223,6 +226,11 @@ impl Render for GitLoomApp {
             if self.state.prompt.is_some() {
                 window.focus(&self.prompt_input.focus_handle(cx), cx);
             }
+        }
+        if self.commit_input_version_seen != self.state.commit_input_version {
+            self.commit_input_version_seen = self.state.commit_input_version;
+            let msg = self.state.commit_message.clone();
+            self.commit_input.update(cx, |ta, cx| ta.set_value(msg, window, cx));
         }
 
         let mut theme_changed = false;
@@ -321,21 +329,23 @@ fn main() {
                 |window, cx| {
                     let commit_input = cx.new(|cx| TextareaState::new(window, cx));
                     let prompt_input = cx.new(|cx| InputState::new(window, cx));
-                    let state = GitLoomState::new(cx, dirty);
-                    let mode = match state.settings.theme {
-                        gitloom_core::settings::Theme::Light => ThemeMode::Light,
-                        _ => ThemeMode::Dark,
-                    };
-                    Theme::change(mode, None, cx);
-                    apply_custom_theme_colors(&state.settings.custom_theme, cx);
-                    let theme = Theme::global(cx).clone();
-
-                    let app = cx.new(|cx| GitLoomApp {
+                    let root_focus = cx.focus_handle();
+                    let app = cx.new(|cx| {
+                        let state = GitLoomState::new(cx, dirty);
+                        let mode = match state.settings.theme {
+                            gitloom_core::settings::Theme::Light => ThemeMode::Light,
+                            _ => ThemeMode::Dark,
+                        };
+                        Theme::change(mode, None, cx);
+                        apply_custom_theme_colors(&state.settings.custom_theme, cx);
+                        let theme = Theme::global(cx).clone();
+                        GitLoomApp {
                         state,
                         commit_input: commit_input.clone(),
+                        commit_input_version_seen: 0,
                         prompt_input: prompt_input.clone(),
                         prompt_version_seen: 0,
-                        root_focus: cx.focus_handle(),
+                        root_focus: root_focus.clone(),
                         prompt_was_open: false,
                         inline_version_seen: None,
                         inline_input_value: String::new(),
@@ -348,8 +358,8 @@ fn main() {
                         default_mono_font_family: theme.mono_font_family.clone(),
                         font_family_picker_open: false,
                         font_size_picker_open: false,
+                        }
                     });
-                    let root_focus = app.read(cx).root_focus.clone();
                     window.focus(&root_focus, cx);
 
                     let weak = app.downgrade();

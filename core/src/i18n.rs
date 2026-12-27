@@ -688,13 +688,13 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("Unstage All", "全部取消暂存"),
     ("Advanced", "高级"),
     ("General", "通用"),
-    ("commit_push", "提交並推送"),
-    ("rollback", "回滾"),
+    ("commit_push", "提交并推送"),
+    ("rollback", "回滚"),
     ("push", "推送"),
     ("pull", "拉取"),
     ("ops", "Git 操作"),
     ("update", "更新"),
-    ("find", "尋找"),
+    ("find", "查找"),
     ("refresh", "刷新"),
     ("commit", "提交"),
     ("diff", "差异"),
@@ -709,6 +709,32 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("Preferences", "偏好设置"),
     ("Run", "运行"),
     ("X", "关闭"),
+    ("Resolved", "已解决"),
+    ("Resolve Conflicts", "解决冲突"),
+    ("Conflicted files", "冲突文件"),
+    ("Unresolved", "未解决"),
+    ("Resolve unavailable", "无法解析"),
+    ("Apply Merged Result", "应用合并结果"),
+    ("Apply Result", "应用结果"),
+    ("Select a conflicted file", "选择一个冲突文件"),
+    ("Select Resolve Conflicts from the workspace header.", "从工作区顶部打开「解决冲突」。"),
+    ("Binary files cannot be merged as text. Choose Yours or Theirs instead.", "二进制文件无法按行合并，请选择当前分支或传入分支的版本。"),
+    ("Merge result is incomplete. Resolve every conflict or manually edit the result.", "仍有未解决的冲突。请解决全部冲突，或手动编辑结果。"),
+    ("Show manual edit", "显示手动编辑"),
+    ("Select a line in the merged result to edit it.", "选取合并结果中的一行即可编辑。"),
+    ("Copy Commit Hash", "复制提交哈希"),
+    ("Copy Commit Subject", "复制提交主题"),
+    ("Commit hash copied", "已复制提交哈希"),
+    ("Commit subject copied", "已复制提交主题"),
+    ("New Branch Here…", "从此新建分支…"),
+    ("New Tag Here…", "从此新建标签…"),
+    ("Checkout Revision (detached)…", "检出此版本（分离 HEAD）…"),
+    ("Reset (Soft)…", "软重置…"),
+    ("Reset (Mixed)…", "混合重置…"),
+    ("Reset (Hard)…", "强制重置…"),
+    ("Commit actions", "提交操作"),
+    ("The current branch and {name} have diverged, and the local commits cannot be fast-forwarded.\\nChoose how to integrate the remote changes:", "当前分支与 {name} 已经分叉，本地提交无法快进。\\n请选择整合远程更改的方式："),
+    ("The following files have conflicts or text problems that prevent a successful merge.\\nSelect files and resolve conflicts using one of the actions below.", "以下文件存在冲突或文本问题，无法成功合并。\\n请选择文件，并使用下面的操作解决冲突："),
 ];
 
 /// Complete translations for all 10 locales.
@@ -782,7 +808,7 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Commit hash or its prefix", "提交雜湊或其前置詞", "コミットハッシュまたはその接頭辞", "커밋 해시 또는 접두사", "Hash du commit ou son préfixe", "Commit-Hash oder Präfix", "Хеш коммита или его префикс", "Hash del commit o su prefijo", "Hash do commit ou seu prefixo"),
     ("Go", "前往", "移動", "이동", "Aller", "Gehen", "Перейти", "Ir", "Ir"),
     ("All branches", "全部分支", "すべてのブランチ", "모든 브랜치", "Toutes les branches", "Alle Branches", "Все ветки", "Todas las ramas", "Todos os branches"),
-    ("Current branch", "目前 分支", "現在 ブランチ", "현재 브랜치", "Actuel la branche", "Aktuell den Branch", "Текущий ветку", "Actual la rama", "Atual a branch"),
+    ("Current branch", "目前分支", "現在のブランチ", "현재 브랜치", "Branche actuelle", "Aktueller Branch", "Текущая ветка", "Rama actual", "Branch atual"),
     ("Filter by message, user:name, branch:name or hash", "篩選 by 訊息, user:名稱, 分支:名稱 或 雜湊", "フィルター by メッセージ, user:名前, ブランチ:名前 または ハッシュ", "필터 by 메시지, user:이름, 브랜치:이름 또는 해시", "Filtrer by message, user:nom, la branche:nom ou hash", "Filtern by Nachricht, user:Name, den Branch:Name oder Hash", "Фильтр by сообщение, user:имя, ветку:имя или хеш", "Filtrar by mensaje, user:nombre, la rama:nombre o hash", "Filtrar by mensagem, user:nome, a branch:nome ou hash"),
     ("Load more commits", "Lod m或e 提交s", "Load mまたはe コミットs", "Load m또는e 커밋s", "Load moue commits", "Load modere Commits", "Load mилиe коммитs", "Load moe commits", "Load moue commits"),
     ("No commits found", "找不到提交", "コミットが見つかりません", "커밋을 찾을 수 없습니다", "Aucun commit trouvé", "Keine Commits gefunden", "Коммиты не найдены", "No se encontraron commits", "Nenhum commit encontrado"),
@@ -829,7 +855,7 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Tags...", "標籤s...", "タグs...", "태그s...", "L’étiquettes...", "Das Tags...", "Тегs...", "La etiquetas...", "A tags..."),
     ("branch name filter", "分支 名稱 篩選", "ブランチ 名前 フィルター", "브랜치 이름 필터", "la branche nom Filtrer", "den Branch Name Filtern", "ветку имя Фильтр", "la rama nombre Filtrar", "a branch nome Filtrar"),
     ("New branch", "新建 分支", "新規 ブランチ", "새 브랜치", "Nouveau la branche", "Neu den Branch", "Новый ветку", "Nuevo la rama", "Novo a branch"),
-    ("New Branch", "新建分支", "新規ブランチ", "새 브랜치", "Nouvelle branche", "Neuer Branch", "Новая ветка", "Nueva rama", "Nova branch"),
+    ("New Branch", "新增分支", "新しいブランチ", "새 브랜치", "Nouvelle branche", "Neuer Branch", "Новая ветка", "Nueva rama", "Nova branch"),
     ("Branch name", "分支 名稱", "ブランチ 名前", "브랜치 이름", "La branche nom", "Den Branch Name", "Ветку имя", "La rama nombre", "A branch nome"),
     ("Invalid branch name", "Invlid 分支 名稱", "Invalid ブランチ 名前", "Invalid 브랜치 이름", "Invalid la branche nom", "Invalid den Branch Name", "Invalid ветку имя", "Invalid la rama nombre", "Invalid a branch nome"),
     ("Branch:", "分支:", "ブランチ:", "브랜치:", "La branche :", "Den Branch :", "Ветку :", "La rama :", "A branch :"),
@@ -845,7 +871,7 @@ static FULL: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
     ("Rebase", "變基", "リベース", "리베이스", "Rebaser", "Rebasen", "Перебазировать", "Rebasear", "Rebasear"),
     ("New Branch from Selected", "新建 分支 從 已選取", "新規 ブランチ 元 選択した", "새 브랜치 에서 선택한", "Nouveau la branche depuis sélectionné", "Neu den Branch von ausgewählt", "Новый ветку из выбранный", "Nuevo la rama desde seleccionado", "Novo a branch de selecionado"),
     ("Rename", "重新命名", "名前の変更", "이름 바꾸기", "Renommer", "Umbenennen", "Переименовать", "Renombrar", "Renomear"),
-    ("Rename Branch", "Re名稱 分支", "Re名前 ブランチ", "Re이름 브랜치", "Renom la branche", "ReName den Branch", "Reимя ветку", "Renombre la rama", "Renome a branch"),
+    ("Rename Branch", "重新命名分支", "ブランチ名を変更", "브랜치 이름 바꾸기", "Renommer la branche", "Branch umbenennen", "Переименовать ветку", "Renombrar rama", "Renomear branch"),
     ("Delete", "刪除", "削除", "삭제", "Supprimer", "Löschen", "Удалить", "Eliminar", "Excluir"),
     ("Delete Tag", "刪除 標籤", "削除 タグ", "삭제 태그", "Supprimer l’étiquette", "Löschen das Tag", "Удалить тег", "Eliminar la etiqueta", "Excluir a tag"),
     ("Push", "推送", "プッシュ", "푸시", "Pousser", "Pushen", "Отправить", "Enviar", "Enviar"),
@@ -1353,30 +1379,30 @@ mod i18n_extra2;
 #[path = "i18n_ui.rs"]
 mod i18n_ui;
 
+#[path = "i18n_clean.rs"]
+mod i18n_clean;
+
 pub fn tr(key: &str) -> String {
     let col = match lang() {
-        Lang::En => return key.to_string(),
-        Lang::Zh => return MESSAGES.iter().find(|m| m.0 == key)
-            .map(|m| m.1.to_string())
-            .or_else(|| i18n_ui::UI_ZH.iter().find(|m| m.0 == key).map(|m| m.1.to_string()))
-            .or_else(|| i18n_extra::EXTRA_FULL.iter().chain(i18n_extra2::EXTRA_FULL_2.iter())
-                .find(|m| m.0 == key).map(|m| m.1.to_string()))
-            .unwrap_or_else(|| key.to_string()),
-        Lang::ZhTw => 0, Lang::Ja => 1, Lang::Ko => 2, Lang::Fr => 3,
-        Lang::De => 4, Lang::Ru => 5, Lang::Es => 6, Lang::Pt => 7,
-        Lang::System => return key.to_string(),
+        Lang::En | Lang::System => return key.to_string(),
+        // Columns of i18n_clean::CLEAN: Zh, ZhTw, Ja, Ko, Fr, De, Ru, Es, Pt.
+        Lang::Zh => 0,
+        Lang::ZhTw => 1,
+        Lang::Ja => 2,
+        Lang::Ko => 3,
+        Lang::Fr => 4,
+        Lang::De => 5,
+        Lang::Ru => 6,
+        Lang::Es => 7,
+        Lang::Pt => 8,
     };
-    FULL.iter()
-        .chain(i18n_ui::UI_FULL.iter())
-        .chain(i18n_extra::EXTRA_FULL.iter())
-        .chain(i18n_extra2::EXTRA_FULL_2.iter())
-        .find(|m| m.0 == key)
-        .map(|m| match col {
-            0 => m.1, 1 => m.2, 2 => m.3, 3 => m.4,
-            4 => m.5, 5 => m.6, 6 => m.7, 7 => m.8,
-            _ => key,
-        }.to_string())
-        .unwrap_or_else(|| key.to_string())
+    if let Ok(idx) = i18n_clean::CLEAN.binary_search_by(|row| row.0.cmp(key)) {
+        let s = i18n_clean::CLEAN[idx].1[col];
+        if !s.is_empty() {
+            return s.to_string();
+        }
+    }
+    key.to_string()
 }
 
 /// Replaces `{name}` placeholders: `trf("{n} files", &[("n", "3")])`.
@@ -1500,8 +1526,7 @@ mod tests {
             "已提交 2 个文件：x"
         );
         assert_eq!(trf("{} changed files", &[("{}", "3")]), "3 个已更改文件");
-        assert_eq!(tr("No such key"), "No such key");
-        set_lang(Lang::En);
+        assert_eq!(tr("No such key __missing__"), "No such key __missing__");        set_lang(Lang::En);
     }
 
     #[test]
@@ -1539,5 +1564,41 @@ mod tests {
                 assert!(!trad.contains(c), "traditional character '{c}' in Simplified message for '{en}': {zh}");
             }
         }
+    }
+
+    #[test]
+    fn clean_runtime_table_is_sorted_unique_and_consistent() {
+        let mut prev: Option<&str> = None;
+        for (en, cols) in i18n_clean::CLEAN {
+            if let Some(p) = prev {
+                assert!(p < *en, "CLEAN keys not strictly sorted: {p} >= {en}");
+            }
+            prev = Some(en);
+            for (idx, tr) in cols.iter().enumerate() {
+                assert!(!tr.trim().is_empty(), "empty col {idx} for {en}");
+                assert_eq!(placeholders(en), placeholders(tr), "placeholder mismatch col {idx}: {en}");
+                if idx >= 4 {
+                    // European languages must never contain CJK/Hangul/Kana fragments.
+                    assert!(
+                        !tr.chars().any(|c| matches!(c as u32,
+                            0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0x3040..=0x30FF)),
+                        "CJK fragment leaked into Latin/Cyrillic col {idx} for {en}: {tr}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn simplified_and_traditional_never_mix_in_runtime() {
+        let _locale = lock_locale();
+        set_lang(Lang::Zh);
+        assert_eq!(tr("Choose..."), "选择...");
+        assert_eq!(tr("Settings"), "设置");
+        assert_eq!(tr("Undo"), "撤消");
+        set_lang(Lang::ZhTw);
+        assert_eq!(tr("Choose..."), "選擇...");
+        assert_eq!(tr("Settings"), "設定");
+        set_lang(Lang::En);
     }
 }

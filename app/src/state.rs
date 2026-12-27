@@ -10,11 +10,12 @@ use gitloom_core::diff::{side_by_side, FileDiff, SideRow};
 use gitloom_core::executor::Executor;
 use gitloom_core::i18n::{tr, trf};
 use gitloom_core::model::{
-    change_entries, format_log_date, BlameLine, Branch, BranchInfo, ChangeEntry, Commit,
-    CommandOutput, DiffRequest, DiffSpec, InProgress, MergeSegment, Repo, RepoStatus,
+    change_entries, format_log_date, reset_impact, BlameLine, Branch, BranchInfo, ChangeEntry,
+    Commit, CommandOutput, DiffRequest, DiffSpec, InProgress, MergeSegment, Repo, RepoStatus,
+    ResetImpact,
 };
 use gitloom_core::service::{
-    CommitOptions, GitCliService, LogQuery, Progress, RebaseAction, RebaseStep,
+    CommitOptions, GitCliService, LogQuery, MergeOptions, Progress, RebaseAction, RebaseStep,
     RepoService, Submodule, ThreeWay, EMPTY_TREE,
 };
 use gitloom_core::settings::{Settings, UpdatePolicy};
@@ -152,6 +153,7 @@ pub struct GitLoomState {
     pub selected_commit: Option<Commit>,
     pub commit_files: Vec<gitloom_core::model::FileChange>,
     pub diff: Option<FileDiff>,
+    pub selected_commit_file: Option<String>,
     /// True only while a diff request is actually in flight. A selected commit
     /// without a selected file has no request and must not look like loading.
     pub diff_loading: bool,
@@ -183,6 +185,11 @@ pub struct GitLoomState {
     pub menu: Option<String>,
     /// Commit and its window-space position while the log context menu is open.
     pub context_menu: Option<(Commit, gpui_kit::gpui::Point<gpui_kit::gpui::Pixels>)>,
+    pub change_menu: Option<(String, gpui_kit::gpui::Point<gpui_kit::gpui::Pixels>)>,
+    /// Branch name whose action menu is open in the branch list.
+    pub branch_menu: Option<String>,
+    /// True while `git bisect` is in progress in the open repository.
+    pub bisect_active: bool,
     /// Full conflict set for the conflict resolver.
     pub conflict_paths: Vec<String>,
     pub conflict_selected: usize,
@@ -201,7 +208,29 @@ pub struct GitLoomState {
     /// Revision the next created branch/tag should start from.
     pub history_base: Option<String>,
     history_op: Option<(u64, String)>,
+    /// In-flight history-rewriting operations (cherry-pick/revert). Unlike
+    /// `pending`, background read-only refreshes never set this.
+    pub history_busy: usize,
+    pub commit_input_version: u64,
+    pub ai_busy: bool,
+    pub pr_selected: Option<u64>,
+    pub pr_detail: String,
+    pub pr_comments_text: String,
+    pub pr_detail_loading: bool,
+    pub pr_creating: bool,
+    pub pr_new_title: String,
+    pub pr_new_body: String,
+    pub pr_base: String,
+    pub pr_comment_new: String,
     pub commit_menu: Vec<gitloom_core::commit_menu::CommitCommand>,
+    /// Local capability bits (HEAD-reachable, exclusive to first-parent
+    /// lineage, linear to HEAD) for the selected commit.
+    pub commit_eligibility: Option<(String, u8)>,
+    eligibility_seq: u64,
+    reset_preview: Option<(u64, ResetImpact)>,
+    reset_seq: u64,
+    deferred_history: Option<(u64, String)>,
+    rebase_target: Option<String>,
     pub clipboard_hash: Option<String>,
     pub conflict_notice: Option<String>,
     conflict_resolve_seq: u64,
@@ -243,7 +272,7 @@ impl GitLoomState {
         }
         gitloom_core::i18n::set_lang(settings.lang);
         let service = Self::make_service(&settings);
-        let (executor, _rx) = Executor::channel(move || dirty.store(true, Ordering::Release));
+        let (executor, _rx) = Executor::channel(move || { dirty.store(true, Ordering::Release); });
         let mut state = Self {
             settings,
             service,
@@ -265,6 +294,7 @@ impl GitLoomState {
             selected_commit: None,
             commit_files: Vec::new(),
             diff: None,
+            selected_commit_file: None,
             diff_loading: false,
             diff_side_rows: Vec::new(),
             diff_empty: false,
@@ -287,6 +317,9 @@ impl GitLoomState {
             confirm: None,
             menu: std::env::var("GITLOOM_MENU").ok(),
             context_menu: None,
+            change_menu: None,
+            branch_menu: None,
+            bisect_active: false,
             conflict_paths: Vec::new(),
             conflict_selected: 0,
             conflict_three_way: None,
@@ -298,7 +331,25 @@ impl GitLoomState {
             conflict_resolve_seq: 0,
             event_seq: 0,
             history_op: None,
+            history_busy: 0,
+            commit_input_version: 0,
+            ai_busy: false,
+            pr_selected: None,
+            pr_detail: String::new(),
+            pr_comments_text: String::new(),
+            pr_detail_loading: false,
+            pr_creating: false,
+            pr_new_title: String::new(),
+            pr_new_body: String::new(),
+            pr_base: "main".to_string(),
+            pr_comment_new: String::new(),
             commit_menu: Vec::new(),
+            commit_eligibility: None,
+            eligibility_seq: 0,
+            reset_preview: None,
+            reset_seq: 0,
+            deferred_history: None,
+            rebase_target: None,
             clipboard_hash: None,
             editing_line: None,
             conflict_notice: None,
@@ -568,32 +619,71 @@ impl GitLoomState {
     pub fn show_context_menu(&mut self, commit: Commit, position: gpui_kit::gpui::Point<gpui_kit::gpui::Pixels>, cx: &mut Context<GitLoomApp>) {
         // A right-click selects the commit just like a left click, so keyboard
         // actions and the detail pane always refer to the row the menu is on.
-        // Compute availability first: select_commit starts a background job,
-        // and a snapshot taken after it would be disabled until that job ends.
-        let menu = self.history_commands(&commit);
+        self.branch_menu = None;
         self.select_commit(commit.clone());
         self.context_menu = Some((commit.clone(), position));
-        self.commit_menu = menu;
+        self.commit_menu = self.history_commands(&commit);
+        self.eligibility_seq = self.eligibility_seq.wrapping_add(1);
+        let seq = self.eligibility_seq;
+        if self.status.in_progress.is_none() && commit.hash.len() >= 40 {
+            let hash = commit.hash.clone();
+            self.launch_private("commit_eligibility", seq, move |s, r| s.commit_command_eligibility(r, &hash).map(|bits| (hash, bits)));
+        }
         cx.notify();
     }
-    fn history_commands(&self, commit: &Commit) -> Vec<gitloom_core::commit_menu::CommitCommand> {
-        let full = commit.hash.len() >= 40 && commit.parents.len() == 1;
-        let mut out = commit_commands(&commit.hash, &commit.subject, full);
-        let merging = self.status.in_progress.is_some();
-        for cmd in &mut out {
-            let allowed = match cmd.action.split_once(':').map(|x| x.0).unwrap_or_default() {
-                gitloom_core::commit_menu::COMMAND_CHERRY | gitloom_core::commit_menu::COMMAND_REVERT => !self.pending_operations() && !merging,
-                gitloom_core::commit_menu::COMMAND_REWORD | gitloom_core::commit_menu::COMMAND_DROP |
-                gitloom_core::commit_menu::COMMAND_RESET_SOFT | gitloom_core::commit_menu::COMMAND_RESET_MIXED |
-                gitloom_core::commit_menu::COMMAND_RESET_HARD | gitloom_core::commit_menu::COMMAND_REBASE_PLAN => full && !self.pending_operations() && !merging,
-                gitloom_core::commit_menu::COMMAND_CHECKOUT => !self.pending_operations() && !self.status.detached,
-                gitloom_core::commit_menu::COMMAND_BRANCH | gitloom_core::commit_menu::COMMAND_TAG => !self.pending_operations(),
-                _ => cmd.enabled,
-            };
-            cmd.enabled = allowed;
+    pub fn show_change_menu(&mut self, path: String, position: gpui_kit::gpui::Point<gpui_kit::gpui::Pixels>, cx: &mut Context<GitLoomApp>) {
+        self.context_menu = None;
+        self.branch_menu = None;
+        if let Some(c) = self.changes.iter().find(|c| c.path == path).cloned() {
+            self.selected_change = Some(c);
+        }
+        self.change_menu = Some((path, position));
+        cx.notify();
+    }
+    pub fn show_branch_menu(&mut self, branch: &str, cx: &mut Context<GitLoomApp>) {
+        if self.branch_menu.as_deref() == Some(branch) {
+            self.branch_menu = None;
+        } else {
+            self.close_context_menu();
+            self.branch_menu = Some(branch.to_string());
+        }
+        cx.notify();
+    }
+    pub fn history_commands(&self, commit: &Commit) -> Vec<gitloom_core::commit_menu::CommitCommand> {
+        let ready = self.commit_eligibility.as_ref().filter(|(h, _)| *h == commit.hash)
+            .map(|(_, bits)| *bits).filter(|_| !self.pending_operations() && self.status.in_progress.is_none() && commit.hash.len() >= 40);
+        let reachable = ready.is_some_and(|b| b & 1 != 0);
+        let rewritable = ready.is_some_and(|b| b & 3 == 3) && commit.parents.len() == 1;
+        let mut commands = commit_commands(&commit.hash, &commit.subject, reachable, reachable);
+        for cmd in &mut commands {
+            // Only graph-dependent rewrites need the eligibility result; safe
+            // commands (cherry-pick, revert, checkout, branch/tag, copy) stay
+            // usable immediately so the menu never opens entirely greyed out.
+            if matches!(cmd.action.split_once(':').map(|(id, _)| id).unwrap_or_default(),
+                gitloom_core::commit_menu::COMMAND_REWORD | gitloom_core::commit_menu::COMMAND_DROP | gitloom_core::commit_menu::COMMAND_REBASE_PLAN
+                if !rewritable) {
+                cmd.enabled = false;
+            }
+            if matches!(cmd.action.split_once(':').map(|(id, _)| id).unwrap_or_default(),
+                gitloom_core::commit_menu::COMMAND_RESET_SOFT | gitloom_core::commit_menu::COMMAND_RESET_MIXED | gitloom_core::commit_menu::COMMAND_RESET_HARD
+                if ready.is_none()) {
+                cmd.enabled = false;
+            }
+            if cmd.action.starts_with("history_checkout:") { cmd.enabled = !self.status.detached; }
             if !cmd.enabled { cmd.shortcut = None; }
         }
-        out
+        commands
+    }
+    fn launch_private<F, V>(&mut self, key: &str, seq: u64, job: F)
+    where
+        F: FnOnce(&GitCliService, &Repo) -> gitloom_core::Result<V> + Send + 'static,
+        V: Send + 'static,
+    {
+        self.spawn(format!("private:{key}:{seq}"), job);
+    }
+    pub fn reset_preview(&self) -> Option<ResetImpact> {
+        if self.confirm.as_ref().is_none_or(|(_, _, key)| !key.starts_with("history_reset_")) { return None; }
+        self.reset_preview.clone().filter(|(seq, _)| *seq == self.reset_seq).map(|(_, impact)| impact)
     }
     pub fn edit_commit_message(&mut self, hash: &str, message: &str) {
         let target = hash.to_string();
@@ -682,15 +772,15 @@ impl GitLoomState {
         }
     }
 
-    pub fn drain(&mut self) {
-        self.drain_events();
+    pub fn drain(&mut self, cx: &mut Context<GitLoomApp>) {
+        let menu_was_open = self.context_menu.is_some();
+        self.drain_events(cx);
         // The menu snapshot follows background loading. Right-clicking starts
         // commit-file loading; once the queue is idle the rewrite actions that
         // were waiting on it must become clickable without reopening the menu.
-        if let Some((commit, _)) = self.context_menu.clone() {
-            let menu = self.history_commands(&commit);
-            if !menu.is_empty() {
-                self.commit_menu = menu;
+        if menu_was_open && self.context_menu.is_some() {
+            if let Some((commit, _)) = self.context_menu.clone() {
+                self.commit_menu = self.history_commands(&commit);
             }
         }
         if self.conflict_resolver_open && self.conflict_error.is_none()
@@ -700,7 +790,7 @@ impl GitLoomState {
         }
     }
 
-    fn drain_events(&mut self) {
+    fn drain_events(&mut self, cx: &mut Context<GitLoomApp>) {
         let items: Vec<GitEvent> = self
             .events
             .lock()
@@ -711,7 +801,11 @@ impl GitLoomState {
         }
         for ev in items {
             self.pending = self.pending.saturating_sub(1);
-            let is_control = ev.key == "op" || ev.key == "cloned" || ev.key == "updates" || ev.key.starts_with("op:");
+            if ev.key.starts_with("op:_history_") {
+                self.history_busy = self.history_busy.saturating_sub(1);
+                if self.history_busy == 0 { self.history_op = None; }
+            }
+            let is_control = ev.key == "op" || ev.key == "cloned" || ev.key == "updates";
             if ev.epoch != self.epoch && !is_control {
                 continue;
             }
@@ -776,6 +870,8 @@ impl GitLoomState {
                     if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<Commit>>>() {
                         if let Ok(commits) = *v {
                             self.commits = commits;
+                            self.bisect_active = self.repo.as_ref()
+                                .is_some_and(|r| r.git_dir.join("BISECT_LOG").exists());
                             if let Some(selected) = self.selected_commit.clone() {
                                 if let Some(fresh) = self.commits.iter().find(|c| c.hash == selected.hash) {
                                     self.selected_commit = Some(fresh.clone());
@@ -790,6 +886,29 @@ impl GitLoomState {
                                     self.diff_empty = false;
                                     self.set_diff_blame_target(None);
                                 }
+                            } else if let Some(first) = self.commits.first().cloned() {
+                                // IDEA-style: show HEAD's details immediately instead
+                                // of an empty right pane on first load.
+                                self.select_commit(first);
+                            }
+                        }
+                    }
+                }
+                key if key.starts_with("private:") => {
+                    if let Some(seq) = key.strip_prefix("private:commit_eligibility:").and_then(|s| s.parse::<u64>().ok()).filter(|seq| *seq == self.eligibility_seq) {
+                        self.commit_eligibility = None;
+                        if let Ok(v) = ev.value.downcast::<gitloom_core::Result<(String, u8)>>() {
+                            if let Ok((hash, bits)) = *v { self.commit_eligibility = Some((hash.clone(), bits)); }
+                        }
+                        if let Some((commit, _)) = &self.context_menu {
+                            let menu = self.history_commands(&commit.clone());
+                            self.commit_menu = menu;
+                        }
+                    } else if key.strip_prefix("private:reset_preview:").and_then(|s| s.parse::<u64>().ok()) == Some(self.reset_seq) {
+                        if let Ok(v) = ev.value.downcast::<gitloom_core::Result<RepoStatus>>() {
+                            if let Ok(status) = *v {
+                                let impact = reset_impact(&status, self.status.files.len() > 600);
+                                self.reset_preview = Some((self.reset_seq, impact));
                             }
                         }
                     }
@@ -892,7 +1011,16 @@ impl GitLoomState {
                 }
                 "commit_files" => {
                     if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<gitloom_core::model::FileChange>>>() {
-                        if let Ok(files) = *v { self.commit_files = files; }
+                        if let Ok(files) = *v {
+                            self.commit_files = files;
+                            // IDEA-style: show the first changed file's diff immediately
+                            // instead of an empty "select a file" pane.
+                            self.selected_commit_file = None;
+                            if let (Some(commit), Some(first)) = (self.selected_commit.clone(), self.commit_files.first().cloned()) {
+                                self.selected_commit_file = Some(first.path.clone());
+                                self.select_commit_file(commit.hash, first.path, first.old_path, first.status);
+                            }
+                        }
                     }
                 }
                 "rebase_plan" => {
@@ -949,8 +1077,13 @@ impl GitLoomState {
                                 for l in out.stderr.lines().filter(|l| !l.trim().is_empty()) {
                                     self.console.push((false, l.to_string()));
                                 }
-                                self.notice = Some(tr("Done"));
-                                self.error = None;
+                                if out.code == 0 {
+                                    self.notice = Some(tr("Done"));
+                                    self.error = None;
+                                } else {
+                                    self.notice = None;
+                                    self.error = Some(if out.stderr.trim().is_empty() { out.stdout.clone() } else { out.stderr.trim().to_string() });
+                                }
                                 // The branch moved. A rebase plan that was
                                 // still open is stale, and a failed plan is
                                 // deliberately kept by the error branch.
@@ -966,6 +1099,7 @@ impl GitLoomState {
                                 self.refresh();
                             }
                             Err(e) => {
+                                self.deferred_history = None;
                                 self.console.push((false, e.to_string()));
                                 self.error = Some(e.to_string());
                                 if key.starts_with("op:resolve:") { self.conflict_status.remove(&self.conflict_file.as_ref().map(|f| f.path.clone()).unwrap_or_default()); }
@@ -1008,10 +1142,94 @@ impl GitLoomState {
                         }
                     }
                 }
+                "ai_commit" => {
+                    self.ai_busy = false;
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<gitloom_core::ai_commit::GeneratedMessage>>() {
+                        match *v {
+                            Ok(generated) => {
+                                self.commit_message = generated.text;
+                                self.commit_input_version = self.commit_input_version.wrapping_add(1);
+                                if let Some(reason) = generated.fallback_reason {
+                                    self.notice = Some(trf("Generated locally (LLM unavailable: {reason})", &[("reason", &reason)]));
+                                } else if generated.engine == "llm" {
+                                    self.notice = Some(tr("Commit message generated by AI"));
+                                } else {
+                                    self.notice = Some(tr("Commit message generated locally"));
+                                }
+                                self.error = None;
+                            }
+                            Err(e) => self.error = Some(e.to_string()),
+                        }
+                    }
+                }
+                "pr_detail" => {
+                    self.pr_detail_loading = false;
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<(String, String)>>() {
+                        match *v {
+                            Ok((view, comments)) => {
+                                self.pr_detail = view;
+                                self.pr_comments_text = comments;
+                                self.error = None;
+                            }
+                            Err(e) => self.error = Some(e.to_string()),
+                        }
+                    }
+                }
+                "pr_create" => {
+                    self.pr_creating = false;
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<CommandOutput>>() {
+                        match *v {
+                            Ok(out) if out.code == 0 => {
+                                self.notice = Some(tr("Pull request created"));
+                                self.error = None;
+                                self.pr_new_title.clear();
+                                self.pr_new_body.clear();
+                                let url = out.stdout.lines().map(str::trim).find(|l| l.starts_with("https://"));
+                                if let Some(url) = url { self.clipboard_hash = Some(url.to_string()); }
+                                self.action("pr_refresh");
+                            }
+                            Ok(out) => self.error = Some(if out.stderr.trim().is_empty() { out.stdout.clone() } else { out.stderr.trim().to_string() }),
+                            Err(e) => self.error = Some(e.to_string()),
+                        }
+                    }
+                }
+                "pr_checkout" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<CommandOutput>>() {
+                        match *v {
+                            Ok(out) if out.code == 0 => {
+                                self.notice = Some(tr("Checked out pull request branch"));
+                                self.error = None;
+                                self.refresh();
+                            }
+                            Ok(out) => self.error = Some(if out.stderr.trim().is_empty() { out.stdout.clone() } else { out.stderr.trim().to_string() }),
+                            Err(e) => self.error = Some(e.to_string()),
+                        }
+                    }
+                }
+                "pr_comment" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<CommandOutput>>() {
+                        match *v {
+                            Ok(out) if out.code == 0 => {
+                                self.notice = Some(tr("Comment posted"));
+                                self.pr_comment_new.clear();
+                                if let Some(n) = self.pr_selected { self.pr_select(n); }
+                            }
+                            Ok(out) => self.error = Some(if out.stderr.trim().is_empty() { out.stdout.clone() } else { out.stderr.trim().to_string() }),
+                            Err(e) => self.error = Some(e.to_string()),
+                        }
+                    }
+                }
                 _ => {}
             }
         }
         self.loading = self.pending > 0;
+        if !self.pending_operations() {
+            if let Some((epoch, key)) = self.deferred_history.take() {
+                if epoch == self.epoch {
+                    if let Some((action, hash)) = key.split_once(':') { self.commit_action(action, hash); }
+                }
+            }
+        }
         if self.console.len() > 2000 {
             self.console.drain(..500);
         }
@@ -1020,9 +1238,20 @@ impl GitLoomState {
     pub fn open_repo(&mut self, path: PathBuf) {
         // Invalidate anything still in flight for the previous repository.
         self.epoch = self.epoch.wrapping_add(1);
+        self.history_busy = 0;
+        self.history_op = None;
+        self.ai_busy = false;
         self.clear_resolver();
         self.conflict_resolver_open = false;
         self.context_menu = None;
+        self.branch_menu = None;
+        self.commit_menu.clear();
+        self.commit_eligibility = None;
+        self.eligibility_seq = self.eligibility_seq.wrapping_add(1);
+        self.deferred_history = None;
+        self.reset_seq = self.reset_seq.wrapping_add(1);
+        self.reset_preview = None;
+        self.rebase_target = None;
         match self.service.open(&path) {
             Ok(repo) => {
                 self.repo = Some(repo);
@@ -1037,6 +1266,7 @@ impl GitLoomState {
                 self.conflict_marked.clear();
                 self.history_base = None;
                 self.context_menu = None;
+                self.branch_menu = None;
                 self.commits.clear();
                 self.branches.clear();
                 self.worktrees.clear();
@@ -1095,7 +1325,11 @@ impl GitLoomState {
             return;
         }
         self.active_tab = tab;
-        self.load_active_tab();
+        if tab == Tab::Commit {
+            self.refresh();
+        } else {
+            self.load_active_tab();
+        }
     }
 
     fn spawn_log(&mut self) {
@@ -1166,6 +1400,7 @@ impl GitLoomState {
 
     pub fn select_commit(&mut self, c: Commit) {
         self.selected_commit = Some(c.clone());
+        self.selected_commit_file = None;
         self.diff = None;
         self.diff_loading = false;
         self.diff_side_rows.clear();
@@ -1175,6 +1410,12 @@ impl GitLoomState {
         self.set_diff_blame_target(None);
         let h = c.hash.clone();
         self.spawn("commit_files", move |s, r| s.commit_files(r, &h));
+        self.eligibility_seq = self.eligibility_seq.wrapping_add(1);
+        let seq = self.eligibility_seq;
+        if self.status.in_progress.is_none() && c.hash.len() >= 40 {
+            let hash = c.hash.clone();
+            self.launch_private("commit_eligibility", seq, move |s, r| s.commit_command_eligibility(r, &hash).map(|bits| (hash, bits)));
+        }
     }
 
     pub fn select_commit_file(
@@ -1184,6 +1425,7 @@ impl GitLoomState {
         old_path: Option<String>,
         status: char,
     ) {
+        self.selected_commit_file = Some(path.clone());
         let base = match self.selected_commit.as_ref() {
             Some(c) if c.hash == hash => c
                 .parents
@@ -1241,7 +1483,6 @@ impl GitLoomState {
     }
 
     pub fn select_change(&mut self, c: ChangeEntry) {
-        self.selected_commit = None;
         self.selected_change = Some(c.clone());
         self.diff = None;
         self.diff_loading = true;
@@ -1323,7 +1564,7 @@ impl GitLoomState {
             return;
         }
         if key == "open_commit" {
-            self.active_tab = Tab::Commit;
+            self.set_tab(Tab::Commit);
             return;
         }
         if let Some(menu) = key.strip_prefix("menu:") {
@@ -1354,6 +1595,7 @@ impl GitLoomState {
                 return;
             };
             self.commit_message.clear();
+            self.commit_input_version = self.commit_input_version.wrapping_add(1);
             if key == "commit_push" {
                 self.run_op(move |s, r| {
                     s.commit(r, &options)?;
@@ -1365,21 +1607,9 @@ impl GitLoomState {
             return;
         }
         if key == "rebase_plan" {
-            let selected = self
-                .selected_commit
-                .clone()
-                .filter(|c| self.commits.iter().any(|x| x.hash == c.hash));
-            let Some(selected) = selected else {
-                self.error = Some(tr("Select a commit first"));
-                return;
-            };
-            // Build the plan from the complete first-parent-linear range, not
-            // from the visible (possibly grep-filtered or follow-filtered) log.
-            // A sparse visible log would otherwise rewrite only part of the
-            // branch and silently drop the remaining commits.
-            let hash = selected.hash;
-            self.rebase_plan.clear();
-            self.spawn("rebase_plan", move |s, r| s.rebase_list(r, &hash));
+            let hash = self.rebase_target.take().or_else(|| self.selected_commit.as_ref().filter(|c| self.commits.iter().any(|x| x.hash == c.hash)).map(|c| c.hash.clone()));
+            if let Some(hash) = hash { self.start_rebase_plan(hash); return; }
+            self.error = Some(tr("Select a commit first"));
             return;
         }
         if let Some(idx) = key.strip_prefix("rebase_cycle:") {
@@ -1505,7 +1735,30 @@ impl GitLoomState {
             self.refresh();
             return;
         }
+        if let Some(rev) = key.strip_prefix("new_branch_from:") {
+            self.history_base = Some(rev.to_string());
+            self.open_prompt(tr("New Branch"), String::new(), "new_branch".to_string());
+            return;
+        }
         if let Some(what) = key.strip_prefix("prompt:") {
+            // Branch actions such as "New Branch from Here" pass their base
+            // through history_base. A normal prompt must not inherit a stale
+            // base from a dialog the user cancelled earlier.
+            self.history_base = None;
+            if let Some(old) = what.strip_prefix("rename_branch:") {
+                self.open_prompt(tr("Rename Branch"), old.to_string(), what.to_string());
+                return;
+            }
+            if let Some(name) = what.strip_prefix("set_upstream:") {
+                let upstream = self
+                    .branches
+                    .iter()
+                    .find(|b| b.name == name)
+                    .and_then(|b| b.upstream.clone())
+                    .unwrap_or_default();
+                self.open_prompt(tr("Set Upstream"), upstream, what.to_string());
+                return;
+            }
             let (title, init) = match what {
                 "new_branch" => (tr("New Branch"), String::new()),
                 "new_tag" => (tr("New Tag"), String::new()),
@@ -1535,6 +1788,15 @@ impl GitLoomState {
                     self.settings.post_commit_hook.clone().unwrap_or_default(),
                 ),
                 "git_path" => (tr("Git executable:"), self.settings.git_path.clone().unwrap_or_else(|| "git".into())),
+                "commit_template" => (tr("Commit template (path):"), String::new()),
+                "commit_template_text" => (tr("Commit message template"), self.settings.commit_template_text.clone()),
+                "ai_base_url" => (tr("OpenAI-compatible Base URL"), self.settings.ai_base_url.clone()),
+                "ai_api_key" => (tr("API Key (empty = offline local generator)"), self.settings.ai_api_key.clone()),
+                "ai_model" => (tr("AI Model"), self.settings.ai_model.clone()),
+                "pr_base" => (tr("Target base branch"), self.pr_base.clone()),
+                "pr_title" => (tr("Pull request title"), self.pr_new_title.clone()),
+                "pr_body" => (tr("Pull request description"), self.pr_new_body.clone()),
+                "pr_comment" => (tr("Write a comment"), self.pr_comment_new.clone()),
                 "proxy" => (tr("Proxy:"), self.settings.proxy.clone().unwrap_or_default()),
                 "ssh_key" => (tr("SSH key:"), self.settings.ssh_key.clone().unwrap_or_default()),
                 "keymap_edit" => (tr("Keymap"), String::new()),
@@ -1575,7 +1837,17 @@ impl GitLoomState {
         }
         if let Some(branch) = key.strip_prefix("checkout:") {
             let b = branch.to_string();
-            self.run_op(move |s, r| s.checkout(r, &b));
+            let remote = self
+                .branches
+                .iter()
+                .find(|item| item.is_remote && item.name == b)
+                .cloned();
+            if let Some(remote) = remote {
+                // `git switch origin/feature` rejects remote-tracking refs.
+                self.run_op(move |s, r| s.checkout_remote(r, &remote));
+            } else {
+                self.run_op(move |s, r| s.checkout(r, &b));
+            }
             return;
         }
         if let Some(name) = key.strip_prefix("delete_branch:") {
@@ -1636,6 +1908,186 @@ impl GitLoomState {
         if let Some(hash) = key.strip_prefix("checkout_hash:") {
             let h = hash.to_string();
             self.run_op(move |s, r| s.checkout_detached(r, &h));
+            return;
+        }
+        // --- Changes file context menu -----------------------------------------
+        if let Some(arg) = key.strip_prefix("change_") {
+            if let Some((op, path)) = arg.split_once(':') {
+                let p = path.to_string();
+                match op {
+                    "stage" => self.run_op(move |s, r| s.add(r, &[p])),
+                    "unstage" => self.run_op(move |s, r| s.unstage(r, &[p])),
+                    "discard" => self.run_op(move |s, r| s.rollback(r, &[p.clone()], &[p.clone()])),
+                    "ignore" => self.run_op(move |s, r| s.ignore_paths(r, &[p], false)),
+                    "ignore_exclude" => self.run_op(move |s, r| s.ignore_paths(r, &[p], true)),
+                    "patch" => {
+                        let out = PathBuf::from(format!("{}.patch", p.rsplit('/').next().unwrap_or("change")));
+                        self.run_op(move |s, r| s.create_patch(r, &[p], None, &out));
+                    }
+                    _ => {}
+                }
+                return;
+            }
+        }
+        // --- IDEA parity: branch / tag / sync operations -----------------------
+        if let Some(branch) = key.strip_prefix("checkout_rebase:") {
+            let b = branch.to_string();
+            self.run_op(move |s, r| s.checkout_with_rebase(r, &b));
+            return;
+        }
+        if let Some(target) = key.strip_prefix("fast_forward:") {
+            let t = target.to_string();
+            self.run_op(move |s, r| s.fast_forward(r, &t));
+            return;
+        }
+        if key == "fast_forward" {
+            let upstream = self
+                .branches
+                .iter()
+                .find(|b| b.current)
+                .and_then(|b| b.upstream.clone())
+                .unwrap_or_else(|| format!("{}/{}", self.default_remote(), self.status.branch.clone().unwrap_or_else(|| "HEAD".to_string())));
+            self.run_op(move |s, r| s.fast_forward(r, &upstream));
+            return;
+        }
+        if let Some(branch) = key.strip_prefix("merge_no_commit:") {
+            let b = branch.to_string();
+            self.run_op(move |s, r| s.merge_with(r, &b, &MergeOptions { no_commit: true, ..Default::default() }));
+            return;
+        }
+        if let Some(hash) = key.strip_prefix("revert_no_commit:") {
+            let h = hash.to_string();
+            self.run_op(move |s, r| s.revert_with(r, &h, true));
+            return;
+        }
+        if let Some(name) = key.strip_prefix("checkout_tag:") {
+            let t = name.to_string();
+            self.run_op(move |s, r| s.checkout_tag(r, &t));
+            return;
+        }
+        if let Some(name) = key.strip_prefix("push_tag:") {
+            let t = name.to_string();
+            let remote = self.default_remote();
+            self.run_op(move |s, r| s.push_tag(r, &t, &remote));
+            return;
+        }
+        if let Some(name) = key.strip_prefix("push_branch:") {
+            let b = name.to_string();
+            let remote = self.default_remote();
+            self.run_op(move |s, r| s.push(r, &remote, &[b], true, false));
+            return;
+        }
+        // --- IDEA parity: shelve / stash / patch / ignore / clean --------------
+        if key == "shelve" {
+            self.open_prompt(tr("Shelve Changes"), String::new(), "shelve".to_string());
+            return;
+        }
+        if let Some(idx) = key.strip_prefix("unshelve:") {
+            let i: usize = idx.parse().unwrap_or(0);
+            self.run_op(move |s, r| s.unshelve(r, i));
+            return;
+        }
+        if let Some(idx) = key.strip_prefix("stash_branch:") {
+            self.open_prompt(tr("Stash Branch"), String::new(), format!("stash_branch:{idx}"));
+            return;
+        }
+        if key == "stash_clear" {
+            self.confirm = Some((tr("Clear Stashes"), tr("Delete all stashes? This cannot be undone."), key.to_string()));
+            return;
+        }
+        if key == "stash_untracked" {
+            self.run_op(|s, r| s.stash_push(r, None, true, false, &[]));
+            return;
+        }
+        if matches!(key, "ignore" | "ignore_exclude") {
+            let path = self.selected_change.as_ref().map(|c| c.path.clone());
+            if let Some(p) = path {
+                let exclude = key == "ignore_exclude";
+                self.run_op(move |s, r| s.ignore_paths(r, &[p], exclude));
+            }
+            return;
+        }
+        if key == "apply_patch" {
+            self.open_prompt(tr("Apply Patch — file path"), String::new(), "apply_patch".to_string());
+            return;
+        }
+        if key == "create_patch" {
+            self.open_prompt(tr("Create Patch — file path"), String::new(), "create_patch".to_string());
+            return;
+        }
+        if key == "clean_preview" {
+            self.run_op(|s, r| s.clean(r, true));
+            return;
+        }
+        if key == "clean" {
+            self.confirm = Some((tr("Clean"), tr("Remove all untracked files and directories? This cannot be undone."), key.to_string()));
+            return;
+        }
+        // --- IDEA parity: remotes / worktrees / submodules / bisect -----------
+        if let Some(name) = key.strip_prefix("remote_edit:") {
+            let url = self
+                .remotes
+                .iter()
+                .find(|r| r.name == name)
+                .map(|r| r.fetch_url.clone())
+                .unwrap_or_default();
+            self.open_prompt(tr("Edit Remote URL"), url, format!("remote_edit:{name}"));
+            return;
+        }
+        if let Some(old) = key.strip_prefix("remote_rename:") {
+            self.open_prompt(tr("Rename Remote"), old.to_string(), format!("remote_rename:{old}"));
+            return;
+        }
+        if let Some(path) = key.strip_prefix("worktree_lock:") {
+            let p = path.to_string();
+            self.run_op(move |s, r| s.worktree_lock(r, &p, None));
+            return;
+        }
+        if let Some(path) = key.strip_prefix("worktree_unlock:") {
+            let p = path.to_string();
+            self.run_op(move |s, r| s.worktree_unlock(r, &p));
+            return;
+        }
+        if let Some(path) = key.strip_prefix("worktree_repair:") {
+            let p = path.to_string();
+            self.run_op(move |s, r| s.worktree_repair(r, &p));
+            return;
+        }
+        if let Some(path) = key.strip_prefix("worktree_move:") {
+            self.open_prompt(tr("Move Worktree — new path"), path.to_string(), format!("worktree_move:{path}"));
+            return;
+        }
+        if key == "worktree_prune" {
+            self.run_op(|s, r| s.worktree_prune(r));
+            return;
+        }
+        if key == "submodule_add" {
+            self.open_prompt(tr("Add Submodule — URL and path"), String::new(), "submodule_add".to_string());
+            return;
+        }
+        if let Some(path) = key.strip_prefix("submodule_remove:") {
+            let p = path.to_string();
+            self.confirm = Some((tr("Remove Submodule"), trf("Remove submodule {path}?", &[("path", &p)]), key.to_string()));
+            return;
+        }
+        if let Some(path) = key.strip_prefix("submodule_sync:") {
+            let p = path.to_string();
+            self.run_op(move |s, r| s.submodule_update_remote(r, &p));
+            return;
+        }
+        if key == "bisect_start" {
+            self.open_prompt(tr("Bisect — bad revision (blank = HEAD)"), String::new(), "bisect_start".to_string());
+            return;
+        }
+        if let Some(mark) = key.strip_prefix("bisect_mark:") {
+            let action = mark.to_string();
+            let rev = self.selected_commit.as_ref().map(|c| c.hash.clone()).unwrap_or_else(|| "HEAD".into());
+            self.run_op(move |s, r| s.bisect(r, &action, &[rev]));
+            return;
+        }
+        if key == "bisect_reset" || key == "bisect_log" {
+            let action = key.strip_prefix("bisect_").unwrap_or("reset").to_string();
+            self.run_op(move |s, r| s.bisect(r, &action, &[]));
             return;
         }
         if let Some(side) = key.strip_prefix("resolve:") {
@@ -1726,6 +2178,7 @@ impl GitLoomState {
                 return;
             };
             self.commit_message.clear();
+            self.commit_input_version = self.commit_input_version.wrapping_add(1);
             self.run_op(move |s, r| s.commit(r, &options));
             return;
         }
@@ -1751,6 +2204,47 @@ impl GitLoomState {
                 return;
             };
             self.run_op(move |s, r| s.run_script(r, &cmd));
+            return;
+        }
+        if key == "commit_generate_message" {
+            self.commit_generate_message();
+            return;
+        }
+        if key == "commit_apply_template" {
+            self.commit_apply_template();
+            return;
+        }
+        if key == "pr_refresh" {
+            self.spawn("pr_list", |s, r| s.pr_list(r));
+            return;
+        }
+        if key == "pr_create_submit" {
+            self.pr_create_submit();
+            return;
+        }
+        if key == "pr_checkout_selected" {
+            if let Some(n) = self.pr_selected {
+                self.spawn("pr_checkout", move |s, r| s.pr_checkout(r, &n.to_string()));
+            }
+            return;
+        }
+        if key == "pr_comment_submit" {
+            if let Some(n) = self.pr_selected {
+                let body = self.pr_comment_new.trim().to_string();
+                if !body.is_empty() {
+                    self.spawn("pr_comment", move |s, r| s.pr_comment(r, &n.to_string(), &body));
+                }
+            }
+            return;
+        }
+        if key == "pr_open_web" {
+            if let Some(url) = self.pr_web_url() {
+                crate::settings_ui::open_url(&url);
+            }
+            return;
+        }
+        if let Some(n) = key.strip_prefix("pr_select:").and_then(|v| v.parse::<u64>().ok()) {
+            self.pr_select(n);
             return;
         }
         let selected = self.selected_change.as_ref().map(|c| c.path.clone());
@@ -1810,10 +2304,6 @@ impl GitLoomState {
                 self.run_op(move |s, r| s.progress(r, kind, action));
             }
             "stash_pop" => self.run_op(|s, r| s.stash_apply(r, 0, true)),
-            "stash_clear" => self.run_op(|s, r| s.stash_clear(r)),
-            "worktree_prune" => self.run_op(|s, r| s.worktree_prune(r)),
-            "submodule_update" => self.run_op(|s, r| s.submodule_update(r, None)),
-            "submodule_init" => self.run_op(|s, r| s.submodule_sync(r)),
             "rollback" => {
                 if let Some(c) = self.selected_change.clone() {
                     let body = if c.untracked {
@@ -1833,25 +2323,45 @@ impl GitLoomState {
         }
     }
 
+    pub fn defer_keyboard_history(&mut self, key: String) { self.deferred_history = Some((self.epoch, key)); }
+    pub fn take_keyboard_history(&mut self) -> Option<(String, String)> {
+        if self.pending_operations() { return None; }
+        let (epoch, key) = self.deferred_history.clone()?;
+        self.deferred_history = None;
+        if epoch != self.epoch { return None; }
+        let (action, hash) = key.split_once(':')?;
+        Some((action.to_string(), hash.to_string()))
+    }
+    fn start_rebase_plan(&mut self, hash: String) {
+        // Build the plan from the complete Git range, not the filtered log.
+        self.rebase_plan.clear();
+        self.spawn("rebase_plan", move |s, r| s.rebase_list(r, &hash));
+    }
+    pub fn history_still_available(&self, key: &str) -> bool {
+        if self.commit_eligibility.is_none() || self.pending_operations() || self.status.in_progress.is_some() { return false; }
+        let (command, hash) = key.split_once(':').unwrap_or_default();
+        self.commits.iter().find(|c| c.hash == hash).is_some_and(|c| self.history_commands(c).iter().any(|item| item.enabled && item.action == key && item.action.split_once(':').is_some_and(|(name, _)| name == command)))
+    }
     pub fn confirm_yes(&mut self) {
         let Some((_, _, key)) = self.confirm.take() else { return };
         let key = key.as_str();
         if key.starts_with("history_rebase_plan:") {
             let hash = key["history_rebase_plan:".len()..].to_string();
-            self.selected_commit = Some(Commit { hash: hash.clone(), ..Commit::default() });
-            self.rebase_plan.clear();
-            self.spawn("rebase_plan", move |s, r| s.rebase_list(r, &hash));
+            self.start_rebase_plan(hash);
         } else if key.starts_with("history_drop:") {
             let target = key["history_drop:".len()..].to_string();
+            if !self.history_still_available(key) { self.error = Some(tr("Unsupported action")); return; }
             self.launch_history("drop", move |s, r| s.drop_commit(r, &target));
         } else if let Some(arg) = key.strip_prefix("history_reset_") {
             let (target, mode) = match arg.rsplit_once(':') {
                 Some((mode, hash)) => (hash.to_string(), mode.to_string()),
                 None => return,
             };
+            if !self.history_still_available(key) { self.error = Some(tr("Unsupported action")); return; }
             self.launch_history("reset", move |s, r| s.reset(r, &target, match mode.as_str() { "soft" => 0, "mixed" => 1, _ => 2 }));
         } else if key.starts_with("history_checkout:") {
             let target = key["history_checkout:".len()..].to_string();
+            if !self.history_still_available(key) { self.error = Some(tr("Unsupported action")); return; }
             self.launch_history("checkout", move |s, r| s.checkout_detached(r, &target));
         } else if let Some(name) = key.strip_prefix("delete_branch:") {
             let _ = name;
@@ -1878,6 +2388,13 @@ impl GitLoomState {
         } else if let Some(remote) = key.strip_prefix("remote_remove:") {
             let name = remote.to_string();
             self.run_op(move |s, repo| s.remote_remove(repo, &name));
+        } else if key == "stash_clear" {
+            self.run_op(|s, r| s.stash_clear(r));
+        } else if key == "clean" {
+            self.run_op(|s, r| s.clean(r, false));
+        } else if let Some(path) = key.strip_prefix("submodule_remove:") {
+            let p = path.to_string();
+            self.run_op(move |s, r| s.submodule_remove(r, &p, true));
         } else if let Some(hash) = key.strip_prefix("drop_commit:") {
             let target = hash.to_string();
             // Let the service build the todo from the full branch history rather
@@ -1921,6 +2438,18 @@ impl GitLoomState {
         match what.as_str() {
             "new_branch" => { let base = self.history_base.take(); self.launch_history("new_branch", move |s, r| s.new_branch(r, &value, base.as_deref(), true)); },
             "new_tag" => { let base = self.history_base.take(); self.launch_history("new_tag", move |s, r| s.create_tag(r, &value, base.as_deref(), None, false)); },
+            w if w.starts_with("rename_branch:") => {
+                let old = w["rename_branch:".len()..].to_string();
+                if value != old {
+                    let new = value.clone();
+                    self.run_op(move |s, r| s.rename_branch(r, &old, &new));
+                }
+            }
+            w if w.starts_with("set_upstream:") => {
+                let branch = w["set_upstream:".len()..].to_string();
+                let upstream = value.clone();
+                self.run_op(move |s, r| s.set_upstream(r, &branch, &upstream));
+            }
             w if w.starts_with("history_new_branch:") => {
                 let base = self.history_base.take();
                 self.launch_history("new_branch", move |s, r| s.new_branch(r, &value, base.as_deref(), true));
@@ -1930,6 +2459,53 @@ impl GitLoomState {
                 self.launch_history("new_tag", move |s, r| s.create_tag(r, &value, base.as_deref(), None, false));
             }
             "stash" => self.run_op(move |s, r| s.stash_push(r, Some(&value), false, false, &[])),
+            "shelve" => {
+                let msg = value.clone();
+                self.run_op(move |s, r| s.shelve(r, &msg).map(|_| CommandOutput::default()));
+            }
+            w if w.starts_with("stash_branch:") => {
+                let idx: usize = w["stash_branch:".len()..].parse().unwrap_or(0);
+                let name = value.clone();
+                self.run_op(move |s, r| s.stash_branch(r, idx, &name));
+            }
+            "apply_patch" => {
+                let path = PathBuf::from(value.trim());
+                self.run_op(move |s, r| s.apply_patch(r, &path, false));
+            }
+            "create_patch" => {
+                let path = PathBuf::from(value.trim());
+                self.run_op(move |s, r| s.create_patch(r, &[], None, &path));
+            }
+            "bisect_start" => {
+                let bad = value.trim().to_string();
+                let revs: Vec<String> = if bad.is_empty() { Vec::new() } else { vec![bad] };
+                self.run_op(move |s, r| s.bisect(r, "start", &revs));
+            }
+            w if w.starts_with("remote_edit:") => {
+                let name = w["remote_edit:".len()..].to_string();
+                let url = value.clone();
+                self.run_op(move |s, r| s.remote_set_url(r, &name, &url, None));
+            }
+            w if w.starts_with("remote_rename:") => {
+                let old = w["remote_rename:".len()..].to_string();
+                let new = value.clone();
+                self.run_op(move |s, r| s.remote_rename(r, &old, &new));
+            }
+            w if w.starts_with("worktree_move:") => {
+                let old = w["worktree_move:".len()..].to_string();
+                let new = value.clone();
+                self.run_op(move |s, r| s.worktree_move(r, &old, &new));
+            }
+            "submodule_add" => {
+                let mut parts = value.split_whitespace();
+                if let (Some(url), Some(path)) = (parts.next(), parts.next()) {
+                    let u = url.to_string();
+                    let p = path.to_string();
+                    self.run_op(move |s, r| s.submodule_add(r, &u, &p));
+                } else {
+                    self.error = Some(tr("Use the format: URL path"));
+                }
+            }
             "remote_add" => {
                 let parts: Vec<&str> = value.splitn(2, char::is_whitespace).collect();
                 if parts.len() == 2 {
@@ -1984,6 +2560,33 @@ impl GitLoomState {
                 self.rebuild_service();
                 self.save_settings();
             }
+            "commit_template" => {
+                let path = value.clone();
+                self.run_op(move |s, r| s.config_set(Some(r), "commit.template", &path, false));
+            }
+            "commit_template_text" => {
+                self.settings.commit_template_text = value;
+                self.save_settings();
+                self.notice = Some(tr("Saved"));
+            }
+            "ai_base_url" => {
+                self.settings.ai_base_url = value.trim().to_string();
+                self.save_settings();
+            }
+            "ai_api_key" => {
+                self.settings.ai_api_key = value.trim().to_string();
+                self.save_settings();
+            }
+            "ai_model" => {
+                self.settings.ai_model = value.trim().to_string();
+                self.save_settings();
+            }
+            "pr_base" => {
+                if !value.trim().is_empty() { self.pr_base = value.trim().to_string(); }
+            }
+            "pr_title" => { self.pr_new_title = value; }
+            "pr_body" => { self.pr_new_body = value; }
+            "pr_comment" => { self.pr_comment_new = value; }
             "proxy" => {
                 self.settings.proxy = (!value.is_empty()).then(|| value.clone());
                 self.rebuild_service();
@@ -2076,6 +2679,8 @@ impl GitLoomState {
                     ("toggle:syntax_highlight", "Toggle Syntax Highlighting"),
                     ("toggle:inline_blame", "Inline Blame in Diffs"),
                     ("toggle:amend", "Amend Commit"),
+                    ("commit_generate_message", "Generate with AI"),
+                    ("commit_apply_template", "Template"),
                     ("menu:git", "Git Menu"),
                 ];
                 if let Some((key, _)) = actions.iter().find(|(_, label)| {
@@ -2133,6 +2738,8 @@ impl GitLoomState {
 
     pub fn close_context_menu(&mut self) {
         self.context_menu = None;
+        self.branch_menu = None;
+        self.change_menu = None;
     }
 
     pub fn conflict_choose_line(&mut self, index: usize) {
@@ -2180,29 +2787,118 @@ impl GitLoomState {
         self.editing_line = None;
     }
 
-    pub fn pending_operations(&self) -> bool { self.pending > 0 }
+    pub fn pending_operations(&self) -> bool { self.history_busy > 0 }
+
+    fn llm_config(&self) -> Option<gitloom_core::ai_commit::LlmConfig> {
+        let endpoint = self.settings.ai_base_url.trim().to_string();
+        if endpoint.is_empty() { return None; }
+        Some(gitloom_core::ai_commit::LlmConfig {
+            endpoint,
+            api_key: self.settings.ai_api_key.clone(),
+            model: if self.settings.ai_model.trim().is_empty() { "gpt-4o-mini".into() } else { self.settings.ai_model.trim().to_string() },
+        })
+    }
+
+    pub fn commit_generate_message(&mut self) {
+        if self.ai_busy { return; }
+        let staged: Vec<String> = self.changes.iter().filter(|c| c.staged).map(|c| c.path.clone()).collect();
+        let mut files = staged;
+        if files.is_empty() {
+            files = self.changes.iter().map(|c| c.path.clone()).collect();
+        }
+        let branch = self.status.branch.clone();
+        let llm = self.llm_config();
+        self.ai_busy = true;
+        self.error = None;
+        self.spawn("ai_commit", move |_s, r| {
+            let run_diff = |staged_only: bool| -> String {
+                let mut cmd = std::process::Command::new("git");
+                cmd.args(if staged_only { &["diff", "--cached", "--no-color"][..] } else { &["diff", "--no-color"][..] }).current_dir(&r.root);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000);
+                }
+                cmd.output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+            };
+            let mut diff = run_diff(true);
+            if diff.trim().is_empty() { diff = run_diff(false); }
+            gitloom_core::ai_commit::generate_commit_message(&diff, &files, branch.as_deref(), llm.as_ref())
+                .map_err(gitloom_core::Error::Invalid)
+        });
+    }
+
+    pub fn commit_apply_template(&mut self) {
+        if self.settings.commit_template_text.trim().is_empty() {
+            self.action("prompt:commit_template_text");
+            return;
+        }
+        self.commit_message = self.settings.commit_template_text.clone();
+        self.commit_input_version = self.commit_input_version.wrapping_add(1);
+        self.notice = Some(tr("Template applied to commit message"));
+    }
+
+    pub fn pr_select(&mut self, number: u64) {
+        self.pr_selected = Some(number);
+        self.pr_detail.clear();
+        self.pr_comments_text.clear();
+        self.pr_detail_loading = true;
+        self.spawn("pr_detail", move |s, r| {
+            let num = number.to_string();
+            let view = s.pr_view(r, &num)?;
+            let comments = s.pr_comments(r, &num).unwrap_or_default();
+            Ok((view, comments))
+        });
+    }
+
+    pub fn pr_create_submit(&mut self) {
+        if self.pr_creating { return; }
+        let title = self.pr_new_title.trim().to_string();
+        if title.is_empty() {
+            self.error = Some(tr("Please enter a pull request title"));
+            return;
+        }
+        let body = self.pr_new_body.clone();
+        let base = if self.pr_base.trim().is_empty() { "main".into() } else { self.pr_base.trim().to_string() };
+        self.pr_creating = true;
+        self.spawn("pr_create", move |s, r| s.pr_create(r, &title, &body, &base));
+    }
+
+    fn pr_web_url(&self) -> Option<String> {
+        let n = self.pr_selected?;
+        let remote = self.remotes.iter().find(|r| r.name == "origin").or_else(|| self.remotes.first())?;
+        let mut url = remote.fetch_url.trim().trim_end_matches(".git").to_string();
+        if let Some(rest) = url.strip_prefix("git@") {
+            if let Some((host, path)) = rest.split_once(':') { url = format!("https://{host}/{path}"); }
+        }
+        Some(format!("{url}/pull/{n}"))
+    }
 
     pub fn commit_action(&mut self, command: &str, arg: &str) {
         if !command.starts_with("history_") || arg.is_empty() { return; }
-        self.context_menu = None;
-        self.commit_menu.clear();
         let Some(commit) = self.commits.iter().find(|c| c.hash == arg).cloned() else {
             self.error = Some(tr("Select a commit first"));
             return;
         };
-        let hash = commit.hash.clone();
-        let short = commit.short_hash().to_string();
-        if !self.history_commands(&commit).iter().any(|cmd| cmd.action == format!("{command}:{hash}") && cmd.enabled) {
-            self.error = Some(tr("Unsupported action"));
+        let command_key = format!("{command}:{}", commit.hash);
+        let known = gitloom_core::commit_menu::commit_commands(&commit.hash, &commit.subject, true, true)
+            .iter().any(|c| c.action == command_key);
+        if !known { self.error = Some(tr("Unsupported action")); return; }
+        if self.pending_operations() {
+            self.deferred_history = Some((self.epoch, command_key));
             return;
         }
+        self.context_menu = None;
+        self.commit_menu.clear();
+        let hash = commit.hash.clone();
+        let short = commit.short_hash().to_string();
         match command {
             "history_reword" => self.open_prompt(tr("Edit Commit Message"), commit.subject.clone(), format!("history_reword:{hash}")),
             "history_drop" => self.confirm = Some((
                 tr("Drop Commit"),
                 trf(
-                    r#"Drop commit "{subject}"? Its descendant commits will be replayed."#,
-                    &[("subject", &commit.subject)],
+                    r#"Drop commit "{short}"? Its descendant commits will be replayed."#,
+                    &[("short", &short)],
                 ),
                 format!("history_drop:{hash}"),
             )),
@@ -2222,18 +2918,21 @@ impl GitLoomState {
                         &[("short", &short)],
                     ),
                 };
-                self.confirm = Some((tr("Reset"), text, format!("history_reset_{mode}:{hash}")));
+                self.reset_seq = self.reset_seq.wrapping_add(1);
+                self.reset_preview = None;
+                self.launch_private("reset_preview", self.reset_seq, |s, r| s.status(r));
+                self.confirm = Some((tr(match mode { "hard" => "Reset (Hard)…", "mixed" => "Reset (Mixed)…", _ => "Reset (Soft)…" }), text, format!("history_reset_{mode}:{hash}")));
             }
             "history_checkout" => self.confirm = Some((
-                tr("Checkout"),
-                trf("Checkout {short} (detached HEAD)?", &[("short", &short)]),
+                tr("Checkout Revision (detached)…"),
+                format!("{}\n{}", trf("Checkout {short} (detached HEAD)?", &[("short", &short)]), tr("Uncommitted changes are preserved when Git allows the checkout.")),
                 format!("history_checkout:{hash}"),
             )),
             "history_new_branch" => { self.history_base = Some(hash.clone()); self.open_prompt(tr("New Branch"), String::new(), format!("history_new_branch:{hash}")); },
             "history_new_tag" => { self.history_base = Some(hash.clone()); self.open_prompt(tr("New Tag"), String::new(), format!("history_new_tag:{hash}")); },
-            "history_rebase_plan" => self.confirm = Some((tr("Interactive Rebase…"), tr("Choose which commits to rewrite on the current branch.").into(), format!("history_rebase_plan:{hash}"))),
-            "history_copy_hash" => { self.clipboard_hash = Some(hash); }
-            "history_copy_subject" => { self.clipboard_subject = Some(commit.subject.clone()); }
+            "history_rebase_plan" => { self.rebase_target = Some(hash.clone()); self.confirm = Some((tr("Interactive Rebase…"), tr("Choose which commits to rewrite on the current branch.").into(), format!("history_rebase_plan:{hash}"))); }
+            "history_copy_hash" => { self.clipboard_hash = Some(hash); self.notice = Some(tr("Copied to clipboard")); }
+            "history_copy_subject" => { self.clipboard_subject = Some(commit.subject.clone()); self.notice = Some(tr("Copied to clipboard")); }
             "history_cherry_pick" => { self.launch_history("cherry", move |s, r| s.cherry_pick(r, &hash, false)); }
             "history_revert" => { self.launch_history("revert", move |s, r| s.revert(r, &hash)); }
             _ => self.error = Some(tr("Unsupported action")),

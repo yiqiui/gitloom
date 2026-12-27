@@ -46,6 +46,7 @@ fn close(app: &mut GitLoomApp, cx: &mut Context<GitLoomApp>) {
 
 pub(crate) fn modal_open(app: &GitLoomApp) -> bool {
     app.state.conflict_resolver_open || app.state.context_menu.is_some()
+        || app.state.branch_menu.is_some()
         || app.state.prompt.is_some() || app.state.confirm.is_some()
         || !app.state.rebase_plan.is_empty()
 }
@@ -186,12 +187,24 @@ fn modal(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, title: imp
         .into_any_element()
 }
 
-pub(crate) fn render_history_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette) -> AnyElement {
-    let Some((commit, _)) = app.state.context_menu.clone() else { return div().into_any_element(); };
-    let menu = div().id("commit-context-menu").w(px(296.)).flex().flex_col().py_1().px_1().rounded_lg().bg(p.raised).border_1().border_color(p.border).shadow_lg()
-        .child(div().px_2().py_1().flex().items_center().gap_2().text_xs().text_color(p.muted)
-            .child(format!("{} · {}", commit.short_hash(), commit.author_name)).child(div().flex_1().min_w_0().truncate().child(commit.subject)))
-        .child(div().h(px(1.)).mx_2().bg(p.border_soft));
+pub(crate) fn render_history_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, viewport: gpui_kit::gpui::Size<gpui_kit::gpui::Pixels>) -> AnyElement {
+    let Some((commit, pos)) = app.state.context_menu.clone() else { return div().into_any_element(); };
+    let menu_w = 332.0_f32;
+    let est_h = (app.state.commit_menu.len() as f32 * 29.0) + 64.0;
+    let max_left = (f32::from(viewport.width) - menu_w - 10.0).max(8.0);
+    let max_top = (f32::from(viewport.height) - est_h - 10.0).max(8.0);
+    let left = f32::from(pos.x).clamp(8.0, max_left);
+    let top = f32::from(pos.y).clamp(8.0, max_top);
+    let header = div()
+        .px_3()
+        .py_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_xs()
+        .text_color(p.muted)
+        .child(format!("{} · {}", commit.short_hash(), commit.author_name))
+        .child(div().flex_1().min_w_0().truncate().child(commit.subject.clone()));
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut previous = "";
     for (i, cmd) in app.state.commit_menu.iter().enumerate() {
@@ -203,28 +216,190 @@ pub(crate) fn render_history_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>
             else if action_id.starts_with("history_") { "replay" }
             else { "other" };
         if i > 0 && group != previous && group != "rewrite" && previous != "rewrite" {
-            rows.push(div().h(px(1.)).mx_2().bg(p.border_soft).into_any_element());
+            rows.push(div().h(px(1.)).mx_2().my(px(2.)).bg(p.border_soft).into_any_element());
         }
         previous = group;
         let shortcut = app.state.commit_menu_shortcut(&action_id).unwrap_or_default();
         let label = tr(cmd.label);
-        // Button centers its label. A full-width child lets the command list
-        // read like a real menu, with the labels aligned left and shortcuts
-        // aligned right.
         let menu_label = div()
             .w_full()
             .min_w_0()
             .flex()
             .items_center()
-            .justify_start()
-            .child(div().min_w_0().truncate().child(label.clone()));
+            .justify_between()
+            .gap_3()
+            .child(div().min_w_0().truncate().child(label.clone()))
+            .when(!shortcut.is_empty(), |d| d.child(div().flex_shrink_0().text_xs().text_color(if enabled { p.faint } else { p.faint }).child(shortcut)));
         let button = if enabled {
-            Button::new(format!("commit-menu-{action_id}")).accessibility_label(label).ghost().h(px(27.)).w_full().justify_start().px_2().rounded_md().text_size(px(12.)).child(menu_label)
+            Button::new(format!("commit-menu-{action_id}")).accessibility_label(label).ghost().h(px(26.)).w_full().justify_start().px_2().rounded_md().text_size(px(12.)).child(menu_label)
                 .when(cmd.danger, |b| b.text_color(p.danger)).on_click(cx.listener(move |this, _, _, cx| this.run_commit_command(&action_id, cx)))
         } else {
-            Button::new(format!("commit-menu-disabled-{action_id}")).accessibility_label(label).ghost().h(px(27.)).w_full().justify_start().px_2().rounded_md().text_size(px(12.)).text_color(p.faint).child(menu_label)
+            Button::new(format!("commit-menu-disabled-{action_id}")).accessibility_label(label).ghost().h(px(26.)).w_full().justify_start().px_2().rounded_md().text_size(px(12.)).text_color(p.faint).child(menu_label)
         };
-        rows.push(div().flex().items_center().w_full().child(div().flex_1().min_w_0().child(button)).when(!shortcut.is_empty() && enabled, |d| d.child(div().flex_shrink_0().pr_2().text_xs().text_color(p.faint).child(shortcut))).into_any_element());
+        rows.push(button.into_any_element());
     }
-    modal(app, cx, p, tr("Repository"), tr("Commit"), 340., div().flex().flex_col().child(menu).child(div().px_3().py_2().text_xs().text_color(p.muted).child(tr("Commit actions"))).children(rows).into_any_element())
+    let menu = div()
+        .id("commit-context-menu")
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .w(px(menu_w))
+        .flex()
+        .flex_col()
+        .py_1()
+        .px_1()
+        .rounded_lg()
+        .bg(p.raised)
+        .border_1()
+        .border_color(p.border)
+        .shadow_lg()
+        .on_mouse_down(gpui_kit::gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(gpui_kit::gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .child(header)
+        .child(div().h(px(1.)).mx_2().mb_1().bg(p.border_soft))
+        .children(rows);
+    div()
+        .id("history-menu-backdrop")
+        .absolute()
+        .inset_0()
+        .on_mouse_down(gpui_kit::gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            this.state.close_context_menu();
+            cx.notify();
+        }))
+        .on_mouse_down(gpui_kit::gpui::MouseButton::Right, cx.listener(|this, _, _, cx| {
+            this.state.close_context_menu();
+            cx.notify();
+        }))
+        .child(menu)
+        .into_any_element()
+}
+
+pub(crate) fn render_branch_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let Some(name) = app.state.branch_menu.clone() else { return div().into_any_element(); };
+    let Some(branch) = app.state.branches.iter().find(|b| b.name == name).cloned() else {
+        return div().into_any_element();
+    };
+    let busy = app.state.pending_operations();
+    let mut commands: Vec<(String, &str, bool, bool)> = Vec::new();
+    if !branch.current {
+        commands.push((format!("checkout:{}", branch.name), "Checkout", !busy, false));
+        commands.push((format!("checkout_rebase:{}", branch.name), "Checkout with Rebase", !busy, false));
+    }
+    commands.push((format!("new_branch_from:{}", branch.head), "New Branch", !busy, false));
+    if branch.upstream.is_some() || !branch.current {
+        let target = branch.upstream.clone().unwrap_or_else(|| branch.name.clone());
+        commands.push((format!("fast_forward:{}", target), "Fast-forward", !busy, false));
+    }
+    if !branch.is_remote {
+        commands.push((format!("prompt:rename_branch:{}", branch.name), "Rename Branch", !busy, false));
+        commands.push((format!("prompt:set_upstream:{}", branch.name), "Set Upstream", !busy, false));
+        commands.push((format!("push_branch:{}", branch.name), "Push Branch…", !busy, false));
+        if !branch.current {
+            commands.push((format!("merge_branch:{}", branch.name), "Merge", !busy, false));
+            commands.push((format!("merge_no_commit:{}", branch.name), "Merge (no commit)", !busy, false));
+            commands.push((format!("rebase_onto:{}", branch.name), "Rebase", !busy, false));
+            commands.push((format!("delete_branch:{}", branch.name), "Delete", !busy, true));
+        }
+    }
+
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for (action_id, label, enabled, danger) in commands {
+        let label = tr(label);
+        let item = div().w_full().min_w_0().flex().items_center().justify_start().child(label.clone());
+        let button = if enabled {
+            Button::new(format!("branch-menu-{action_id}"))
+                .accessibility_label(label)
+                .ghost()
+                .h(px(30.))
+                .w_full()
+                .justify_start()
+                .px_2()
+                .rounded_md()
+                .text_size(px(12.))
+                .child(item)
+                .when(danger, |b| b.text_color(p.danger))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.branch_menu = None;
+                    this.state.action(&action_id);
+                    cx.notify();
+                }))
+        } else {
+            Button::new(format!("branch-menu-disabled-{action_id}"))
+                .accessibility_label(label)
+                .ghost()
+                .h(px(30.))
+                .w_full()
+                .justify_start()
+                .px_2()
+                .rounded_md()
+                .text_size(px(12.))
+                .text_color(p.faint)
+                .child(item)
+        };
+        rows.push(div().flex().items_center().w_full().px_1().child(div().flex_1().min_w_0().child(button)).into_any_element());
+    }
+
+    let mut heading = branch.name.clone();
+    if branch.current {
+        heading.push_str(" · ");
+        heading.push_str(&tr("Current branch"));
+    } else if branch.is_remote {
+        heading.push_str(" · ");
+        heading.push_str(&tr("Remote"));
+    }
+    let menu = div().id("branch-context-menu").w(px(300.)).flex().flex_col().py_1().gap(px(2.)).children(rows);
+    modal(app, cx, p, tr("Branch"), heading, 340., menu.into_any_element())
+}
+
+pub(crate) fn render_change_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let Some((path, _pos)) = app.state.change_menu.clone() else {
+        return div().into_any_element();
+    };
+    let entry = app.state.changes.iter().find(|c| c.path == path).cloned();
+    let busy = app.state.pending_operations();
+    let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+    let mut commands: Vec<(String, String, bool)> = Vec::new();
+    if let Some(c) = &entry {
+        if c.staged {
+            commands.push((format!("change_unstage:{path}"), tr("Unstage"), !busy));
+        } else {
+            commands.push((format!("change_stage:{path}"), tr("Stage"), !busy));
+        }
+        commands.push((format!("change_discard:{path}"), tr("Discard Changes"), !busy));
+    }
+    commands.push((format!("change_ignore:{path}"), tr("Ignore (.gitignore)"), !busy));
+    commands.push((format!("change_ignore_exclude:{path}"), tr("Ignore Locally (info/exclude)"), !busy));
+    commands.push((format!("change_patch:{path}"), tr("Create Patch"), !busy));
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for (action, label, enabled) in commands {
+        let button = if enabled {
+            Button::new(format!("change-menu-{action}"))
+                .accessibility_label(label.clone())
+                .ghost()
+                .h(px(28.))
+                .w_full()
+                .justify_start()
+                .px_3()
+                .text_size(px(12.))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.change_menu = None;
+                    this.state.action(&action);
+                    cx.notify();
+                }))
+        } else {
+            Button::new(format!("change-menu-disabled-{action}"))
+                .ghost()
+                .h(px(28.))
+                .w_full()
+                .justify_start()
+                .px_3()
+                .text_size(px(12.))
+                .text_color(p.faint)
+                .child(label)
+        };
+        rows.push(button.into_any_element());
+    }
+    let menu = div().id("change-context-menu").w_full().flex().flex_col().py_1().px_1().gap(px(2.)).children(rows);
+    modal(app, cx, p, tr("File"), name, 300., menu.into_any_element())
 }

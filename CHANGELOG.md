@@ -4,6 +4,49 @@ All notable changes to GitLoom are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versioning rules in
 [VERSIONING.md](VERSIONING.md).
 
+## [0.4.0] - 2026-12-27
+
+### Added
+- **Clean two-line Git emblem**: the app, window, installer and About icon now
+  use a deep slate-blue rounded tile with a blue trunk, coral-orange branch arc
+  and Git diamond with evenly sized junction nodes, regenerable with
+  `scripts/generate-brand-icons.py`.
+- **AI-assisted commit messages**: a magic-wand button beside the commit
+  message generates a Conventional Commits subject from the staged diff (or
+  working tree fallback) locally offline, with an optional OpenAI-compatible
+  LLM endpoint (`AI Base URL`, `AI API Key`, `AI Model` in Settings → Commit)
+  that falls back to the offline generator on error. A template button applies
+  or edits `commit_template_text`.
+- **Pull Request workbench**: the Pull Requests tab now provides PR list
+  cards, detail and comment views, a New Pull Request form, branch checkout,
+  comment submission and opening PRs in the browser (backed by `gh` / `glab`).
+- **Dedicated Commit settings page**: commit signing, pre/post-commit hooks,
+  commit templates and AI message settings live under Settings → Commit instead
+  of crowding the general Git page; tools route correctly when `tools` is set.
+- **Inno Setup 6 Windows installer**: per-user install with user-selectable
+  directory, English and Simplified Chinese wizard (bundled language file),
+  optional desktop shortcut, HKCU App Paths registration and SHA-256 checksum.
+
+### Changed
+- **Icons**: navigation icons avoid the colored brand logo (settings About uses
+  a monochrome info glyph); Git branch actions use a proper branch glyph rather
+  than a clock; primary action icons stay monochrome.
+- **Multilingual runtime table**: a clean 1,038-key multilingual table prevents
+  Simplified/Traditional cross-contamination and foreign script leakage.
+
+### Fixed
+- **Commit context menu & shortcuts**: the commit context menu now floats at
+  the cursor (no centered modal dim layer) and menu items execute on click;
+  keyboard handling runs in the capture phase so `F2`, `Ctrl+K`, `Ctrl+Alt+C`,
+  etc. fire reliably while never hijacking text input in dialogs; menu shortcuts
+  work while the menu is open and close it cleanly.
+- Background read-only status/log refreshes no longer mark commit menu actions
+  unavailable or reject shortcuts with "Unsupported action"; only real running
+  Git write operations defer history commands.
+- Settings pages reset scroll position when switching tabs; commit message
+  input stays in sync when cleared or filled programmatically; status bar Find
+  Action shortcut hint is clickable.
+
 ## [0.3.1] - 2026-12-26
 
 ### Added

@@ -96,11 +96,12 @@ pub(crate) fn apply_preset(ct: &mut gitloom_core::settings::CustomTheme, id: &st
 const TABS: &[(&str, &str, IconName)] = &[
     ("appearance", "Appearance", IconName::Palette),
     ("git", "Git", IconName::GitBranch),
+    ("commit", "Commit", IconName::GitCommitHorizontal),
     ("languages", "Languages", IconName::Globe),
     ("keymap", "Keymap", IconName::Keyboard),
     ("hooks", "Hooks & Actions", IconName::SquareTerminal),
     ("updates", "Updates", IconName::RefreshCw),
-    ("about", "About", IconName::Github),
+    ("about", "About", IconName::Info),
 ];
 
 fn page_intro(title: impl Into<SharedString>, desc: impl Into<SharedString>, p: &Palette) -> AnyElement {
@@ -266,9 +267,10 @@ fn badge(value: impl Into<SharedString>, mono: bool, cx: &Context<GitLoomApp>, p
 // ---------------------------------------------------------------------------
 
 pub(crate) fn render_settings(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let requested = if app.state.settings_tab == "tools" { "commit" } else { app.state.settings_tab.as_str() };
     let current = TABS
         .iter()
-        .find(|(id, _, _)| *id == app.state.settings_tab)
+        .find(|(id, _, _)| *id == requested)
         .map(|(id, _, _)| *id)
         .unwrap_or("appearance");
 
@@ -310,6 +312,7 @@ pub(crate) fn render_settings(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Pa
     let blocks = match current {
         "appearance" => appearance_blocks(app, cx, p),
         "git" => git_blocks(app, cx, p),
+        "commit" => commit_blocks(app, cx, p),
         "languages" => language_blocks(app, cx, p),
         "keymap" => keymap_blocks(app, cx, p),
         "hooks" => hook_blocks(app, cx, p),
@@ -341,7 +344,7 @@ pub(crate) fn render_settings(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Pa
         .into_any_element();
 
     let scroll = div()
-        .id("settings-scroll")
+        .id(format!("settings-scroll-{current}"))
         .flex_1()
         .min_w_0()
         .min_h_0()
@@ -386,15 +389,18 @@ fn appearance_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) ->
 fn appearance_palette_card(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let ct = &app.state.settings.custom_theme;
     let mut preset_cards: Vec<AnyElement> = Vec::new();
-    for preset in PRESETS {
+    for row in PRESETS.chunks(4) {
+        let mut cells: Vec<AnyElement> = Vec::new();
+        for preset in row {
         let active = ct.preset == preset.id;
         let swatch = hex(preset.background).unwrap_or(p.bg);
         let accent = hex(preset.accent).unwrap_or(p.accent);
-        preset_cards.push(
+        cells.push(
             Button::new(format!("preset-{}", preset.id))
                 .label("")
                 .ghost()
-                .w(px(244.))
+                .flex_1()
+                .min_w_0()
                 .h(px(48.))
                 .px_2()
                 .rounded_md()
@@ -460,13 +466,15 @@ fn appearance_palette_card(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palet
                 )
                 .into_any_element(),
         );
+        }
+        preset_cards.push(div().flex().gap_2().w_full().children(cells).into_any_element());
     }
     card(
         "Color theme",
         Some("Curated palettes with the contrast tuned for long sessions."),
         vec![div()
             .flex()
-            .flex_wrap()
+            .flex_col()
             .gap_2()
             .px_2()
             .pb_2()
@@ -1036,6 +1044,69 @@ fn git_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<An
         p,
     ));
 
+    blocks
+}
+
+fn commit_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<AnyElement> {
+    let s = &app.state.settings;
+    let mut blocks = Vec::new();
+    blocks.push(page_intro(
+        "Commit",
+        "Commit message generation, templates and signing defaults",
+        p,
+    ));
+    let ai_mode = if s.ai_base_url.trim().is_empty() {
+        tr("Local offline generator (no network calls)")
+    } else {
+        trf("LLM via {url} (falls back to local generator on error)", &[("url", &s.ai_base_url)])
+    };
+    blocks.push(card(
+        "AI Commit Message",
+        Some("The magic wand button on the Commit page generates a Conventional Commits message from your staged diff."),
+        vec![
+            row(
+                "Engine",
+                "Local rule-based generator works offline out of the box; configure an OpenAI-compatible endpoint to use an LLM.",
+                div().text_size(px(11.)).text_color(p.muted).child(ai_mode).into_any_element(),
+                p,
+            ),
+            row(
+                "Base URL",
+                "e.g. https://api.openai.com/v1 or http://localhost:11434/v1. Leave empty to use the local generator.",
+                outline_button("ai-base-url", if s.ai_base_url.is_empty() { tr("Configure…") } else { tr("Edit…") }, "prompt:ai_base_url", cx, p).into_any_element(),
+                p,
+            ),
+            row(
+                "API Key",
+                if s.ai_api_key.is_empty() { tr("Not set (local mode)") } else { tr("•••••••• (configured)") },
+                outline_button("ai-api-key", "Edit…", "prompt:ai_api_key", cx, p).into_any_element(),
+                p,
+            ),
+            row(
+                "Model",
+                s.ai_model.clone(),
+                outline_button("ai-model", "Edit…", "prompt:ai_model", cx, p).into_any_element(),
+                p,
+            ),
+        ],
+        p,
+    ));
+    let tpl_preview = if s.commit_template_text.trim().is_empty() {
+        tr("No template configured")
+    } else {
+        s.commit_template_text.clone().lines().next().unwrap_or("").chars().take(64).collect()
+    };
+    blocks.push(card(
+        "Commit message template",
+        Some("Applied into the commit box by the Template button on the Commit page."),
+        vec![row(
+            "Message template",
+            tpl_preview,
+            outline_button("commit-template-text", "Edit…", "prompt:commit_template_text", cx, p).into_any_element(),
+            p,
+        )],
+        p,
+    ));
     blocks.push(card(
         "Commit signing",
         Some("Signing uses your repository's user.signingkey or gpg.ssh configuration."),
@@ -1056,6 +1127,25 @@ fn git_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<An
                 s.sign_off,
                 "toggle:sign_off",
                 cx,
+                p,
+            ),
+        ],
+        p,
+    ));
+    blocks.push(card(
+        "Commit Hooks",
+        Some("Commands run before or after a commit (configured in Hooks & Actions)."),
+        vec![
+            row(
+                "Pre-commit hook",
+                s.pre_commit_hook.clone().unwrap_or_else(|| tr("None")),
+                outline_button("commit-hook-pre", "Edit…", "prompt:hook_pre", cx, p).into_any_element(),
+                p,
+            ),
+            row(
+                "Post-commit hook",
+                s.post_commit_hook.clone().unwrap_or_else(|| tr("None")),
+                outline_button("commit-hook-post", "Edit…", "prompt:hook_post", cx, p).into_any_element(),
                 p,
             ),
         ],
@@ -1614,7 +1704,7 @@ fn updates_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Ve
 // About
 // ---------------------------------------------------------------------------
 
-fn open_url(url: &str) {
+pub(crate) fn open_url(url: &str) {
     #[cfg(target_os = "windows")]
     {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;

@@ -525,6 +525,32 @@ fn local(unix: i64) -> chrono::DateTime<chrono::Local> {
         .unwrap_or_else(chrono::Local::now)
 }
 
+/// Files affected by each reset mode. `partial` also means the snapshot is
+/// incomplete (or has an in-progress operation); hide exact counts in the UI.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResetImpact {
+    pub partial: bool,
+    pub staged: usize,
+    pub dirty: usize,
+    pub untracked: usize,
+    pub conflict: usize,
+}
+
+/// Reset does not inspect untracked files. Never present this as an exhaustive
+/// desktop cleanup count (or claim untracked files are always kept).
+pub fn reset_impact(status: &RepoStatus, partial: bool) -> ResetImpact {
+    let mut out = ResetImpact::default();
+    for f in &status.files {
+        if f.conflicted() { out.conflict += 1; }
+        else {
+            if f.staged() { out.staged += 1; }
+            if f.work_changed() { out.dirty += 1; }
+            if f.untracked() { out.untracked += 1; }
+        }
+    }
+    out
+}
+
 pub fn format_date_time(unix: i64) -> String {
     local(unix).format("%Y-%m-%d %H:%M").to_string()
 }

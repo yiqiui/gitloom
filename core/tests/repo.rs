@@ -236,6 +236,66 @@ fn branches_tags_and_stashes() {
 }
 
 #[test]
+fn checkout_remote_and_manage_upstream() {
+    let origin = temp_repo("branch-tracking-origin");
+    let (svc, origin_repo) = (GitCliService::new("git"), open(&origin));
+    svc.new_branch(&origin_repo, "feature", None, true).unwrap();
+    fs::write(origin.join("src/a.txt"), "feature\n").unwrap();
+    must(&origin, &["commit", "-qam", "feature work"]);
+    svc.checkout(&origin_repo, "main").unwrap();
+
+    let clone_parent = temp_repo("branch-tracking-clone");
+    let local = clone_parent.join("work");
+    let origin_arg = origin.to_string_lossy().into_owned();
+    let local_arg = local.to_string_lossy().into_owned();
+    let cloned = git(&clone_parent, &["clone", "-q", &origin_arg, &local_arg]);
+    assert!(
+        cloned.status.success(),
+        "clone failed: {}",
+        String::from_utf8_lossy(&cloned.stderr)
+    );
+
+    let (svc, repo) = (GitCliService::new("git"), open(&local));
+    let remote = svc
+        .branches(&repo)
+        .unwrap()
+        .branches
+        .into_iter()
+        .find(|b| b.name == "origin/feature")
+        .expect("remote branch is listed");
+    assert!(remote.is_remote);
+
+    svc.checkout_remote(&repo, &remote).unwrap();
+    let info = svc.branches(&repo).unwrap();
+    let feature = info
+        .branches
+        .iter()
+        .find(|b| !b.is_remote && b.name == "feature")
+        .expect("tracking branch was created");
+    assert!(feature.current);
+    assert_eq!(feature.upstream.as_deref(), Some("origin/feature"));
+
+    // A second checkout must reuse the existing local branch rather than fail
+    // with "a branch named feature already exists".
+    svc.checkout(&repo, "main").unwrap();
+    svc.checkout_remote(&repo, &remote).unwrap();
+    let info = svc.branches(&repo).unwrap();
+    assert_eq!(info.branches.iter().filter(|b| b.name == "feature").count(), 1);
+
+    svc.rename_branch(&repo, "feature", "feature-renamed").unwrap();
+    svc.set_upstream(&repo, "feature-renamed", "origin/main").unwrap();
+    let info = svc.branches(&repo).unwrap();
+    assert!(!info.branches.iter().any(|b| b.name == "feature"));
+    let renamed = info
+        .branches
+        .iter()
+        .find(|b| b.name == "feature-renamed")
+        .expect("renamed branch is listed");
+    assert!(renamed.current);
+    assert_eq!(renamed.upstream.as_deref(), Some("origin/main"));
+}
+
+#[test]
 fn blame_and_history_follow_renames() {
     let dir = temp_repo("blame");
     let (svc, r) = (GitCliService::new("git"), open(&dir));
@@ -573,4 +633,33 @@ fn gap_fixes_ff_only_tag_checkout_stash_paths_and_accept_both() {
     let text = fs::read_to_string(dir.join("src/a.txt")).unwrap();
     assert!(text.contains("ours") && text.contains("theirs"), "got {text:?}");
     assert!(svc.status(&r).unwrap().conflicts().is_empty());
+}
+
+#[test]
+fn commit_command_eligibility_allows_history_rewrites_on_linear_branches() {
+    let dir = temp_repo("eligibility");
+    let (svc, r) = (GitCliService::new("git"), open(&dir));
+    let hash = |rev: &str| String::from_utf8_lossy(&git(&dir, &["rev-parse", rev]).stdout).trim().to_string();
+    fs::write(dir.join("src/a.txt"), "one\nTWO\nthree\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "second", 1_700_000_100);
+    let second = hash("HEAD");
+    let first = hash("HEAD~1");
+
+    // Both HEAD and its ancestor are reachable with no merges in between.
+    assert_eq!(svc.commit_command_eligibility(&r, &second).unwrap(), 3);
+    assert_eq!(svc.commit_command_eligibility(&r, &first).unwrap(), 3);
+
+    // A side-branch commit not reachable from HEAD is not eligible.
+    svc.new_branch(&r, "side", None, true).unwrap();
+    fs::write(dir.join("src/b.txt"), "side\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "side commit", 1_700_000_200);
+    let side = hash("HEAD");
+    svc.checkout(&r, "main").unwrap();
+    assert_eq!(svc.commit_command_eligibility(&r, &side).unwrap(), 0);
+
+    // Once a merge brings the side branch in, earlier commits lose bit 2.
+    must(&dir, &["merge", "--no-ff", "-m", "merge side", "side"]);
+    assert_eq!(svc.commit_command_eligibility(&r, &side).unwrap(), 1);
 }

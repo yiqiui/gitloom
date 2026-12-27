@@ -739,6 +739,23 @@ impl GitCliService {
         Ok(last)
     }
 
+    /// Removes untracked files and directories (`git clean -fd`, or `-fdn` for a preview).
+    pub fn clean(&self, repo: &Repo, dry_run: bool) -> Result<CommandOutput> {
+        let mut a = args!["clean", "-fd"];
+        if dry_run {
+            a.push("-n".into());
+        }
+        self.ok(&repo.root, &a)
+    }
+
+    /// Binary search for a regression: `git bisect <action> [revs...]`.
+    pub fn bisect(&self, repo: &Repo, action: &str, revs: &[String]) -> Result<CommandOutput> {
+        let mut a = args!["bisect"];
+        a.push(action.to_string());
+        a.extend(revs.iter().cloned());
+        self.ok(&repo.root, &a)
+    }
+
     pub fn add(&self, repo: &Repo, paths: &[String]) -> Result<CommandOutput> {
         let mut a = args!["add", "-A", "--"];
         a.extend(paths.iter().cloned());
@@ -753,6 +770,22 @@ impl GitCliService {
 
     pub fn checkout(&self, repo: &Repo, target: &str) -> Result<CommandOutput> {
         self.ok(&repo.root, &args!["switch", target])
+    }
+
+    /// Checks out the local branch that tracks a remote branch.
+    ///
+    /// `git switch origin/feature` rejects remote refs. Create a local tracking
+    /// branch from it, or switch to the existing local branch if one already
+    /// has that short name.
+    pub fn checkout_remote(&self, repo: &Repo, branch: &Branch) -> Result<CommandOutput> {
+        let local = branch.local_name();
+        let local_ref = format!("refs/heads/{local}");
+        let existing = self.run_in(&repo.root, &args!["show-ref", "--verify", "--quiet", &local_ref])?;
+        if existing.code == 0 {
+            self.ok(&repo.root, &args!["switch", local])
+        } else {
+            self.ok(&repo.root, &args!["switch", "--track", "-c", local, &branch.name])
+        }
     }
 
     pub fn checkout_detached(&self, repo: &Repo, rev: &str) -> Result<CommandOutput> {
@@ -1904,6 +1937,16 @@ impl GitCliService {
 
     pub fn push_tags(&self, repo: &Repo, remote: &str) -> Result<CommandOutput> {
         self.ok(&repo.root, &args!["push", remote, "--tags"])
+    }
+
+    /// Check branch-local capabilities against Git, rather than the visible log.
+    /// Bits: 1 = reachable from HEAD, 2 = no merge commit from the target to HEAD.
+    pub fn commit_command_eligibility(&self, repo: &Repo, full: &str) -> Result<u8> {
+        let is_ancestor = |rev: &str| self.out(&repo.root, &args!["merge-base", "--is-ancestor", full, rev]).is_ok();
+        if !is_ancestor("HEAD") { return Ok(0); }
+        let mut bits = 1u8;
+        if self.out(&repo.root, &args!["rev-list", "--merges", &format!("{full}..HEAD")])?.trim().is_empty() { bits |= 2; }
+        Ok(bits)
     }
 
     /// Commits from `full` to `HEAD`, oldest first, for a rebase that rewrites `full` or later.

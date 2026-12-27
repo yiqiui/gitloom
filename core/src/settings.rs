@@ -165,6 +165,14 @@ pub struct Settings {
     pub update_source: String,
     /// Check the release feed when a new app session starts.
     pub auto_check_updates: bool,
+    /// Commit message template applied into the commit box on demand.
+    pub commit_template_text: String,
+    /// OpenAI-compatible base URL (e.g. https://api.openai.com/v1) for AI commit messages.
+    pub ai_base_url: String,
+    /// API key for AI commit messages. Empty keeps generation 100% local/offline.
+    pub ai_api_key: String,
+    /// Model name for AI commit messages (e.g. gpt-4o-mini).
+    pub ai_model: String,
 }
 
 impl Default for Settings {
@@ -198,6 +206,10 @@ impl Default for Settings {
             custom_theme: CustomTheme::default(),
             update_source: "github".to_string(),
             auto_check_updates: true,
+            commit_template_text: String::new(),
+            ai_base_url: String::new(),
+            ai_api_key: String::new(),
+            ai_model: "gpt-4o-mini".to_string(),
         }
     }
 }

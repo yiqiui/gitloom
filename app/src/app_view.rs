@@ -119,17 +119,18 @@ pub(crate) fn icon(name: IconName, size: f32) -> Icon {
 fn action_btn(
     id: impl Into<gpui_kit::gpui::ElementId>,
     label: impl Into<SharedString>,
-    action: &'static str,
+    action: impl Into<String>,
     cx: &Context<GitLoomApp>,
 ) -> Button {
     let label: SharedString = label.into();
+    let action: String = action.into();
     Button::new(id)
         .label(tr(&label))
         .ghost()
         .h(px(26.))
         .px_2()
         .text_xs()
-        .on_click(cx.listener(move |this, _, _, _| this.state.action(action)))
+        .on_click(cx.listener(move |this, _, _, _| this.state.action(&action)))
 }
 
 fn action_icon(
@@ -329,59 +330,78 @@ pub(crate) fn render_shell(
             d.child(render_dialog(app, cx, &p))
         })
         .when(!app.state.rebase_plan.is_empty(), |d| d.child(render_rebase_dialog(app, cx, &p)))
-        .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p)))
+        .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, _window.viewport_size())))
+        .when(app.state.change_menu.is_some(), |d| d.child(crate::review_ui::render_change_menu(app, cx, &p)))
+        .when(app.state.branch_menu.is_some(), |d| d.child(crate::review_ui::render_branch_menu(app, cx, &p)))
         .when(app.state.menu.is_some(), |d| d.child(render_menu(app, cx, &p)));
-    root.on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-        let ks = &event.keystroke;
+    root.capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.handle_keyboard(event, window, cx))).into_any_element()
+}
+
+
+impl GitLoomApp {
+    fn handle_keyboard(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let lower_key = event.keystroke.key.to_ascii_lowercase();
+        if lower_key == "escape" {
+            let _ = review_ui_key(self, event, _window, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.state.prompt.is_some() {
+            return;
+        }
+        if self.state.confirm.is_some() {
+            if lower_key == "enter" {
+                self.state.confirm_yes();
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        if self.state.editing_line.is_some() || self.state.conflict_resolver_open || !self.state.rebase_plan.is_empty() {
+            if review_ui_key(self, event, _window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if matches!(lower_key.as_str(), "control" | "shift" | "alt" | "meta" | "super" | "fn") {
+            return;
+        }
         let mut parts: Vec<String> = Vec::new();
-        if ks.modifiers.control || ks.modifiers.platform {
-            parts.push("Ctrl".to_string());
-        }
-        if ks.modifiers.shift {
-            parts.push("Shift".to_string());
-        }
-        if ks.modifiers.alt {
-            parts.push("Alt".to_string());
-        }
+        let ks = &event.keystroke;
+        if ks.modifiers.control || ks.modifiers.platform { parts.push("Ctrl".into()); }
+        if ks.modifiers.shift { parts.push("Shift".into()); }
+        if ks.modifiers.alt { parts.push("Alt".into()); }
         parts.push(ks.key.to_uppercase());
         let pressed = gitloom_core::settings::normalize_binding(&parts.join("+"));
-        if review_ui_key(this, event, _window, cx) { return; }
-        let action = this
-            .state
-            .settings
-            .keymap
-            .iter()
-            .find(|(_, binding)| {
-                gitloom_core::settings::normalize_binding(binding) == pressed
-            })
-            .map(|(action, _)| action.clone());
-        if let Some(action) = action {
+        let selected_action = self.state.settings.keymap.iter()
+            .find(|(_, binding)| gitloom_core::settings::normalize_binding(binding) == pressed)
+            .map(|(action, _)| action.clone())
+            .or_else(|| gitloom_core::settings::default_keymap().into_iter()
+                .find(|(_, binding)| gitloom_core::settings::normalize_binding(binding) == pressed)
+                .map(|(action, _)| action));
+        if let Some(action) = selected_action {
+            self.state.menu = None;
             if action.starts_with("history_") {
-                // Commit actions are contextual: the user records only the
-                // command (e.g. history_reword) in Settings, and dispatch binds
-                // it to the currently selected commit here.
-                let selected = this
-                    .state
-                    .selected_commit
-                    .as_ref()
-                    .filter(|c| this.state.commits.iter().any(|x| x.hash == c.hash))
-                    .map(|c| c.hash.clone());
-                match selected {
-                    Some(hash) => this.run_commit_command(&format!("{action}:{hash}"), cx),
-                    None => {
-                        this.state.error = Some(tr("Select a commit first"));
-                        cx.notify();
-                    }
+                if self.state.selected_commit.is_none() { self.state.error = Some(tr("Select a commit first")); cx.notify(); return; }
+                let Some(hash) = self.state.selected_commit.as_ref().map(|c| c.hash.clone()) else { return; };
+                if self.state.pending_operations() && !self.state.history_still_available(&format!("{action}:{hash}")) {
+                    self.state.defer_keyboard_history(format!("{action}:{hash}"));
+                    cx.stop_propagation();
+                    return;
                 }
+                self.run_commit_command(&format!("{action}:{hash}"), cx);
             } else {
-                this.menu_action(&action, cx);
+                self.menu_action(&action, cx);
             }
+            cx.stop_propagation();
+            cx.notify();
         }
-    }))
-    .into_any_element()
+    }
 }
 
 fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<GitLoomApp>) -> bool {
+    if app.state.menu.is_some() { app.menu_action("menu_close", cx); return true; }
     let key = event.keystroke.key.to_ascii_lowercase();
     if key == "escape" {
         if !app.state.rebase_plan.is_empty() {
@@ -405,6 +425,7 @@ fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window
         return key == "enter" || key == "escape";
     }
     if app.state.menu.is_some() || app.state.confirm.is_some() || !app.state.rebase_plan.is_empty() { return true; }
+    if app.state.branch_menu.is_some() { return true; }
     if app.state.conflict_resolver_open {
         if let Some(file) = app.state.conflict_file.as_ref() {
             if let Some(i) = file.selected_line {
@@ -486,6 +507,7 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
         .border_b_1()
         .border_color(p.border_soft)
         .child(div().w(px(1.)).h(px(15.)).mx_1().bg(p.border_soft))
+        .child(crate::icon_art::Glyph::Git.coloured(16., p.fg))
         .child(menu("menu-git", "Git", "menu:git"))
         .child(menu("menu-view", "View", "menu:view"))
         .child(menu("menu-help", "Help", "menu:help"))
@@ -552,7 +574,7 @@ fn rail_button(
     p: &Palette,
 ) -> AnyElement {
     Button::new(format!("rail-{}", tab as u8))
-        .child(ic.coloured(23., if active { p.accent } else { p.muted }))
+        .child(ic.icon(19.).text_color(if active { p.accent } else { p.muted }))
         .ghost()
         .compact()
         .w(px(46.))
@@ -561,8 +583,8 @@ fn rail_button(
         .accessibility_label(tab_title(tab))
         .when(active, |b| {
             b.bg(p.accent_soft)
-                .border_1()
-                .border_color(p.accent.opacity(0.35))
+                .border_l_2()
+                .border_color(p.accent)
         })
         .on_click(cx.listener(move |this, _, _, cx| {
             if tab == Tab::Commit {
@@ -642,32 +664,69 @@ fn render_status(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
         }
         bar = bar.child(action_btn("stat-abort", "Abort", "abort", cx));
     }
-    bar.child(div().text_color(p.faint).child("Ctrl+Shift+A").into_any_element()).into_any_element()
+    bar.child(
+        Button::new("status-find-action")
+            .label(format!("{} Ctrl+Shift+A", tr("Find Action")))
+            .ghost()
+            .h(px(22.))
+            .px_1()
+            .text_xs()
+            .text_color(p.faint)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.state.action("prompt:find_action");
+                cx.notify();
+            }))
+            .into_any_element(),
+    )
+    .into_any_element()
 }
 
 fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let kind = app.state.menu.clone().unwrap_or_default();
+    let in_progress = app.state.status.in_progress.is_some();
     let items: Vec<(String, &'static str)> = match kind.as_str() {
         "git" => vec![
-            ("Open Commit".into(), "open_commit"),
-            ("Pull".into(), "pull"),
-            ("Push".into(), "push"),
-            ("Fetch".into(), "fetch"),
-            ("Update Project".into(), "update"),
-            ("Sync".into(), "sync"),
+            (tr("Open Commit"), "open_commit"),
+            ("---".into(), "---"),
+            (tr("Update Project"), "update"),
+            (tr("Pull"), "pull"),
+            (tr("Pull (Rebase)"), "pull_rebase"),
+            (tr("Fetch"), "fetch"),
+            (tr("Push"), "push"),
+            (tr("Force Push"), "push_force"),
+            (tr("Sync"), "sync"),
+            (tr("Fast-forward"), "fast_forward"),
+            ("---".into(), "---"),
             (tr("New Branch"), "prompt:new_branch"),
             (tr("New Tag"), "prompt:new_tag"),
             (tr("Stash"), "prompt:stash"),
-            ("Refresh".into(), "refresh"),
-            (tr("Settings"), "tab:settings"),
+            (tr("Stash Pop"), "stash_pop"),
+            (tr("Shelve…"), "shelve"),
+            (tr("Ignore"), "ignore"),
+            (tr("Clean…"), "clean"),
+            (tr("Apply Patch…"), "apply_patch"),
+            (tr("Create Patch…"), "create_patch"),
+            ("---".into(), "---"),
+            (tr("Interactive Rebase…"), "rebase_plan"),
+            (tr("Checkout Revision…"), "prompt:checkout_rev"),
+            (tr("Bisect…"), "bisect_start"),
+            ("---".into(), "---"),
+            (tr("Clone repository…"), "prompt:clone_url"),
+            (tr("Open repository…"), "prompt:open_repo"),
+            (tr("Commit Template"), "prompt:commit_template"),
+            (tr("Refresh"), "refresh"),
+            (tr("Git Settings"), "tab:settings"),
         ],
         "view" => vec![
-            ("Light theme".into(), "theme:light"),
-            ("Dark theme".into(), "theme:dark"),
-            ("Increase font".into(), "font:+"),
-            ("Decrease font".into(), "font:-"),
-            ("Focus commit message".into(), "open_commit"),
-            ("Find Action".into(), "prompt:find_action"),
+            (tr("Light theme"), "theme:light"),
+            (tr("Dark theme"), "theme:dark"),
+            ("---".into(), "---"),
+            (tr("Increase font"), "font:+"),
+            (tr("Decrease font"), "font:-"),
+            ("---".into(), "---"),
+            (tr("Focus commit message"), "open_commit"),
+            (tr("Find Action"), "prompt:find_action"),
+            ("---".into(), "---"),
             ("Toggle side-by-side diff".into(), "toggle:side_by_side"),
             ("Toggle syntax highlighting".into(), "toggle:syntax_highlight"),
             ("Inline blame in diffs".into(), "toggle:inline_blame"),
@@ -675,23 +734,27 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette) -> A
         _ => vec![
             (format!("GitLoom {}", env!("CARGO_PKG_VERSION")), "none"),
             ("Apache-2.0".into(), "none"),
-            ("github.com/yiqiui/gitloom".into(), "none"),
+            ("github.com/yiqiui/gitloom".into(), "url:github"),
         ],
     };
     let mut rows: Vec<AnyElement> = Vec::new();
     for (label, action) in items {
         let action = action.to_string();
-        let disabled = action == "none";
+        if action == "---" {
+            rows.push(div().h(px(1.)).my_1().bg(p.border_soft).into_any_element());
+            continue;
+        }
+        let disabled = action == "none"
+            || matches!(action.as_str(), "continue" | "skip" | "abort") && !in_progress;
         rows.push(
             Button::new(format!("menu-item-{}-{label}", kind))
-                .label(tr(&label))
                 .ghost()
                 .justify_start()
                 .w_full()
-                .h(px(28.))
-                .px_2()
-                .text_xs()
+                .h(px(26.))
+                .px_3()
                 .when(disabled, |b| b.text_color(p.faint))
+                .child(div().text_size(px(12.)).text_color(if disabled { p.faint } else { p.fg }).child(label.clone()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.menu = None;
                     if !disabled {
@@ -700,6 +763,27 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette) -> A
                 }))
                 .into_any_element(),
         );
+    }
+    if in_progress {
+        for (label, action) in [
+            (tr("Continue"), "continue"),
+            (tr("Abort"), "abort"),
+        ] {
+            rows.push(
+                Button::new(format!("menu-item-progress-{label}"))
+                    .ghost()
+                    .justify_start()
+                    .w_full()
+                    .h(px(26.))
+                    .px_3()
+                    .child(div().text_size(px(12.)).child(label))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.menu = None;
+                        this.menu_action(action, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
     }
     div()
         .absolute()
@@ -719,13 +803,15 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette) -> A
         .into_any_element()
 }
 
+fn commit_hard(key: &str) -> bool { key.starts_with("history_reset_hard:") }
+fn commit_mixed(key: &str) -> bool { key.starts_with("history_reset_mixed:") }
 fn render_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let overlay = div().absolute().inset_0().flex().items_center().justify_center().bg(Hsla { a: 0.56, ..p.bg });
     if let Some((title, _, _)) = &app.state.prompt {
         overlay
             .child(
                 div()
-                    .w(px(460.))
+                    .w(px(500.))
                     .rounded_lg()
                     .border_1()
                     .border_color(p.border)
@@ -782,7 +868,21 @@ fn render_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
                     ),
             )
             .into_any_element()
-    } else if let Some((title, body, _)) = &app.state.confirm {
+    } else if let Some((title, body, key)) = &app.state.confirm {
+        let reset = app.state.reset_preview();
+        let stale = key.starts_with("history_") && !app.state.history_still_available(key);
+        let mut rows = div().flex().flex_col().gap_2();
+        if let Some(impact) = &reset {
+            let info = format!("{} {}  ·  {} {}  ·  {} {}", tr("Staged"), impact.staged, tr("Working tree changes"), impact.dirty, tr("Untracked"), impact.untracked);
+            rows = rows.child(div().p_3().rounded_md().bg(p.bg).flex().flex_col().gap_1()
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(info))
+                .when(impact.conflict > 0, |d| d.child(div().text_xs().text_color(p.warning).child(format!("{} {}", tr("Conflicted files"), impact.conflict))))
+                .when(impact.partial || app.state.status.in_progress.is_some(), |d| d.child(div().text_xs().text_color(p.warning).child(tr("Read-only files are included. Check the Index and Working Tree precisely with git status."))))
+                .child(div().text_xs().text_color(p.muted).child(if commit_hard(key) { tr("Hard reset discards staged and tracked working-tree changes. Untracked files are kept.") } else if commit_mixed(key) { tr("Mixed reset clears staged changes and keeps your working-tree edits. Untracked files are kept.") } else { tr("Soft reset moves HEAD only. Staged and working-tree changes are kept.") })));
+        }
+        if stale {
+            rows = rows.child(div().text_sm().text_color(p.warning).child(tr("This action is no longer available. Refresh or right-click the commit again.")));
+        }
         overlay
             .child(
                 div()
@@ -813,6 +913,7 @@ fn render_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
                             ),
                     )
                     .child(div().text_sm().text_color(p.muted).child(body.clone()))
+                    .child(rows)
                     .child(
                         div()
                             .flex()
@@ -831,10 +932,10 @@ fn render_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
                                 Button::new("confirm-ok")
                                     .label(tr("Confirm"))
                                     .danger()
+                                    .on_click(cx.listener(move |this, _, _, _| if !stale { this.state.confirm_yes(); }))
                                     .h(px(28.))
                                     .px_4()
-                                    .text_xs()
-                                    .on_click(cx.listener(|this, _, _, _| this.state.confirm_yes())),
+                                    .text_xs(),
                             ),
                     ),
             )
@@ -1015,24 +1116,41 @@ fn render_workspace(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> 
             tools.push(action_btn("tab-log-fetch", "Fetch", "fetch", cx).into_any_element());
             tools.push(action_btn("tab-log-sync", "Sync", "sync", cx).into_any_element());
             tools.push(action_btn("tab-log-search", "Search", "prompt:log_filter", cx).into_any_element());
+            if app.state.bisect_active {
+                tools.push(action_btn("tab-log-bisect-good", "Good", "bisect_mark:good", cx).into_any_element());
+                tools.push(action_btn("tab-log-bisect-bad", "Bad", "bisect_mark:bad", cx).into_any_element());
+                tools.push(action_btn("tab-log-bisect-log", "Bisect Log", "bisect_log", cx).into_any_element());
+                tools.push(action_btn("tab-log-bisect-reset", "Reset", "bisect_reset", cx).into_any_element());
+            } else {
+                tools.push(action_btn("tab-log-bisect", "Bisect", "bisect_start", cx).into_any_element());
+            }
         }
         Tab::Blame => {
             tools.push(action_btn("tab-blame-log", tr("History"), "tab:log", cx).into_any_element());
         }
         Tab::Branches => {
             tools.push(action_btn("tab-new-branch", "New Branch", "prompt:new_branch", cx).into_any_element());
+            tools.push(action_btn("tab-ff", "Fast-forward", "fast_forward", cx).into_any_element());
         }
         Tab::Tags => {
             tools.push(action_btn("tab-new-tag", "New Tag", "prompt:new_tag", cx).into_any_element());
+            let remote = app.state.default_remote();
+            tools.push(action_btn("tab-push-tags", "Push Tags", format!("tag_push:{remote}"), cx).into_any_element());
         }
         Tab::Stashes => {
             tools.push(action_btn("tab-stash", "Stash", "prompt:stash", cx).into_any_element());
+            tools.push(action_btn("tab-shelve", "Shelve", "shelve", cx).into_any_element());
+            tools.push(action_btn("tab-stash-clear", "Clear", "stash_clear", cx).into_any_element());
         }
         Tab::Worktree => {
             tools.push(action_btn("tab-new-wt", "New Worktree", "prompt:worktree_add", cx).into_any_element());
+            tools.push(action_btn("tab-wt-prune", "Prune", "worktree_prune", cx).into_any_element());
         }
         Tab::Remotes => {
             tools.push(action_btn("tab-new-remote", "Add Remote", "prompt:remote_add", cx).into_any_element());
+        }
+        Tab::Submodules => {
+            tools.push(action_btn("tab-add-sm", "Add Submodule", "submodule_add", cx).into_any_element());
         }
         _ => {}
     }
@@ -1213,7 +1331,7 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
                     div()
                         .flex()
                         .items_center()
-                        .gap_1()
+                        .gap_2()
                         .child(
                             Button::new("msg-amend")
                                 .label(tr("Amend commit"))
@@ -1233,6 +1351,34 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
                                 .text_xs()
                                 .text_color(if app.state.settings.sign_off { p.accent } else { p.muted })
                                 .on_click(cx.listener(|this, _, _, _| this.state.action("toggle:sign_off"))),
+                        )
+                        .child(
+                            Button::new("msg-ai-generate")
+                                .label(if app.state.ai_busy { tr("Generating…") } else { tr("Generate with AI") })
+                                .icon(IconName::WandSparkles)
+                                .ghost()
+                                .h(px(22.))
+                                .px_1()
+                                .text_xs()
+                                .text_color(if app.state.ai_busy { p.faint } else { p.accent })
+                                .tooltip(tr("Generate commit message from staged diff (local offline by default)"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.state.action("commit_generate_message");
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("msg-template")
+                                .label(tr("Template"))
+                                .ghost()
+                                .h(px(22.))
+                                .px_1()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.state.action("commit_apply_template");
+                                    cx.notify();
+                                })),
                         ),
                 ),
         )
@@ -1423,6 +1569,12 @@ fn change_row(c: &ChangeEntry, app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &P
         .justify_start()
         .when(selected, |b| b.bg(p.selection))
         .on_click(cx.listener(move |this, _, _, _| this.state.select_change(cc.clone())))
+        .on_mouse_down(MouseButton::Right, cx.listener({
+            let path = c.path.clone();
+            move |this, event: &MouseDownEvent, _, cx| {
+                this.state.show_change_menu(path.clone(), event.position, cx);
+            }
+        }))
         .child(
             div()
                 .flex()
@@ -1458,91 +1610,88 @@ fn graph_lane_color(lane: usize) -> gpui_kit::gpui::Rgba {
     gpui_kit::gpui::rgb(u32::from_str_radix(hex, 16).unwrap_or(0x888888))
 }
 
-/// One row of the IDEA-style commit lane diagram. Vertical rails are shown for
-/// every live lane; parent lanes split out horizontally from the commit dot.
+/// IDEA-style continuous commit rails: every lane runs unbroken from the top
+/// edge of a row to the bottom edge, and parent links curve out of the commit
+/// dot into the lane that holds the next commit.
 fn render_commit_graph(
     row: &gitloom_core::graph::GraphRow,
     lanes: usize,
     p: &Palette,
 ) -> AnyElement {
-    const LANE_W: f32 = 14.;
-    const DOT_X: f32 = 7.;
-    // The row is 52px tall, but the two text lines only need 36px. Keep the
-    // graph in that 36px layout box and let its rails overflow into the row's
-    // 8px top/bottom padding, so the date line is not pushed out of the button.
-    const CONTENT_H: f32 = 36.;
-    const MID: f32 = CONTENT_H / 2.;
-    const PAD_Y: f32 = 8.;
+    use gpui_kit::gpui::{canvas, fill, point, Window};
+
     let lanes = lanes.max(1);
-    let own = row.pos.min(lanes - 1);
-    let x = |lane: usize| DOT_X + lane as f32 * LANE_W;
-    let width = DOT_X * 2. + LANE_W * (lanes - 1) as f32;
-    let mut parts: Vec<AnyElement> = Vec::new();
-    for lane in 0..lanes {
-        let color = graph_lane_color(lane);
-        let xl = x(lane) - 1.;
-        if row.lanes_in.get(lane).is_some_and(Option::is_some) {
-            parts.push(
-                div()
-                    .absolute()
-                    .left(px(xl))
-                    .top(px(-PAD_Y))
-                    .w(px(2.))
-                    .h(px(MID + 1. + PAD_Y))
-                    .bg(color)
-                    .into_any_element(),
-            );
+    let row = row.clone();
+    let panel = p.panel;
+    canvas(|_, _, _| {}, move |bounds, (), window, _| {
+        let own = row.pos.min(lanes.saturating_sub(1));
+        let x = |lane: usize| 9. + lane as f32 * 16.;
+        let top = bounds.top();
+        let bottom = bounds.bottom();
+        let mid = bounds.top() + px(26.);
+        let color = |lane: usize| graph_lane_color(lane);
+        let quad = |window: &mut Window, left, y, w, h, c: gpui_kit::gpui::Background| {
+            window.paint_quad(fill(gpui_kit::gpui::Bounds {
+                origin: point(bounds.left() + left, y),
+                size: gpui_kit::gpui::size(w, h),
+            }, c));
+        };
+
+        // Straight pass-through rails: lane has a line coming in from above and
+        // still carries a line below this row. No artificial gaps at row edges.
+        for lane in 0..lanes {
+            let incoming = row.lanes_in.get(lane).copied().flatten().is_some();
+            let outgoing = row.lanes_below.get(lane).copied().flatten().is_some();
+            if incoming && outgoing {
+                quad(window, px(x(lane) - 1.2), top, px(2.4), bottom - top, color(lane).into());
+            } else if incoming {
+                // The rail terminates at this row (root commit or last commit
+                // of a branch inside the loaded window).
+                let end = if lane == own { mid } else { bottom };
+                quad(window, px(x(lane) - 1.2), top, px(2.4), end - top, color(lane).into());
+            }
         }
-        if row.lanes_out.get(lane).is_some_and(Option::is_some) {
-            parts.push(
-                div()
-                    .absolute()
-                    .left(px(xl))
-                    .top(px(MID))
-                    .w(px(2.))
-                    .h(px(CONTENT_H - MID + PAD_Y))
-                    .bg(color)
-                    .into_any_element(),
-            );
+
+        // Commit -> parent edges as crisp elbows: horizontal at the dot, then
+        // vertical down the destination lane to the bottom edge of the row.
+        let mut used: Vec<usize> = Vec::new();
+        for &parent in &row.parent_lanes {
+            if parent >= lanes || used.contains(&parent) {
+                continue;
+            }
+            used.push(parent);
+            let sx = bounds.left() + px(x(own));
+            let ex = bounds.left() + px(x(parent));
+            if parent == own {
+                quad(window, px(x(own) - 1.2), mid, px(2.4), bottom - mid, color(own).into());
+            } else {
+                let left = sx.min(ex) - bounds.left();
+                let width = (ex - sx).abs() + px(2.4);
+                quad(window, left - px(1.2), mid - px(1.2), width, px(2.4), color(parent).into());
+                quad(window, px(x(parent) - 1.2), mid, px(2.4), bottom - mid, color(parent).into());
+            }
         }
-    }
-    for &parent_lane in &row.parent_lanes {
-        if parent_lane >= lanes || parent_lane == own {
-            continue;
+
+        // Node: square on merge commits, circle elsewhere. A surface mask keeps
+        // the node crisp where several lanes cross.
+        let merge = row.parent_lanes.len() > 1;
+        let r: f32 = if merge { 4.6 } else if row.parent_lanes.is_empty() { 4.6 } else { 4.0 };
+        let cx = x(own);
+        let d = r * 2.;
+        quad(window, px(cx - r - 1.5), mid - px(r + 1.5), px(d + 3.), px(d + 3.), panel.into());
+        if merge {
+            quad(window, px(cx - r), mid - px(r), px(d), px(d), color(own).into());
+        } else {
+            // Three overlapping plain quads approximate a round node.
+            quad(window, px(cx - r), mid - px(r * 0.55), px(d), px(r * 1.1), color(own).into());
+            quad(window, px(cx - r * 0.55), mid - px(r), px(r * 1.1), px(d), color(own).into());
+            quad(window, px(cx - r * 0.78), mid - px(r * 0.78), px(r * 1.56), px(r * 1.56), color(own).into());
         }
-        let color = graph_lane_color(parent_lane);
-        let (left, right) = (x(own).min(x(parent_lane)), x(own).max(x(parent_lane)));
-        parts.push(
-            div()
-                .absolute()
-                .left(px(left - 1.))
-                .top(px(MID - 1.))
-                .w(px(right - left + 2.))
-                .h(px(2.))
-                .bg(color)
-                .into_any_element(),
-        );
-    }
-    parts.push(
-        div()
-            .absolute()
-            .left(px(x(own) - 5.))
-            .top(px(MID - 5.))
-            .w(px(10.))
-            .h(px(10.))
-            .rounded_full()
-            .bg(graph_lane_color(own))
-            .border_2()
-            .border_color(p.panel)
-            .into_any_element(),
-    );
-    div()
-        .relative()
-        .flex_shrink_0()
-        .w(px(width))
-        .h(px(CONTENT_H))
-        .children(parts)
-        .into_any_element()
+    })
+    .flex_shrink_0()
+    .w(px(9. * 2. + 16. * (lanes - 1) as f32))
+    .h_full()
+    .into_any_element()
 }
 
 fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
@@ -1567,23 +1716,26 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
         let hash = c.hash.clone();
         let graph_cell = render_commit_graph(&graph[row_index], graph_lanes, p);
         rows.push(
-            Button::new(format!("commit-row-{hash}"))
-                .label("")
-                .ghost()
+            div()
+                .id(format!("commit-row-{hash}"))
+                .cursor_pointer()
                 .w_full()
                 .h(px(52.))
-                .px_2()
                 .rounded_md()
-                .justify_start()
+                .flex()
+                .items_center()
                 .when(sel, |b| b.bg(p.selection))
                 .on_click(cx.listener(move |this, _, _, _| this.state.select_commit(cc.clone())))
+                .child(graph_cell)
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .w_full()
+                        .flex_1()
+                        .h_full()
+                        .justify_center()
                         .min_w_0()
-                        .gap_1()
+                        .gap(px(1.))
                         .on_mouse_down(MouseButton::Right, cx.listener({
                             let commit = c.clone();
                             move |this, event: &MouseDownEvent, _, cx| {
@@ -1596,7 +1748,6 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                                 .items_center()
                                 .gap_2()
                                 .min_w_0()
-                                .child(graph_cell)
                                 .child(
                                     div()
                                         .text_size(px(10.))
@@ -1619,6 +1770,7 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                         )
                         .child(
                             div()
+                                .pl(px(9. * 2. + 16. * (graph_lanes - 1) as f32 + 8.))
                                 .text_size(px(10.))
                                 .text_color(p.muted)
                                 .truncate()
@@ -1719,6 +1871,7 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                 let status = fc.status;
                 let hash = c.hash.clone();
                 let path_for_click = path.clone();
+                let is_selected = app.state.selected_commit_file.as_deref() == Some(path.as_str());
                 files.push(
                     Button::new(format!("cf-{hash}-{path}"))
                         .ghost()
@@ -1726,6 +1879,7 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                         .h(px(26.))
                         .px_2()
                         .justify_start()
+                        .when(is_selected, |b| b.bg(p.selection))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.state.select_commit_file(
                                 hash.clone(),
@@ -2213,7 +2367,10 @@ fn render_diff(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
         return empty_state(IconName::FileDiff, tr("No differences"), "This file has no changes.", p);
     }
     let lang = language_for(&diff.path);
-    let side_by_side = app.state.settings.side_by_side;
+    // A pure-addition diff has an entirely empty left column in side-by-side
+    // mode, wasting half the window. Fall back to a full-width unified view.
+    let left_has_lines = app.state.diff_side_rows.iter().flatten().any(|r| r.left.is_some());
+    let side_by_side = app.state.settings.side_by_side && left_has_lines;
     let content = if side_by_side {
         render_side_by_side(app, diff, lang, p, &mono, app.state.settings.syntax_highlight, cx)
     } else {
@@ -2741,7 +2898,6 @@ fn render_sidebar_group_page(
                 let name = b.name.clone();
                 let cur = b.current;
                 let fav = favs.contains(&b.name);
-                let remote = b.is_remote;
                 let mut actions: Vec<AnyElement> = Vec::new();
                 if !cur {
                     actions.push(dynamic_btn(
@@ -2750,11 +2906,6 @@ fn render_sidebar_group_page(
                         format!("checkout:{name}"),
                         cx,
                     ));
-                    if !remote {
-                        actions.push(dynamic_btn(format!("br-mg-{name}"), "Merge", format!("merge_branch:{name}"), cx));
-                        actions.push(dynamic_btn(format!("br-rb-{name}"), "Rebase", format!("rebase_onto:{name}"), cx));
-                        actions.push(dynamic_btn(format!("br-del-{name}"), "Delete", format!("delete_branch:{name}"), cx));
-                    }
                 }
                 actions.push(dynamic_btn(
                     format!("br-fav-{name}"),
@@ -2762,6 +2913,21 @@ fn render_sidebar_group_page(
                     format!("favorite_branch:{name}"),
                     cx,
                 ));
+                // Branch operations live in one menu instead of a row of
+                // buttons that pushed the branch name off narrow lists.
+                let menu_name = name.clone();
+                actions.push(
+                    Button::new(format!("br-menu-{name}"))
+                        .label("⋯")
+                        .ghost()
+                        .h(px(25.))
+                        .px_2()
+                        .text_xs()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.show_branch_menu(&menu_name, cx);
+                        }))
+                        .into_any_element(),
+                );
                 let mut secondary = b.short_head().to_string();
                 if b.ahead > 0 || b.behind > 0 {
                     secondary.push_str(&format!("   ↑{} ↓{}", b.ahead, b.behind));
@@ -2785,7 +2951,11 @@ fn render_sidebar_group_page(
                     name.clone(),
                     Some(secondary),
                     false,
-                    vec![dynamic_btn(format!("tag-del-{name}"), "Delete", format!("delete_tag:{name}"), cx)],
+                    vec![
+                        dynamic_btn(format!("tag-co-{name}"), "Checkout", format!("checkout_tag:{name}"), cx),
+                        dynamic_btn(format!("tag-push-{name}"), "Push", format!("push_tag:{name}"), cx),
+                        dynamic_btn(format!("tag-del-{name}"), "Delete", format!("delete_tag:{name}"), cx),
+                    ],
                     p,
                 ));
             }
@@ -2801,6 +2971,8 @@ fn render_sidebar_group_page(
                     vec![
                         dynamic_btn(format!("st-ap-{}", s.index), "Apply", format!("stash_apply:{}", s.index), cx),
                         dynamic_btn(format!("st-pp-{}", s.index), "Pop", format!("stash_pop:{}", s.index), cx),
+                        dynamic_btn(format!("st-un-{}", s.index), "Unshelve", format!("unshelve:{}", s.index), cx),
+                        dynamic_btn(format!("st-br-{}", s.index), "Branch", format!("stash_branch:{}", s.index), cx),
                         dynamic_btn(format!("st-dp-{}", s.index), "Drop", format!("stash_drop:{}", s.index), cx),
                     ],
                     p,
@@ -2879,6 +3051,8 @@ fn render_list_page(
                     w.main,
                     vec![
                         dynamic_btn(format!("wt-open-{path}"), "Open", format!("prompt:open_repo"), cx),
+                        dynamic_btn(format!("wt-mv-{path}"), "Move", format!("worktree_move:{path}"), cx),
+                        dynamic_btn(format!("wt-rp-{path}"), "Repair", format!("worktree_repair:{path}"), cx),
                         dynamic_btn(format!("wt-rm-{path}"), "Remove", format!("worktree_remove:{path}"), cx),
                     ],
                     p,
@@ -2894,6 +3068,8 @@ fn render_list_page(
                     false,
                     vec![
                         dynamic_btn(format!("rm-f-{name}"), "Fetch", format!("remote_fetch:{name}"), cx),
+                        dynamic_btn(format!("rm-e-{name}"), "Edit", format!("remote_edit:{name}"), cx),
+                        dynamic_btn(format!("rm-rn-{name}"), "Rename", format!("remote_rename:{name}"), cx),
                         dynamic_btn(format!("rm-d-{name}"), "Remove", format!("remote_remove:{name}"), cx),
                     ],
                     p,
@@ -2910,6 +3086,8 @@ fn render_list_page(
                     vec![
                         dynamic_btn(format!("sm-u-{path}"), "Update", format!("submodule_update:{path}"), cx),
                         dynamic_btn(format!("sm-i-{path}"), "Init", format!("submodule_init:{path}"), cx),
+                        dynamic_btn(format!("sm-s-{path}"), "Sync", format!("submodule_sync:{path}"), cx),
+                        dynamic_btn(format!("sm-r-{path}"), "Remove", format!("submodule_remove:{path}"), cx),
                     ],
                     p,
                 ));
@@ -2940,36 +3118,186 @@ fn render_list_page(
 // ---------------------------------------------------------------------------
 
 fn render_prs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
-    let body = if app.state.pr_list.trim().is_empty() {
-        empty_state(
-            IconName::GitPullRequest,
-            tr("No pull requests"),
-            "Pull request information from your remote will appear here.",
-            p,
-        )
+    let mono = Theme::global(cx).mono_font_family.clone();
+    let mut pr_rows: Vec<AnyElement> = Vec::new();
+    for line in app.state.pr_list.lines().filter(|l| !l.trim().is_empty()) {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.is_empty() { continue; }
+        let num = parts[0].trim().parse::<u64>().unwrap_or(0);
+        let title = parts.get(1).copied().unwrap_or("").to_string();
+        let head = parts.get(2).copied().unwrap_or("").to_string();
+        let state_label = parts.get(3).copied().unwrap_or("").to_string();
+        let active = app.state.pr_selected == Some(num) && num != 0;
+        pr_rows.push(
+            div()
+                .id(format!("pr-row-{num}"))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(p.border_soft)
+                .cursor_pointer()
+                .when(active, |d| d.bg(p.selection))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.pr_select(num);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(12.))
+                        .child(div().text_color(p.accent).child(format!("#{num}")))
+                        .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(title))
+                        .child(pill(state_label, p.muted, p.field)),
+                )
+                .child(div().text_size(px(11.)).text_color(p.muted).child(head))
+                .into_any_element(),
+        );
+    }
+    let left_list = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .when(pr_rows.is_empty(), |d| {
+            d.child(div().p_4().text_size(px(12.)).text_color(p.muted).child(tr("No pull requests found. Requires GitHub CLI (gh) logged in for this repository.")))
+        })
+        .children(pr_rows);
+
+    let title_val = if app.state.pr_new_title.trim().is_empty() { tr("Enter PR title…") } else { app.state.pr_new_title.clone() };
+    let body_val = if app.state.pr_new_body.trim().is_empty() { tr("Add a description (optional)…") } else { app.state.pr_new_body.clone().lines().next().unwrap_or("").to_string() };
+    let new_pr_card = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .border_b_1()
+        .border_color(p.border_soft)
+        .bg(p.panel)
+        .child(div().text_size(px(12.)).text_color(p.fg).child(tr("New Pull Request")))
+        .child(Button::new("pr-title-btn").label(title_val).ghost().w_full().h(px(28.)).px_2().text_size(px(12.)).text_color(if app.state.pr_new_title.is_empty() { p.muted } else { p.fg }).on_click(cx.listener(|this, _, _, cx| { this.state.action("prompt:pr_title"); cx.notify(); })))
+        .child(Button::new("pr-body-btn").label(body_val).ghost().w_full().h(px(26.)).px_2().text_size(px(11.)).text_color(if app.state.pr_new_body.is_empty() { p.muted } else { p.fg }).on_click(cx.listener(|this, _, _, cx| { this.state.action("prompt:pr_body"); cx.notify(); })))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(Button::new("pr-base-btn").label(trf("Base: {base}", &[("base", &app.state.pr_base)])).ghost().h(px(26.)).px_2().text_xs().text_color(p.muted).on_click(cx.listener(|this, _, _, cx| { this.state.action("prompt:pr_base"); cx.notify(); })))
+                .child(div().flex_1())
+                .child(
+                    Button::new("pr-create-submit")
+                        .label(if app.state.pr_creating { tr("Creating…") } else { tr("Create PR") })
+                        .primary()
+                        .h(px(26.))
+                        .px_3()
+                        .text_xs()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.pr_create_submit();
+                            cx.notify();
+                        })),
+                ),
+        );
+
+    let left = div()
+        .flex()
+        .flex_col()
+        .w(px(360.))
+        .h_full()
+        .flex_none()
+        .border_r_1()
+        .border_color(p.border_soft)
+        .child(new_pr_card)
+        .child(div().id("prs-list-scroll").flex_1().min_h_0().overflow_y_scroll().child(left_list));
+
+    let right: AnyElement = if let Some(num) = app.state.pr_selected {
+        let mut detail_col = div().flex().flex_col().gap_2();
+        if app.state.pr_detail_loading {
+            detail_col = detail_col.child(div().text_size(px(12.)).text_color(p.muted).child(tr("Loading pull request…")));
+        } else if app.state.pr_detail.trim().is_empty() {
+            detail_col = detail_col.child(div().text_size(px(12.)).text_color(p.muted).child(tr("No detail returned (is gh installed and authenticated?).")));
+        } else {
+            detail_col = detail_col.child(div().font_family(mono.clone()).text_size(px(12.)).text_color(p.fg).child(app.state.pr_detail.clone()));
+        }
+        if !app.state.pr_comments_text.trim().is_empty() {
+            detail_col = detail_col
+                .child(div().h(px(1.)).my_2().bg(p.border_soft))
+                .child(div().text_size(px(11.)).text_color(p.muted).child(tr("CONVERSATION")))
+                .child(div().font_family(mono.clone()).text_size(px(11.)).text_color(p.muted).child(app.state.pr_comments_text.clone()));
+        }
+        let comment_val = if app.state.pr_comment_new.trim().is_empty() { tr("Write a comment…") } else { app.state.pr_comment_new.clone() };
+        let right_body = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_size(px(14.)).text_color(p.fg).child(trf("Pull Request #{num}", &[("num", &num.to_string())])))
+                    .child(div().flex_1())
+                    .child(action_btn("pr-checkout-selected", "Checkout Branch", "pr_checkout_selected", cx))
+                    .child(action_btn("pr-open-web", "Open in Browser", "pr_open_web", cx)),
+            )
+            .child(detail_col)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(Button::new("pr-comment-btn").label(comment_val).ghost().flex_1().h(px(28.)).px_2().text_size(px(12.)).text_color(if app.state.pr_comment_new.is_empty() { p.muted } else { p.fg }).on_click(cx.listener(|this, _, _, cx| { this.state.action("prompt:pr_comment"); cx.notify(); })))
+                    .child(Button::new("pr-comment-submit").label(tr("Comment")).primary().h(px(26.)).px_3().text_xs().on_click(cx.listener(|this, _, _, cx| { this.state.pr_comment_new = if this.state.pr_comment_new.is_empty() { String::new() } else { this.state.pr_comment_new.clone() }; this.state.action("pr_comment_submit"); cx.notify(); }))),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(div().id("pr-detail-scroll").flex_1().min_h_0().overflow_y_scroll().child(right_body))
+            .into_any_element()
     } else {
         div()
             .flex()
             .flex_col()
-            .p_4()
-            .text_size(px(12.))
-            .children(
-                app.state
-                    .pr_list
-                    .lines()
-                    .map(|l| div().py_1().text_color(p.fg).child(l.to_string()).into_any_element())
-                    .collect::<Vec<_>>(),
-            )
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .justify_center()
+            .child(empty_state(
+                IconName::GitPullRequest,
+                tr("Select a pull request"),
+                "Choose a pull request on the left to view details, comments, checkout its branch or open it in your browser.",
+                p,
+            ))
             .into_any_element()
     };
+
     div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .child(action_btn("pr-refresh", tr("Refresh"), "refresh", cx))
-        .child(div().id("prs-scroll").flex_1().min_h_0().overflow_y_scroll().child(body))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .h(px(38.))
+                .border_b_1()
+                .border_color(p.border_soft)
+                .child(div().text_size(px(13.)).text_color(p.fg).child(tr("Pull Requests")))
+                .child(div().flex_1())
+                .child(action_btn("pr-refresh", "Refresh", "pr_refresh", cx)),
+        )
+        .child(div().flex().flex_1().min_h_0().child(left).child(right))
         .into_any_element()
 }
 
