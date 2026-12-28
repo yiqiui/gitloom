@@ -94,6 +94,15 @@ fn blame_matches(line: &BlameLine, text: &str) -> bool {
     line.content.trim_end_matches('\r') == text.trim_end_matches('\r')
 }
 
+/// Where the pointer rests over the diff minimap. `row` indexes the flattened
+/// minimap rows (hunk headers included); `top` is the hover preview's offset
+/// from the top of the diff pane, in logical pixels.
+#[derive(Clone, Copy)]
+pub struct MinimapHover {
+    pub row: usize,
+    pub top: f32,
+}
+
 /// A compact edit of the result, not a replacement for the three stored stages.
 /// Unapplied edits stay in the resolver; refreshing merges preserves the choices.
 #[derive(Clone, Debug)]
@@ -163,6 +172,8 @@ pub struct GitLoomState {
     pub diff_blame: Vec<BlameLine>,
     pub diff_blame_line: Option<u32>,
     pub diff_blame_target: Option<DiffBlameTarget>,
+    /// Pointer position over the diff minimap, driving the hover code preview.
+    pub minimap_hover: Option<MinimapHover>,
     pub blame: Vec<BlameLine>,
     pub blame_path: Option<String>,
     /// When set, the log query follows this path instead of the repository log.
@@ -303,6 +314,7 @@ impl GitLoomState {
             diff_blame: Vec::new(),
             diff_blame_line: None,
             diff_blame_target: None,
+            minimap_hover: None,
             blame: Vec::new(),
             blame_path: None,
             follow_path: None,
@@ -884,6 +896,7 @@ impl GitLoomState {
                                     self.selected_commit = None;
                                     self.commit_files.clear();
                                     self.diff = None;
+                                    self.minimap_hover = None;
                                     self.diff_loading = false;
                                     self.diff_side_rows.clear();
                                     self.diff_empty = false;
@@ -1056,11 +1069,13 @@ impl GitLoomState {
                             Ok(d) => {
                                 self.diff_empty = d.is_empty();
                                 self.diff = Some(d);
+                                self.minimap_hover = None;
                                 self.rebuild_side_rows();
                                 self.seed_diff_blame_line();
                             }
                             Err(e) => {
                                 self.diff = None;
+                                self.minimap_hover = None;
                                 self.diff_side_rows.clear();
                                 self.diff_blame.clear();
                                 self.diff_blame_line = None;
@@ -1280,6 +1295,7 @@ impl GitLoomState {
                 self.pr_list.clear();
                 self.commit_files.clear();
                 self.diff = None;
+                self.minimap_hover = None;
                 self.diff_loading = false;
                 self.diff_side_rows.clear();
                 self.diff_empty = false;
@@ -1405,6 +1421,7 @@ impl GitLoomState {
         self.selected_commit = Some(c.clone());
         self.selected_commit_file = None;
         self.diff = None;
+        self.minimap_hover = None;
         self.diff_loading = false;
         self.diff_side_rows.clear();
         self.diff_empty = false;
@@ -1446,6 +1463,7 @@ impl GitLoomState {
         };
         let target = blame_target(&spec);
         self.diff = None;
+        self.minimap_hover = None;
         self.diff_loading = true;
         self.diff_side_rows.clear();
         self.diff_empty = false;
@@ -1488,6 +1506,7 @@ impl GitLoomState {
     pub fn select_change(&mut self, c: ChangeEntry) {
         self.selected_change = Some(c.clone());
         self.diff = None;
+        self.minimap_hover = None;
         self.diff_loading = true;
         self.diff_side_rows.clear();
         self.diff_empty = false;

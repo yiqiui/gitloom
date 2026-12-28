@@ -51,7 +51,7 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 
 ## 功能
 
-- **变更与提交**：按文件/全部暂存与取消暂存，丢弃更改，统一或并排 diff，语法高亮，大 diff 保护，diff 右侧提供代码缩略图（minimap）；选中 diff 行可查看作者、时间与提交摘要的行内 blame；提交、amend、提交并推送，Sign off，GPG 签名，changelists；冲突审查页可对照本地、传入与共同基底版本，接受一侧、保留两者或手动编辑合并结果。
+- **变更与提交**：按文件/全部暂存与取消暂存，丢弃更改，统一或并排 diff，语法高亮，大 diff 保护，diff 右侧提供代码缩略图（minimap），点击跳转，悬停时浮出光标处的代码预览；选中 diff 行可查看作者、时间与提交摘要的行内 blame；提交、amend、提交并推送，Sign off，GPG 签名，changelists；冲突审查页可对照本地、传入与共同基底版本，接受一侧、保留两者或手动编辑合并结果。
 - **历史与分支**：提交日志与筛选，彩色提交图与合并连线，可在「所有分支」与当前分支（HEAD）之间切换；选中提交后右键即可复制哈希/主题、reword、drop、cherry-pick、revert、reset、checkout、从此处新建分支或标签，或打开交互式 rebase；创建/切换/合并/rebase 到分支、删除、收藏；标签、stash（apply / pop / drop）、worktrees、remotes、submodules；Pull requests 页面支持列表、详情与评论查看、新建 PR、checkout 分支与在浏览器打开（通过本机 `gh` / `glab` CLI）。提交信息旁提供 AI 生成按钮，可根据暂存区 diff 离线生成 Conventional Commits 标题，也支持在「设置 → Commit」配置 OpenAI 兼容接口生成。
 - **改写与追溯**：cherry-pick、revert、reword、丢弃提交、交互式 rebase 计划（pick / reword / squash / fixup / drop / edit）、逐行 blame 和紧跟重命名历史的文件日志。
 - **同步**：fetch、pull、push、sync、Update Project；更新策略可选 merge 或 rebase；merge/rebase 过程可 Continue / Skip / Abort。

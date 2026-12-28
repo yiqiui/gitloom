@@ -18,7 +18,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::theme::Theme;
 use gpui_kit::component::Icon;
-use gpui_kit::gpui::{MouseButton,MouseDownEvent,
+use gpui_kit::gpui::{MouseButton,MouseDownEvent, MouseMoveEvent,
     canvas, div, fill, hsla, img, point, px, relative, size, AnyElement, Bounds, Context, FontWeight,
     HighlightStyle, Hsla, Image, PaintQuad, BorderStyle, ScrollHandle,
     ImageFormat, ImageSource, IntoElement, KeyDownEvent, ObjectFit, SharedString, StyledText, Div,
@@ -26,7 +26,7 @@ use gpui_kit::gpui::{MouseButton,MouseDownEvent,
 };
 use gpui_kit::prelude::*;
 
-use crate::state::Tab;
+use crate::state::{MinimapHover, Tab};
 use crate::GitLoomApp;
 
 // ---------------------------------------------------------------------------
@@ -2694,7 +2694,25 @@ fn render_diff(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
     } else {
         scroll.overflow_x_scroll()
     };
-    let minimap = diff_minimap(app, diff, side_by_side, &scroll_handle, p);
+    let lines = minimap_lines(app, diff, side_by_side);
+    let minimap = diff_minimap(cx, &lines, &scroll_handle, p);
+    let hover_preview = app.state.minimap_hover.and_then(|hover| {
+        let scroll_w = f32::from(scroll_handle.bounds().size.width);
+        let width = if scroll_w > 0.0 {
+            (scroll_w - 12.0).clamp(280.0, 560.0)
+        } else {
+            560.0
+        };
+        diff_minimap_preview(
+            &lines,
+            lang,
+            p,
+            &mono,
+            app.state.settings.syntax_highlight,
+            hover,
+            width,
+        )
+    });
     div()
         .flex()
         .flex_row()
@@ -2703,54 +2721,89 @@ fn render_diff(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
         .min_h_0()
         .min_w_0()
         .overflow_hidden()
+        .relative()
         .child(scroll.child(content))
         .child(minimap)
+        .when_some(hover_preview, |d, preview| d.child(preview))
         .into_any_element()
 }
+
+/// One row of the diff minimap: the colour class (0 context, 1 addition,
+/// 2 deletion, 3 hunk header) plus the line it stands for so the hover preview
+/// can show the code without re-reading the diff.
+struct MinimapLine {
+    kind: u8,
+    no: Option<u32>,
+    text: String,
+}
+
+fn minimap_lines(app: &GitLoomApp, diff: &FileDiff, side_by_side: bool) -> Vec<MinimapLine> {
+    let mut out: Vec<MinimapLine> = Vec::new();
+    let cached = &app.state.diff_side_rows;
+    let use_side = side_by_side && cached.len() == diff.hunks.len();
+    for (hi, h) in diff.hunks.iter().enumerate() {
+        out.push(MinimapLine {
+            kind: 3,
+            no: None,
+            text: format!(
+                "@@ -{},{} +{},{} @@",
+                h.old_start, h.old_lines, h.new_start, h.new_lines
+            ),
+        });
+        if use_side {
+            for row in &cached[hi] {
+                let (kind, no, text) = match (&row.left, &row.right) {
+                    (_, Some(r)) if r.kind == LineKind::Add => (1u8, r.no, r.text.clone()),
+                    (Some(l), _) if l.kind == LineKind::Delete => (2, l.no, l.text.clone()),
+                    (_, Some(r)) => (0, r.no, r.text.clone()),
+                    (Some(l), None) => (0, l.no, l.text.clone()),
+                    (None, None) => (0, None, String::new()),
+                };
+                out.push(MinimapLine { kind, no, text });
+            }
+        } else {
+            for line in &h.lines {
+                let kind = match line.kind {
+                    LineKind::Add => 1u8,
+                    LineKind::Delete => 2,
+                    LineKind::Context => 0,
+                };
+                out.push(MinimapLine {
+                    kind,
+                    no: line.new_no.or(line.old_no),
+                    text: line.text.clone(),
+                });
+            }
+        }
+    }
+    out
+}
+
+const MINIMAP_PREVIEW_ROWS: usize = 14;
+const MINIMAP_PREVIEW_ROW_H: f32 = 20.0;
+/// Vertical chrome around the preview rows: 1px border + 4px padding per side.
+const MINIMAP_PREVIEW_CHROME: f32 = 10.0;
 
 /// IDEA-style code minimap for the diff pane. It paints a compact silhouette
 /// of the diff (green for additions, red for deletions) scaled to the pane
 /// height, plus a frame marking the visible viewport. Clicking scrolls to that
-/// part of the diff.
+/// part of the diff; hovering shows a magnified preview of the code under the
+/// pointer.
 fn diff_minimap(
-    app: &GitLoomApp,
-    diff: &FileDiff,
-    side_by_side: bool,
+    cx: &Context<GitLoomApp>,
+    lines: &[MinimapLine],
     scroll: &ScrollHandle,
     p: &Palette,
 ) -> AnyElement {
     // (kind: 0 context, 1 addition, 2 deletion, 3 hunk divider, line length)
-    let mut rows: Vec<(u8, usize)> = Vec::new();
-    let cached = &app.state.diff_side_rows;
-    let use_side = side_by_side && cached.len() == diff.hunks.len();
-    for (hi, h) in diff.hunks.iter().enumerate() {
-        rows.push((3, 0));
-        if use_side {
-            for row in &cached[hi] {
-                let (kind, len) = match (&row.left, &row.right) {
-                    (_, Some(r)) if r.kind == LineKind::Add => (1, r.text.chars().count()),
-                    (Some(l), _) if l.kind == LineKind::Delete => (2, l.text.chars().count()),
-                    (_, Some(r)) => (0, r.text.chars().count()),
-                    (Some(l), None) => (0, l.text.chars().count()),
-                    (None, None) => (0, 0),
-                };
-                rows.push((kind, len));
-            }
-            continue;
-        }
-        for line in &h.lines {
-            let kind = match line.kind {
-                LineKind::Add => 1,
-                LineKind::Delete => 2,
-                LineKind::Context => 0,
-            };
-            rows.push((kind, line.text.chars().count()));
-        }
-    }
-    if rows.is_empty() {
+    let rows: Vec<(u8, usize)> = lines
+        .iter()
+        .map(|l| (l.kind, if l.kind == 3 { 0 } else { l.text.chars().count() }))
+        .collect();
+    let n = rows.len();
+    if n == 0 {
         return div().into_any_element();
     }
-    let n = rows.len();
     let max_len = rows
         .iter()
         .filter(|(k, _)| *k != 3)
@@ -2767,13 +2820,15 @@ fn diff_minimap(
     let frame_fill = p.fg.opacity(0.06);
     let frame_border = p.accent.opacity(0.45);
     // Top and height of the strip in window coordinates, captured at prepaint
-    // so a click can be mapped back to a scroll position.
+    // so a click or hover can be mapped back to a row.
     let geometry: Rc<StdCell<(f32, f32)>> = Rc::new(StdCell::new((0.0, 0.0)));
     let geometry_paint = geometry.clone();
     let geometry_click = geometry.clone();
+    let geometry_move = geometry.clone();
     let handle_paint = scroll.clone();
     let handle_click = scroll.clone();
     div()
+        .id("diff-minimap")
         .w(px(72.))
         .h_full()
         .flex_shrink_0()
@@ -2798,6 +2853,39 @@ fn diff_minimap(
             // refresh the window instead of notifying a view entity.
             window.refresh();
         })
+        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+            let (top, height) = geometry_move.get();
+            if height <= 0.0 {
+                return;
+            }
+            let y = f32::from(event.position.y) - top;
+            if !(0.0..=height).contains(&y) {
+                return;
+            }
+            let row = (((y / height) * n as f32) as usize).min(n - 1);
+            let preview_h = n.min(MINIMAP_PREVIEW_ROWS) as f32 * MINIMAP_PREVIEW_ROW_H
+                + MINIMAP_PREVIEW_CHROME;
+            let next = MinimapHover {
+                row,
+                top: (y - preview_h / 2.0).clamp(0.0, (height - preview_h).max(0.0)),
+            };
+            let changed = match this.state.minimap_hover {
+                Some(cur) => cur.row != next.row || (cur.top - next.top).abs() > 0.5,
+                None => true,
+            };
+            if changed {
+                this.state.minimap_hover = Some(next);
+                cx.notify();
+            }
+        }))
+        // gpui 0.3 on Windows never dispatches MouseExitEvent, and on_mouse_exit
+        // only fires while the hitbox is still hovered, so use the hover listener
+        // (which re-checks the hitbox on every mouse move) to clear the preview.
+        .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+            if !*hovered && this.state.minimap_hover.take().is_some() {
+                cx.notify();
+            }
+        }))
         .child(
             canvas(
                 move |bounds, _, _| {
@@ -2860,6 +2948,110 @@ fn diff_minimap(
             .size_full(),
         )
         .into_any_element()
+}
+
+/// Floating code preview shown while the pointer is over the minimap. It
+/// mirrors the row under the cursor (line numbers, +/- markers, syntax colours)
+/// like IDEA's editor minimap hover preview.
+fn diff_minimap_preview(
+    lines: &[MinimapLine],
+    lang: &str,
+    p: &Palette,
+    mono: &SharedString,
+    syntax: bool,
+    hover: MinimapHover,
+    width: f32,
+) -> Option<AnyElement> {
+    let total = lines.len();
+    if total == 0 || hover.row >= total {
+        return None;
+    }
+    let count = total.min(MINIMAP_PREVIEW_ROWS);
+    let start = if total <= count {
+        0
+    } else {
+        (hover.row + 1)
+            .saturating_sub(MINIMAP_PREVIEW_ROWS / 2)
+            .min(total - count)
+    };
+    let mut rows: Vec<AnyElement> = Vec::with_capacity(count);
+    for (offset, line) in lines[start..start + count].iter().enumerate() {
+        let focused = start + offset == hover.row;
+        if line.kind == 3 {
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(MINIMAP_PREVIEW_ROW_H))
+                    .px_2()
+                    .whitespace_nowrap()
+                    .text_size(px(11.))
+                    .font_family(mono.clone())
+                    .text_color(p.accent.opacity(0.9))
+                    .child(line.text.clone())
+                    .into_any_element(),
+            );
+            continue;
+        }
+        let (bg, sign, sign_color) = match line.kind {
+            1 => (p.add_bg, "+", p.add_fg),
+            2 => (p.del_bg, "-", p.del_fg),
+            _ => (p.panel, " ", p.faint),
+        };
+        let bg = if focused { mix(bg, p.accent, 0.20) } else { bg };
+        rows.push(
+            div()
+                .flex()
+                .items_start()
+                .w_full()
+                .h(px(MINIMAP_PREVIEW_ROW_H))
+                .bg(bg)
+                .child(
+                    div()
+                        .w(px(48.))
+                        .flex_shrink_0()
+                        .pr_2()
+                        .text_right()
+                        .text_size(px(11.))
+                        .font_family(mono.clone())
+                        .text_color(p.faint)
+                        .child(line.no.map(|n| n.to_string()).unwrap_or_default()),
+                )
+                .child(
+                    div()
+                        .w(px(16.))
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .font_family(mono.clone())
+                        .text_color(sign_color)
+                        .child(sign),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(code_text(&line.text, lang, p, mono, syntax, line.kind != 0)),
+                )
+                .into_any_element(),
+        );
+    }
+    Some(
+        div()
+            .absolute()
+            .top(px(hover.top))
+            .right(px(72. + 6.))
+            .w(px(width))
+            .py_1()
+            .rounded_md()
+            .bg(p.panel)
+            .border_1()
+            .border_color(p.border)
+            .overflow_hidden()
+            .children(rows)
+            .into_any_element(),
+    )
 }
 
 fn hunk_header(h: &Hunk, p: &Palette, mono: &SharedString) -> AnyElement {
