@@ -269,11 +269,12 @@ fn change_status(c: &ChangeEntry) -> char {
 
 pub(crate) fn render_shell(
     app: &GitLoomApp,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<GitLoomApp>,
 ) -> AnyElement {
     let p = palette(Theme::global(cx));
     let header = render_header(app, cx, &p);
+    let viewport_width: f32 = window.viewport_size().width.into();
     let body = if app.state.repo.is_some() {
         div()
             .flex()
@@ -282,7 +283,7 @@ pub(crate) fn render_shell(
             .min_w_0()
             .min_h_0()
             .child(render_rail(app, cx, &p))
-            .child(render_workspace(app, cx, &p))
+            .child(render_workspace(app, cx, &p, viewport_width))
             .into_any_element()
     } else {
         render_welcome(app, cx, &p)
@@ -330,7 +331,7 @@ pub(crate) fn render_shell(
             d.child(render_dialog(app, cx, &p))
         })
         .when(!app.state.rebase_plan.is_empty(), |d| d.child(render_rebase_dialog(app, cx, &p)))
-        .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, _window.viewport_size())))
+        .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, window.viewport_size())))
         .when(app.state.change_menu.is_some(), |d| d.child(crate::review_ui::render_change_menu(app, cx, &p)))
         .when(app.state.branch_menu.is_some(), |d| d.child(crate::review_ui::render_branch_menu(app, cx, &p)))
         .when(app.state.menu.is_some(), |d| d.child(render_menu(app, cx, &p)));
@@ -1083,7 +1084,12 @@ fn render_welcome(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> An
 // Workspace: page header + pages
 // ---------------------------------------------------------------------------
 
-fn render_workspace(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+fn render_workspace(
+    app: &GitLoomApp,
+    cx: &Context<GitLoomApp>,
+    p: &Palette,
+    viewport_width: f32,
+) -> AnyElement {
     let tab = app.state.active_tab;
     let mut tools: Vec<AnyElement> = Vec::new();
     match tab {
@@ -1178,7 +1184,7 @@ fn render_workspace(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> 
         .child(div().flex_1())
         .children(tools);
     let content = match tab {
-        Tab::Commit => render_commit_page(app, cx, p),
+        Tab::Commit => render_commit_page(app, cx, p, viewport_width),
         Tab::Log => render_log_page(app, cx, p),
         Tab::Blame => render_blame_page(app, cx, p),
         Tab::Branches => render_sidebar_group_page(app, cx, "branches", p),
@@ -1231,7 +1237,17 @@ fn render_conflict_strip(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette
 // Commit / changes page
 // ---------------------------------------------------------------------------
 
-fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+fn render_commit_page(
+    app: &GitLoomApp,
+    cx: &Context<GitLoomApp>,
+    p: &Palette,
+    viewport_width: f32,
+) -> AnyElement {
+    // Narrow windows have less room for the two-pane workbench: keep the
+    // commit actions inside the left column and hide secondary diff actions
+    // instead of letting their labels collapse into a vertical glyph strip.
+    let compact = viewport_width < 900.;
+    let ultra_compact = viewport_width < 720.;
     let staged: Vec<&ChangeEntry> = app.state.changes.iter().filter(|c| c.staged).collect();
     let unstaged: Vec<&ChangeEntry> = app.state.changes.iter().filter(|c| !c.staged).collect();
 
@@ -1321,17 +1337,26 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
         .p_3()
         .border_t_1()
         .border_color(p.border_soft)
+        .min_w_0()
+        .overflow_hidden()
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(px(10.)).text_color(p.muted).child(tr("COMMIT MESSAGE")))
+                .flex_wrap()
+                .gap_1()
+                .min_w_0()
+                .overflow_hidden()
+                .child(div().flex_shrink_0().text_size(px(10.)).text_color(p.muted).child(tr("COMMIT MESSAGE")))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .justify_end()
+                        .flex_wrap()
+                        .gap_1()
+                        .min_w_0()
                         .child(
                             Button::new("msg-amend")
                                 .label(tr("Amend commit"))
@@ -1339,6 +1364,7 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
                                 .h(px(22.))
                                 .px_1()
                                 .text_xs()
+                                .flex_shrink_0()
                                 .text_color(if app.state.amend { p.accent } else { p.muted })
                                 .on_click(cx.listener(|this, _, _, _| this.state.action("toggle:amend"))),
                         )
@@ -1349,6 +1375,7 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
                                 .h(px(22.))
                                 .px_1()
                                 .text_xs()
+                                .flex_shrink_0()
                                 .text_color(if app.state.settings.sign_off { p.accent } else { p.muted })
                                 .on_click(cx.listener(|this, _, _, _| this.state.action("toggle:sign_off"))),
                         )
@@ -1360,6 +1387,7 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
                                 .h(px(22.))
                                 .px_1()
                                 .text_xs()
+                                .flex_shrink_0()
                                 .text_color(if app.state.ai_busy { p.faint } else { p.accent })
                                 .tooltip(tr("Generate commit message from staged diff (local offline by default)"))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1374,6 +1402,7 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
                                 .h(px(22.))
                                 .px_1()
                                 .text_xs()
+                                .flex_shrink_0()
                                 .text_color(p.muted)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.state.action("commit_apply_template");
@@ -1410,6 +1439,8 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
         .px_3()
         .border_b_1()
         .border_color(p.border_soft)
+        .min_w_0()
+        .overflow_hidden()
         .child(div().text_size(px(10.)).text_color(p.muted).child(tr("CHANGES")))
         .child(pill(app.state.changes.len().to_string(), p.muted, p.field))
         .child(div().flex_1())
@@ -1429,9 +1460,11 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
     let left = div()
         .flex()
         .flex_col()
-        .w(px(380.))
+        .w(if ultra_compact { px(300.) } else if compact { px(340.) } else { px(380.) })
         .h_full()
         .flex_shrink_0()
+        .min_w_0()
+        .overflow_hidden()
         .bg(p.panel)
         .border_r_1()
         .border_color(p.border_soft)
@@ -1463,7 +1496,9 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
         .px_3()
         .border_b_1()
         .border_color(p.border_soft)
-        .child(icon(IconName::FileDiff, 14.).text_color(p.muted))
+        .min_w_0()
+        .overflow_hidden()
+        .child(icon(IconName::FileDiff, 14.).flex_shrink_0().text_color(p.muted))
         .child(
             div()
                 .flex_1()
@@ -1474,40 +1509,44 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
                 .whitespace_nowrap()
                 .child(selected_title),
         )
-        .child(
-            Button::new("diff-prev")
-                .icon(icon(IconName::ChevronDown, 13.))
-                .ghost()
-                .compact()
-                .w(px(24.))
-                .h(px(24.))
-                .on_click(cx.listener(|this, _, _, _| this.state.cycle_selection(-1))),
-        )
-        .child(
-            Button::new("diff-next")
-                .icon(icon(IconName::ChevronDown, 13.))
-                .ghost()
-                .compact()
-                .w(px(24.))
-                .h(px(24.))
-                .on_click(cx.listener(|this, _, _, _| this.state.cycle_selection(1))),
-        )
-        .when_some(app.state.selected_change.clone(), |d, c| {
-            d.child(dynamic_btn(
-                "diff-follow",
-                tr("Follow history"),
-                format!("follow_history:{}", c.path),
-                cx,
-            ))
-            .child(dynamic_btn(
-                "diff-blame",
-                tr("Blame"),
-                format!("blame:{}", c.path),
-                cx,
-            ))
+        .when(!compact, |d| {
+            d.child(
+                Button::new("diff-prev")
+                    .icon(icon(IconName::ChevronDown, 13.))
+                    .ghost()
+                    .compact()
+                    .w(px(24.))
+                    .h(px(24.))
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|this, _, _, _| this.state.cycle_selection(-1))),
+            )
+            .child(
+                Button::new("diff-next")
+                    .icon(icon(IconName::ChevronDown, 13.))
+                    .ghost()
+                    .compact()
+                    .w(px(24.))
+                    .h(px(24.))
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|this, _, _, _| this.state.cycle_selection(1))),
+            )
+            .when_some(app.state.selected_change.clone(), |d, c| {
+                d.child(dynamic_btn(
+                    "diff-follow",
+                    tr("Follow history"),
+                    format!("follow_history:{}", c.path),
+                    cx,
+                ))
+                .child(dynamic_btn(
+                    "diff-blame",
+                    tr("Blame"),
+                    format!("blame:{}", c.path),
+                    cx,
+                ))
+            })
         })
-        .child(action_btn("diff-stage", "Stage", "stage", cx))
-        .child(action_btn("diff-unstage", "Unstage", "unstage", cx));
+        .child(action_btn("diff-stage", "Stage", "stage", cx).flex_shrink_0())
+        .child(action_btn("diff-unstage", "Unstage", "unstage", cx).flex_shrink_0());
 
     div()
         .flex()
@@ -1524,6 +1563,7 @@ fn render_commit_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
                 .w_full()
                 .min_w_0()
                 .min_h_0()
+                .overflow_hidden()
                 .child(right_header)
                 .child(render_diff(app, cx, p)),
         )
