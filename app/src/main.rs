@@ -18,7 +18,7 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::gpui::{
-    px, size, App, Bounds, Context, Entity, FocusHandle, Hsla, IntoElement, Render, Rgba,
+    px, size, App, Bounds, Context, Entity, FocusHandle, Hsla, IntoElement, Render, Rgba, ScrollHandle,
     SharedString, Window, WindowBounds, WindowOptions,
 };
 use gpui_kit::prelude::*;
@@ -32,6 +32,9 @@ pub(crate) struct GitLoomApp {
     commit_input_version_seen: u64,
     pub(crate) prompt_input: Entity<InputState>,
     prompt_version_seen: u64,
+    pub(crate) clone_dir_input: Entity<InputState>,
+    /// Scroll handle for the diff pane; also drives the minimap viewport frame.
+    pub(crate) diff_scroll: ScrollHandle,
     pub(crate) root_focus: FocusHandle,
     prompt_was_open: bool,
     pub(crate) inline_version_seen: Option<(String, usize)>,
@@ -223,6 +226,8 @@ impl Render for GitLoomApp {
             self.state.input = initial.clone();
             self.prompt_input
                 .update(cx, |input, cx| input.set_value(initial, window, cx));
+            self.clone_dir_input
+                .update(cx, |input, cx| input.set_value(self.state.clone_dir.clone(), window, cx));
             if self.state.prompt.is_some() {
                 window.focus(&self.prompt_input.focus_handle(cx), cx);
             }
@@ -329,6 +334,7 @@ fn main() {
                 |window, cx| {
                     let commit_input = cx.new(|cx| TextareaState::new(window, cx));
                     let prompt_input = cx.new(|cx| InputState::new(window, cx));
+                    let clone_dir_input = cx.new(|cx| InputState::new(window, cx));
                     let root_focus = cx.focus_handle();
                     let app = cx.new(|cx| {
                         let state = GitLoomState::new(cx, dirty);
@@ -345,6 +351,8 @@ fn main() {
                         commit_input_version_seen: 0,
                         prompt_input: prompt_input.clone(),
                         prompt_version_seen: 0,
+                        clone_dir_input: clone_dir_input.clone(),
+                        diff_scroll: ScrollHandle::new(),
                         root_focus: root_focus.clone(),
                         prompt_was_open: false,
                         inline_version_seen: None,
@@ -398,6 +406,26 @@ fn main() {
                                         } else {
                                             this.state.submit_prompt();
                                         }
+                                        cx.notify();
+                                    });
+                                }
+                                _ => {}
+                            }
+                        }
+                    })
+                    .detach();
+                    let weak = app.downgrade();
+                    let clone_dir_ref = clone_dir_input.clone();
+                    cx.subscribe(&clone_dir_input, move |_, ev: &InputEvent, cx| {
+                        if let Some(app) = weak.upgrade() {
+                            match ev {
+                                InputEvent::Change => {
+                                    let value = clone_dir_ref.read(cx).value().to_string();
+                                    app.update(cx, |this, _| this.state.clone_dir = value);
+                                }
+                                InputEvent::PressEnter { .. } => {
+                                    app.update(cx, |this, cx| {
+                                        this.state.submit_prompt();
                                         cx.notify();
                                     });
                                 }

@@ -575,15 +575,26 @@ fn appearance_background_card(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Pa
             .border_color(p.border_soft)
             .text_xs()
             .text_color(p.fg)
-            .on_click(cx.listener(|this, _, _, _| {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
-                    .pick_file()
-                {
-                    this.state.settings.custom_theme.background_image =
-                        Some(path.display().to_string());
-                    this.state.pending_save = true;
-                }
+            .on_click(cx.listener(|_, _, window, cx| {
+                // Run the blocking native picker on the background executor:
+                // inside the click handler its nested message loop would let
+                // GPUI input timers re-borrow the entity and panic.
+                let task = cx.background_spawn(async move {
+                    rfd::FileDialog::new()
+                        .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                        .pick_file()
+                });
+                cx.spawn_in(window, async move |this, cx| {
+                    if let Some(path) = task.await {
+                        let _ = this.update_in(cx, |app, _window, cx| {
+                            app.state.settings.custom_theme.background_image =
+                                Some(path.display().to_string());
+                            app.state.pending_save = true;
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
             }))
             .into_any_element(),
     ];

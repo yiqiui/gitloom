@@ -51,25 +51,36 @@ may warn about an unknown publisher. See
 
 ## Features
 
-- **Changes and commits** — stage/unstage one file or everything, discard, unified or side-by-side diff with syntax highlighting and large-diff protection; select a diff line to see inline blame (author, time and commit summary); commit or amend, commit and push, sign-off, GPG signing, changelists; a conflict review surface compares local, incoming and base versions and can accept one side, keep both, or edit and apply the merged result.
+- **Changes and commits** — stage/unstage one file or everything, discard, unified or side-by-side diff with syntax highlighting, large-diff protection and a code minimap along the right edge; select a diff line to see inline blame (author, time and commit summary); commit or amend, commit and push, sign-off, GPG signing, changelists; a conflict review surface compares local, incoming and base versions and can accept one side, keep both, or edit and apply the merged result.
 - **History and refs** — commit log with filtering, a colored commit graph with merge connectors, and an All branches / HEAD scope toggle; right-click a selected commit to copy its hash or subject, reword, drop, cherry-pick, revert, reset, check out, create a branch or tag there, or open interactive rebase; create, check out, merge, rebase onto, delete and favorite branches; tags; stashes (apply/pop/drop); worktrees; remotes; submodules; and a Pull Requests workbench (list, detail and comments, create PR, checkout branch, open in browser via local `gh` / `glab` CLI). A magic-wand button next to the commit message generates a Conventional Commits subject from the staged diff offline, or from an OpenAI-compatible endpoint configured in Settings → Commit.
 - **Rewrite and trace** — cherry-pick, revert, reword and drop commits; an interactive rebase plan (pick / reword / squash / fixup / drop / edit); line-by-line blame; and a file history that follows renames.
 - **Synchronization** — fetch, pull, push, sync and Update Project, with a merge/rebase update policy and Continue / Skip / Abort controls during in-progress merges and rebases.
-- **Workbench** — Find Action, editable keymap, command output console, completion inputs, pre/post-commit hooks and custom actions written as `name = command`.
+- **Workbench** — Find Action, editable keymap, command output console, completion inputs, pre/post-commit hooks and custom actions written as `name = command`; IntelliJ-style Open Repository and Clone Repository dialogs with recent repositories, a native folder picker and a live clone-destination preview.
 - **Updates and device information** — Settings → Updates offers GitHub Releases or a GitHub mirror feed, optional startup checks, a manual check, recent release notes and a link to the release page. About shows the current repository, version, operating system, computer name, architecture and memory.
 - **Appearance** — 12 built-in light and dark palettes plus six editable color roles, background image with transparency, an installed font family and 14 sizes from 10 to 28 px for the interface and diff viewer, system-locale language detection and ten selectable UI languages. The app icon uses a deep slate-blue rounded tile with a blue main line and a coral-orange branch arc forming a clean two-line Git junction; the navigation rail uses restrained monochrome line icons in the spirit of IDEA, Zed and macOS, reserving color for selection and semantic states, while changed/commit file lists carry 11 colored file-type glyphs. Only output produced by `git` itself follows Git's locale.
 
 ## Screenshots
 
-![Continuous colored commit graph with the All branches and HEAD scope toggle](docs/screenshots/v0.3.2/commit-graph.png)
+<table>
+  <tr>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/commit-graph.png"><img src="docs/screenshots/thumbs/commit-graph.png" alt="Colored commit graph with the All branches and HEAD scope toggle"></a><br><sub>Colored commit graph · All branches / HEAD scope</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/commit-diff-minimap.png"><img src="docs/screenshots/thumbs/commit-diff-minimap.png" alt="Commit details with side-by-side diff and the code minimap"></a><br><sub>Commit details, side-by-side diff and the code minimap</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/open-repository.png"><img src="docs/screenshots/thumbs/open-repository.png" alt="Open Repository dialog with a directory field, folder picker and recent repositories"></a><br><sub>Open Repository · recent repositories and folder picker</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/clone-repository.png"><img src="docs/screenshots/thumbs/clone-repository.png" alt="Clone Repository dialog with URL, parent directory and destination preview"></a><br><sub>Clone Repository · URL, parent directory and destination preview</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.0/commit-diff-inline-blame.png"><img src="docs/screenshots/thumbs/commit-diff-inline-blame.png" alt="Commit details, diff and inline blame"></a><br><sub>Commit details, diff and inline blame</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.0/file-icons.png"><img src="docs/screenshots/thumbs/file-icons.png" alt="Changed files with colored file type icons"></a><br><sub>Changed files with colored file-type icons</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/commit-actions.png"><img src="docs/screenshots/thumbs/commit-actions.png" alt="Commit context menu and shortcuts"></a><br><sub>Commit context menu and shortcuts</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/pull-requests.png"><img src="docs/screenshots/thumbs/pull-requests.png" alt="Pull Request workbench: list, create, detail and comments"></a><br><sub>Pull Request workbench: list, create, detail and comments</sub></td>
+  </tr>
+</table>
 
-![Commit details, diff and inline blame](docs/screenshots/v0.3.0/commit-diff-inline-blame.png)
-
-![Changed files with colored file type icons](docs/screenshots/v0.3.0/file-icons.png)
-
-![Commit context menu and shortcuts](docs/screenshots/v0.3.2/commit-actions.png)
-
-![Pull Request workbench: list, create, detail and comments](docs/screenshots/v0.3.2/pull-requests.png)
+Click a thumbnail to open the full-size screenshot.
 
 ## Run
 

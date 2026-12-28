@@ -5,7 +5,9 @@
 //! every Git operation still goes through `state.action` / `GitLoomState`.
 
 use std::collections::HashMap;
+use std::cell::Cell as StdCell;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use gitloom_core::diff::{side_by_side, FileDiff, Hunk, LineKind, SideLine};
@@ -17,8 +19,9 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::component::theme::Theme;
 use gpui_kit::component::Icon;
 use gpui_kit::gpui::{MouseButton,MouseDownEvent,
-    div, hsla, img, px, relative, AnyElement, Context, FontWeight, HighlightStyle, Hsla, Image,
-    ImageFormat, ImageSource, IntoElement, KeyDownEvent, ObjectFit, SharedString, StyledText,
+    canvas, div, fill, hsla, img, point, px, relative, size, AnyElement, Bounds, Context, FontWeight,
+    HighlightStyle, Hsla, Image, PaintQuad, BorderStyle, ScrollHandle,
+    ImageFormat, ImageSource, IntoElement, KeyDownEvent, ObjectFit, SharedString, StyledText, Div,
     Window,
 };
 use gpui_kit::prelude::*;
@@ -64,11 +67,11 @@ pub(crate) fn palette(t: &Theme) -> Palette {
     let accent = t.colors.primary;
     let dark = bg.l < 0.5;
 
-    let add_fg = if dark { hsla(146., 0.48, 0.72, 1.) } else { hsla(146., 0.55, 0.33, 1.) };
-    let del_fg = if dark { hsla(2., 0.78, 0.77, 1.) } else { hsla(2., 0.68, 0.42, 1.) };
-    let warning = if dark { hsla(38., 0.88, 0.66, 1.) } else { hsla(32., 0.82, 0.40, 1.) };
+    let add_fg = if dark { hsla(146. / 360., 0.48, 0.72, 1.) } else { hsla(146. / 360., 0.55, 0.33, 1.) };
+    let del_fg = if dark { hsla(2. / 360., 0.78, 0.77, 1.) } else { hsla(2. / 360., 0.68, 0.42, 1.) };
+    let warning = if dark { hsla(38. / 360., 0.88, 0.66, 1.) } else { hsla(32. / 360., 0.82, 0.40, 1.) };
     let ok = add_fg;
-    let danger = if dark { hsla(2., 0.78, 0.70, 1.) } else { hsla(2., 0.68, 0.44, 1.) };
+    let danger = if dark { hsla(2. / 360., 0.78, 0.70, 1.) } else { hsla(2. / 360., 0.68, 0.44, 1.) };
 
     Palette {
         bg,
@@ -275,6 +278,7 @@ pub(crate) fn render_shell(
     let p = palette(Theme::global(cx));
     let header = render_header(app, cx, &p);
     let viewport_width: f32 = window.viewport_size().width.into();
+    let viewport_height: f32 = window.viewport_size().height.into();
     let body = if app.state.repo.is_some() {
         div()
             .flex()
@@ -334,7 +338,7 @@ pub(crate) fn render_shell(
         .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, window.viewport_size())))
         .when(app.state.change_menu.is_some(), |d| d.child(crate::review_ui::render_change_menu(app, cx, &p)))
         .when(app.state.branch_menu.is_some(), |d| d.child(crate::review_ui::render_branch_menu(app, cx, &p)))
-        .when(app.state.menu.is_some(), |d| d.child(render_menu(app, cx, &p)));
+        .when(app.state.menu.is_some(), |d| d.child(render_menu(app, cx, &p, viewport_height)));
     root.capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.handle_keyboard(event, window, cx))).into_any_element()
 }
 
@@ -682,7 +686,7 @@ fn render_status(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
     .into_any_element()
 }
 
-fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette) -> AnyElement {
+fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, viewport_height: f32) -> AnyElement {
     let kind = app.state.menu.clone().unwrap_or_default();
     let in_progress = app.state.status.in_progress.is_some();
     let items: Vec<(String, &'static str)> = match kind.as_str() {
@@ -787,6 +791,10 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette) -> A
         }
     }
     div()
+        .id("app-menu-list")
+        .occlude()
+        .overflow_y_scroll()
+        .max_h(px((viewport_height - 44.).max(120.)))
         .absolute()
         .top(px(32.))
         .left(if kind == "git" { px(82.) } else if kind == "view" { px(123.) } else { px(165.) })
@@ -808,68 +816,15 @@ fn commit_hard(key: &str) -> bool { key.starts_with("history_reset_hard:") }
 fn commit_mixed(key: &str) -> bool { key.starts_with("history_reset_mixed:") }
 fn render_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let overlay = div().absolute().inset_0().flex().items_center().justify_center().bg(Hsla { a: 0.56, ..p.bg });
-    if let Some((title, _, _)) = &app.state.prompt {
-        overlay
-            .child(
-                div()
-                    .w(px(500.))
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.raised)
-                    .shadow_lg()
-                    .p_5()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title.clone()))
-                            .child(
-                                Button::new("prompt-x")
-                                    .icon(icon(IconName::X, 14.))
-                                    .ghost()
-                                    .compact()
-                                    .w(px(26.))
-                                    .h(px(26.))
-                                    .on_click(cx.listener(|this, _, _, _| this.state.prompt = None)),
-                            ),
-                    )
-                    .child(
-                        gpui_kit::component::input::Input::new(&app.prompt_input)
-                            .bordered(true)
-                            .into_any_element(),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                Button::new("prompt-cancel")
-                                    .label(tr("Cancel"))
-                                    .ghost()
-                                    .h(px(28.))
-                                    .px_3()
-                                    .text_xs()
-                                    .on_click(cx.listener(|this, _, _, _| this.state.prompt = None)),
-                            )
-                            .child(
-                                Button::new("prompt-ok")
-                                    .label(tr("OK"))
-                                    .primary()
-                                    .h(px(28.))
-                                    .px_4()
-                                    .text_xs()
-                                    .on_click(cx.listener(|this, _, _, _| this.state.submit_prompt())),
-                            ),
-                    ),
-            )
-            .into_any_element()
-    } else if let Some((title, body, key)) = &app.state.confirm {
+    if let Some((title, _, what)) = &app.state.prompt {
+        let (title, what) = (title.clone(), what.clone());
+        return match what.as_str() {
+            "open_repo" => render_open_repo_dialog(app, cx, p, overlay, title),
+            "clone_url" => render_clone_dialog(app, cx, p, overlay, title),
+            _ => render_simple_prompt(app, cx, p, overlay, title),
+        };
+    }
+    if let Some((title, body, key)) = &app.state.confirm {
         let reset = app.state.reset_preview();
         let stale = key.starts_with("history_") && !app.state.history_still_available(key);
         let mut rows = div().flex().flex_col().gap_2();
@@ -949,6 +904,312 @@ fn render_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
 // ---------------------------------------------------------------------------
 // Welcome / empty workspace
 // ---------------------------------------------------------------------------
+
+fn dialog_header(title: String, cx: &Context<GitLoomApp>) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(
+            Button::new("prompt-x")
+                .icon(icon(IconName::X, 14.))
+                .ghost()
+                .compact()
+                .w(px(26.))
+                .h(px(26.))
+                .on_click(cx.listener(|this, _, _, _| this.state.prompt = None)),
+        )
+        .into_any_element()
+}
+
+fn dialog_footer(cx: &Context<GitLoomApp>, ok_label: String) -> AnyElement {
+    div()
+        .flex()
+        .justify_end()
+        .gap_2()
+        .child(
+            Button::new("prompt-cancel")
+                .label(tr("Cancel"))
+                .ghost()
+                .h(px(28.))
+                .px_3()
+                .text_xs()
+                .on_click(cx.listener(|this, _, _, _| this.state.prompt = None)),
+        )
+        .child(
+            Button::new("prompt-ok")
+                .label(ok_label)
+                .primary()
+                .h(px(28.))
+                .px_4()
+                .text_xs()
+                .on_click(cx.listener(|this, _, _, _| this.state.submit_prompt())),
+        )
+        .into_any_element()
+}
+
+fn render_simple_prompt(
+    app: &GitLoomApp,
+    cx: &Context<GitLoomApp>,
+    p: &Palette,
+    overlay: Div,
+    title: String,
+) -> AnyElement {
+    overlay
+        .child(
+            div()
+                .w(px(500.))
+                .rounded_lg()
+                .border_1()
+                .border_color(p.border)
+                .bg(p.raised)
+                .shadow_lg()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(dialog_header(title, cx))
+                .child(
+                    gpui_kit::component::input::Input::new(&app.prompt_input)
+                        .bordered(true)
+                        .into_any_element(),
+                )
+                .child(dialog_footer(cx, tr("OK"))),
+        )
+        .into_any_element()
+}
+
+/// Open the native folder picker off the UI thread.
+///
+/// `rfd`'s blocking dialogs run a nested Win32 message loop; calling them
+/// directly from a GPUI click handler lets input timers re-borrow the entity
+/// while it is still mutably borrowed and panics. Running the picker on the
+/// background executor and applying the result with `update_in` keeps the UI
+/// loop free.
+fn pick_folder(
+    cx: &mut Context<GitLoomApp>,
+    window: &Window,
+    on_pick: impl FnOnce(&mut GitLoomApp, std::path::PathBuf, &mut Window, &mut Context<GitLoomApp>) + 'static,
+) {
+    let task = cx.background_spawn(async move { rfd::FileDialog::new().pick_folder() });
+    cx.spawn_in(window, async move |this, cx| {
+        if let Some(path) = task.await {
+            let _ = this.update_in(cx, |app, window, cx| on_pick(app, path, window, cx));
+        }
+    })
+    .detach();
+}
+
+/// IDEA-style "Open Repository" dialog: directory input, native folder picker
+/// and a clickable list of recently opened repositories.
+fn render_open_repo_dialog(
+    app: &GitLoomApp,
+    cx: &Context<GitLoomApp>,
+    p: &Palette,
+    overlay: Div,
+    title: String,
+) -> AnyElement {
+    let mut recent: Vec<AnyElement> = Vec::new();
+    for path in app.state.settings.open_repos.iter().take(6) {
+        let path_for_click = path.clone();
+        recent.push(
+            Button::new(format!("open-recent-{path}"))
+                .ghost()
+                .w_full()
+                .h(px(34.))
+                .justify_start()
+                .px_2()
+                .text_xs()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.state.input = path_for_click.clone();
+                    this.prompt_input
+                        .update(cx, |input, cx| input.set_value(path_for_click.clone(), window, cx));
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .child(icon(IconName::FolderOpen, 14.).flex_shrink_0().text_color(p.muted))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.fg)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(path.clone()),
+                        ),
+                )
+                .into_any_element(),
+        );
+    }
+    let recent_panel: AnyElement = if recent.is_empty() {
+        div()
+            .text_size(px(11.))
+            .text_color(p.muted)
+            .child(tr("No recent repositories. Open a folder to get started."))
+            .into_any_element()
+    } else {
+        div().flex().flex_col().gap_1().children(recent).into_any_element()
+    };
+    overlay
+        .child(
+            div()
+                .w(px(560.))
+                .rounded_lg()
+                .border_1()
+                .border_color(p.border)
+                .bg(p.raised)
+                .shadow_lg()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(dialog_header(title, cx))
+                .child(div().text_size(px(11.)).text_color(p.muted).child(tr("Directory:")))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                gpui_kit::component::input::Input::new(&app.prompt_input)
+                                    .bordered(true)
+                                    .h(px(32.)),
+                            ),
+                        )
+                        .child(
+                            Button::new("open-repo-browse")
+                                .label(tr("Browse..."))
+                                .ghost()
+                                .h(px(32.))
+                                .px_3()
+                                .text_xs()
+                                .flex_shrink_0()
+                                .on_click(cx.listener(|_this, _, window, cx| {
+                                    pick_folder(cx, window, |this, path, window, cx| {
+                                        let value = path.display().to_string();
+                                        this.state.input = value.clone();
+                                        this.prompt_input
+                                            .update(cx, |input, cx| input.set_value(value, window, cx));
+                                        cx.notify();
+                                    });
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .border_t_1()
+                        .border_color(p.border_soft)
+                        .pt_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(div().text_size(px(11.)).text_color(p.muted).child(tr("Recent Repositories")))
+                        .child(recent_panel),
+                )
+                .child(dialog_footer(cx, tr("Open"))),
+        )
+        .into_any_element()
+}
+
+/// IDEA-style "Get from VCS" dialog: Git URL, parent directory with a native
+/// folder picker and a live preview of the clone destination.
+fn render_clone_dialog(
+    app: &GitLoomApp,
+    cx: &Context<GitLoomApp>,
+    p: &Palette,
+    overlay: Div,
+    title: String,
+) -> AnyElement {
+    let repo_name = app
+        .state
+        .input
+        .trim()
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .map(|n| n.trim_end_matches(".git"))
+        .filter(|n| !n.is_empty())
+        .unwrap_or("");
+    let destination = if app.state.clone_dir.trim().is_empty() {
+        repo_name.to_string()
+    } else {
+        std::path::Path::new(app.state.clone_dir.trim())
+            .join(repo_name)
+            .display()
+            .to_string()
+    };
+    overlay
+        .child(
+            div()
+                .w(px(560.))
+                .rounded_lg()
+                .border_1()
+                .border_color(p.border)
+                .bg(p.raised)
+                .shadow_lg()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(dialog_header(title, cx))
+                .child(div().text_size(px(11.)).text_color(p.muted).child(tr("Git Repository URL")))
+                .child(
+                    gpui_kit::component::input::Input::new(&app.prompt_input)
+                        .bordered(true)
+                        .h(px(32.)),
+                )
+                .child(div().text_size(px(11.)).text_color(p.muted).child(tr("Parent directory:")))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                gpui_kit::component::input::Input::new(&app.clone_dir_input)
+                                    .bordered(true)
+                                    .h(px(32.)),
+                            ),
+                        )
+                        .child(
+                            Button::new("clone-dir-browse")
+                                .label(tr("Browse..."))
+                                .ghost()
+                                .h(px(32.))
+                                .px_3()
+                                .text_xs()
+                                .flex_shrink_0()
+                                .on_click(cx.listener(|_this, _, window, cx| {
+                                    pick_folder(cx, window, |this, path, window, cx| {
+                                        let value = path.display().to_string();
+                                        this.state.clone_dir = value.clone();
+                                        this.clone_dir_input
+                                            .update(cx, |input, cx| input.set_value(value, window, cx));
+                                        cx.notify();
+                                    });
+                                })),
+                        ),
+                )
+                .when(!repo_name.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(format!("{} {}", tr("Clone destination:"), destination)),
+                    )
+                })
+                .child(dialog_footer(cx, tr("Clone"))),
+        )
+        .into_any_element()
+}
 
 fn render_welcome(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let mut recent: Vec<AnyElement> = Vec::new();
@@ -2416,12 +2677,15 @@ fn render_diff(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
     } else {
         render_unified(app, diff, lang, p, &mono, app.state.settings.syntax_highlight, cx)
     };
+    let scroll_handle = app.diff_scroll.clone();
     let mut scroll = div()
         .id("diff-scroll")
         .flex_1()
         .w_full()
         .min_h_0()
         .min_w_0()
+        .track_scroll(&scroll_handle)
+        .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
         .overflow_y_scroll();
     // Side-by-side must keep both columns visible at once, so long lines are
     // clipped at their column edge. Unified diffs scroll horizontally instead.
@@ -2430,7 +2694,172 @@ fn render_diff(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
     } else {
         scroll.overflow_x_scroll()
     };
-    scroll.child(content).into_any_element()
+    let minimap = diff_minimap(app, diff, side_by_side, &scroll_handle, p);
+    div()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .w_full()
+        .min_h_0()
+        .min_w_0()
+        .overflow_hidden()
+        .child(scroll.child(content))
+        .child(minimap)
+        .into_any_element()
+}
+
+/// IDEA-style code minimap for the diff pane. It paints a compact silhouette
+/// of the diff (green for additions, red for deletions) scaled to the pane
+/// height, plus a frame marking the visible viewport. Clicking scrolls to that
+/// part of the diff.
+fn diff_minimap(
+    app: &GitLoomApp,
+    diff: &FileDiff,
+    side_by_side: bool,
+    scroll: &ScrollHandle,
+    p: &Palette,
+) -> AnyElement {
+    // (kind: 0 context, 1 addition, 2 deletion, 3 hunk divider, line length)
+    let mut rows: Vec<(u8, usize)> = Vec::new();
+    let cached = &app.state.diff_side_rows;
+    let use_side = side_by_side && cached.len() == diff.hunks.len();
+    for (hi, h) in diff.hunks.iter().enumerate() {
+        rows.push((3, 0));
+        if use_side {
+            for row in &cached[hi] {
+                let (kind, len) = match (&row.left, &row.right) {
+                    (_, Some(r)) if r.kind == LineKind::Add => (1, r.text.chars().count()),
+                    (Some(l), _) if l.kind == LineKind::Delete => (2, l.text.chars().count()),
+                    (_, Some(r)) => (0, r.text.chars().count()),
+                    (Some(l), None) => (0, l.text.chars().count()),
+                    (None, None) => (0, 0),
+                };
+                rows.push((kind, len));
+            }
+            continue;
+        }
+        for line in &h.lines {
+            let kind = match line.kind {
+                LineKind::Add => 1,
+                LineKind::Delete => 2,
+                LineKind::Context => 0,
+            };
+            rows.push((kind, line.text.chars().count()));
+        }
+    }
+    if rows.is_empty() {
+        return div().into_any_element();
+    }
+    let n = rows.len();
+    let max_len = rows
+        .iter()
+        .filter(|(k, _)| *k != 3)
+        .map(|(_, l)| *l)
+        .max()
+        .unwrap_or(1)
+        .max(1) as f32;
+    let colors = [
+        p.muted.opacity(0.55),
+        p.add_fg.opacity(0.9),
+        p.del_fg.opacity(0.9),
+        p.accent.opacity(0.4),
+    ];
+    let frame_fill = p.fg.opacity(0.06);
+    let frame_border = p.accent.opacity(0.45);
+    // Top and height of the strip in window coordinates, captured at prepaint
+    // so a click can be mapped back to a scroll position.
+    let geometry: Rc<StdCell<(f32, f32)>> = Rc::new(StdCell::new((0.0, 0.0)));
+    let geometry_paint = geometry.clone();
+    let geometry_click = geometry.clone();
+    let handle_paint = scroll.clone();
+    let handle_click = scroll.clone();
+    div()
+        .w(px(72.))
+        .h_full()
+        .flex_shrink_0()
+        .border_l_1()
+        .border_color(p.border_soft)
+        .bg(p.panel)
+        .on_mouse_down(MouseButton::Left, move |event, window, _| {
+            let (top, height) = geometry_click.get();
+            if height <= 0.0 {
+                return;
+            }
+            let frac = ((f32::from(event.position.y) - top) / height).clamp(0.0, 1.0);
+            let viewport = f32::from(handle_click.bounds().size.height);
+            let max = f32::from(handle_click.max_offset().y);
+            let content = max + viewport;
+            if content <= 0.0 {
+                return;
+            }
+            let target = (frac * content - viewport * 0.5).clamp(0.0, max);
+            handle_click.set_offset(point(px(0.), px(-target)));
+            // A raw mouse listener gets `&mut App`, not the view context, so
+            // refresh the window instead of notifying a view entity.
+            window.refresh();
+        })
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    geometry_paint.set((
+                        f32::from(bounds.origin.y),
+                        f32::from(bounds.size.height),
+                    ));
+                },
+                move |bounds, _, window, _| {
+                    let h = f32::from(bounds.size.height);
+                    let w = f32::from(bounds.size.width);
+                    if h <= 0.0 || w <= 0.0 {
+                        return;
+                    }
+                    let pad = 6.0;
+                    let usable = (w - pad * 2.0).max(1.0);
+                    // Fit the whole diff into the strip so the viewport frame
+                    // always lines up with the rows that are on screen.
+                    let row_h = (h / n as f32).clamp(0.6, 3.0);
+                    let bar_h = (row_h * 0.62).clamp(0.4, 2.2);
+                    for (i, (kind, len)) in rows.iter().enumerate() {
+                        let y = f32::from(bounds.origin.y) + i as f32 * row_h;
+                        if y >= f32::from(bounds.bottom()) {
+                            break;
+                        }
+                        let bw = if *kind == 3 {
+                            usable
+                        } else {
+                            (*len as f32 / max_len).clamp(0.06, 1.0) * usable
+                        };
+                        let rect = Bounds::new(
+                            point(bounds.origin.x + px(pad), px(y)),
+                            size(px(bw), px(bar_h)),
+                        );
+                        window.paint_quad(fill(rect, colors[*kind as usize]));
+                    }
+                    // Frame the visible viewport so scrolling shows where we are.
+                    let viewport = f32::from(handle_paint.bounds().size.height);
+                    let max = f32::from(handle_paint.max_offset().y);
+                    let content = max + viewport;
+                    if viewport > 0.0 && content > 0.0 && max > 0.5 {
+                        let offset = f32::from(handle_paint.offset().y);
+                        let frame_top = f32::from(bounds.origin.y) + (-offset / content) * h;
+                        let frame_h = (viewport / content * h).max(6.0);
+                        let frame = Bounds::new(
+                            point(bounds.origin.x + px(1.), px(frame_top)),
+                            size(px((w - 2.0).max(1.0)), px(frame_h)),
+                        );
+                        window.paint_quad(PaintQuad {
+                            bounds: frame,
+                            corner_radii: (2.).into(),
+                            background: frame_fill.into(),
+                            border_widths: (1.).into(),
+                            border_color: frame_border.into(),
+                            border_style: BorderStyle::Solid,
+                        });
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
 }
 
 fn hunk_header(h: &Hunk, p: &Palette, mono: &SharedString) -> AnyElement {
@@ -2807,10 +3236,10 @@ const KEYWORDS: &[&str] = &[
 
 fn syntax_highlights(text: &str, lang: &str, p: &Palette) -> Vec<(Range<usize>, HighlightStyle)> {
     let mut out: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
-    let key_color = if p.dark { hsla(270., 0.58, 0.78, 1.) } else { hsla(270., 0.58, 0.42, 1.) };
-    let type_color = if p.dark { hsla(190., 0.55, 0.72, 1.) } else { hsla(190., 0.62, 0.33, 1.) };
-    let str_color = if p.dark { hsla(92., 0.42, 0.70, 1.) } else { hsla(92., 0.50, 0.32, 1.) };
-    let num_color = if p.dark { hsla(28., 0.78, 0.70, 1.) } else { hsla(28., 0.78, 0.40, 1.) };
+    let key_color = if p.dark { hsla(270. / 360., 0.58, 0.78, 1.) } else { hsla(270. / 360., 0.58, 0.42, 1.) };
+    let type_color = if p.dark { hsla(190. / 360., 0.55, 0.72, 1.) } else { hsla(190. / 360., 0.62, 0.33, 1.) };
+    let str_color = if p.dark { hsla(92. / 360., 0.42, 0.70, 1.) } else { hsla(92. / 360., 0.50, 0.32, 1.) };
+    let num_color = if p.dark { hsla(28. / 360., 0.78, 0.70, 1.) } else { hsla(28. / 360., 0.78, 0.40, 1.) };
     let comment_color = p.faint;
 
     // Keywords and type names.

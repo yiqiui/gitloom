@@ -240,6 +240,8 @@ pub struct GitLoomState {
     pub conflicts: Vec<String>,
     pub conflict_text: String,
     pub input: String,
+    /// Parent directory entered in the Clone Repository dialog.
+    pub clone_dir: String,
     /// Action whose shortcut is being recorded in the keymap prompt.
     pub keymap_action: Option<String>,
     /// Settings sub-page: appearance, git, languages, keymap, hooks, about
@@ -366,6 +368,7 @@ impl GitLoomState {
             conflicts: Vec::new(),
             conflict_text: String::new(),
             input: String::new(),
+            clone_dir: String::new(),
             keymap_action: None,
             settings_tab: "appearance".to_string(),
             pending_save: false,
@@ -1767,7 +1770,10 @@ impl GitLoomState {
                 "worktree_add" => (tr("New Worktree"), String::new()),
                 "checkout_rev" => (tr("Checkout Revision"), String::new()),
                 "new_changelist" => (tr("New Changelist"), String::new()),
-                "open_repo" => (tr("Open Repository"), String::new()),
+                "open_repo" => (
+                    tr("Open Repository"),
+                    self.settings.open_repos.first().cloned().unwrap_or_default(),
+                ),
                 "custom_action" => (tr("Custom Action — name = command"), String::new()),
                 w if w.starts_with("custom_action_edit:") => {
                     let name = w.trim_start_matches("custom_action_edit:");
@@ -1803,7 +1809,14 @@ impl GitLoomState {
                 "changelist_move" => (tr("Move to Changelist"), String::new()),
                 "log_filter" => (tr("Search"), String::new()),
                 "find_action" => (tr("Find Action"), String::new()),
-                "clone_url" => (tr("Clone Repository"), String::new()),
+                "clone_url" => {
+                    self.clone_dir = self.settings.default_clone_dir.clone().unwrap_or_else(|| {
+                        std::env::current_dir()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default()
+                    });
+                    (tr("Clone Repository"), String::new())
+                }
                 "clone_dir" => (tr("Local directory"), String::new()),
                 "create_repo" => (tr("Create Repository"), String::new()),
                 "rename_branch" => (tr("Rename Branch"), String::new()),
@@ -2644,8 +2657,12 @@ impl GitLoomState {
                 self.edit_commit_message(&hash, &value);
             }
             "clone_url" => {
-                let parent = self.settings.default_clone_dir.clone().map(PathBuf::from)
-                    .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+                let parent = if self.clone_dir.trim().is_empty() {
+                    self.settings.default_clone_dir.clone().map(PathBuf::from)
+                        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+                } else {
+                    PathBuf::from(self.clone_dir.trim())
+                };
                 self.clone_url(value, parent);
             }
             "clone_dir" => {
@@ -2682,6 +2699,8 @@ impl GitLoomState {
                     ("commit_generate_message", "Generate with AI"),
                     ("commit_apply_template", "Template"),
                     ("menu:git", "Git Menu"),
+                    ("prompt:clone_url", "Clone repository…"),
+                    ("prompt:open_repo", "Open repository…"),
                 ];
                 if let Some((key, _)) = actions.iter().find(|(_, label)| {
                     // Accept both the English action name and its localized
