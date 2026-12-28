@@ -19,7 +19,7 @@
 
 ---
 
-![GitLoom 演示：彩色提交图、光标处右键菜单、AI 生成提交信息与查找操作](docs/screenshots/demo.gif)
+![GitLoom 演示：提交图、代码缩略图导航、打开与克隆仓库对话框、AI 生成提交信息](docs/screenshots/demo.gif)
 
 ## 简介
 

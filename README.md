@@ -19,7 +19,7 @@
 
 ---
 
-![GitLoom demo — colored commit graph, cursor context menu, AI commit message and Find Action](docs/screenshots/demo.gif)
+![GitLoom demo — commit graph, code minimap navigation, Open and Clone Repository dialogs, and AI commit message](docs/screenshots/demo.gif)
 
 ## What it is
 
