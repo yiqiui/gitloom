@@ -22,9 +22,9 @@
 
 ## 4. 文档与版本
 
-- `Cargo.toml` 升 `0.4.0`；`CHANGELOG.md` 增加 Unreleased 段落；新增双语 `docs/releases/v0.4.0.md`（草稿，未打 tag/发布）。
-- `README.md` 同步图标与截图说明（`docs/screenshots/v0.4.0/`）。
-- 视觉验证截图见 `docs/screenshots/v0.4.0/`。
+- `Cargo.toml` 升 `0.3.2`；`CHANGELOG.md` 增加 Unreleased 段落；新增双语 `docs/releases/v0.3.2.md`。
+- `README.md` 同步图标与截图说明（`docs/screenshots/v0.3.2/`）。
+- 视觉验证截图见 `docs/screenshots/v0.3.2/`。
 
 ## 状态
 

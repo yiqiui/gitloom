@@ -31,7 +31,7 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 
 ### 下载
 
-最新版本 **0.4.0**，下载与发布记录：[GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest)。
+最新版本 **0.3.2**，下载与发布记录：[GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest)。
 
 | 平台 | 架构 | 发布包 |
 | --- | --- | --- |
@@ -47,8 +47,7 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 使用安装程序：它为当前用户安装，可自选任意有写入权限的目录，无需管理员权限，并可创建开始
 菜单与可选桌面快捷方式。macOS / Linux 解压后执行 `chmod +x gitloom && ./gitloom`。发布包
 未做代码签名或公证，系统可能提示来源未知。已发布版本的更新说明见
-[docs/releases/v0.3.1.md](docs/releases/v0.3.1.md)（中英文）；0.4.0 的变更记录见
-[docs/releases/v0.4.0.md](docs/releases/v0.4.0.md)（待发布草稿）。
+[docs/releases/v0.3.2.md](docs/releases/v0.3.2.md)（中英文）。
 
 ### 功能
 
@@ -62,15 +61,15 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 
 ### 界面截图
 
-![连续彩色提交图：所有分支与 HEAD 切换](docs/screenshots/v0.4.0/commit-graph.png)
+![连续彩色提交图：所有分支与 HEAD 切换](docs/screenshots/v0.3.2/commit-graph.png)
 
 ![提交详情、diff 与行内 Blame](docs/screenshots/v0.3.0/commit-diff-inline-blame.png)
 
 ![变更文件与彩色文件类型图标](docs/screenshots/v0.3.0/file-icons.png)
 
-![提交右键菜单与快捷键](docs/screenshots/v0.4.0/commit-actions.png)
+![提交右键菜单与快捷键](docs/screenshots/v0.3.2/commit-actions.png)
 
-![Pull Request 工作台：列表、新建、详情与评论](docs/screenshots/v0.4.0/pull-requests.png)
+![Pull Request 工作台：列表、新建、详情与评论](docs/screenshots/v0.3.2/pull-requests.png)
 
 ### 运行
 
@@ -170,7 +169,7 @@ The interface is built with Rust, GPUI 0.3 and gpui-kit 1.1. All Git work lives 
 
 ### Download
 
-Latest release: **0.4.0** — [GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest).
+Latest release: **0.3.2** — [GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest).
 
 | Platform | Architecture | Package |
 | --- | --- | --- |
@@ -188,8 +187,7 @@ writable folder, needs no administrator rights and can add Start menu and option
 shortcuts. On macOS and Linux extract the archive, then run
 `chmod +x gitloom && ./gitloom`. Release binaries are not code-signed or notarized, so the OS
 may warn about an unknown publisher. See
-[docs/releases/v0.3.1.md](docs/releases/v0.3.1.md) for the published bilingual release notes, and
-[docs/releases/v0.4.0.md](docs/releases/v0.4.0.md) for the draft 0.4.0 notes.
+[docs/releases/v0.3.2.md](docs/releases/v0.3.2.md) for the bilingual release notes.
 
 ### Features
 
@@ -203,15 +201,15 @@ may warn about an unknown publisher. See
 
 ### Screenshots
 
-![Continuous colored commit graph with the All branches and HEAD scope toggle](docs/screenshots/v0.4.0/commit-graph.png)
+![Continuous colored commit graph with the All branches and HEAD scope toggle](docs/screenshots/v0.3.2/commit-graph.png)
 
 ![Commit details, diff and inline blame](docs/screenshots/v0.3.0/commit-diff-inline-blame.png)
 
 ![Changed files with colored file type icons](docs/screenshots/v0.3.0/file-icons.png)
 
-![Commit context menu and shortcuts](docs/screenshots/v0.4.0/commit-actions.png)
+![Commit context menu and shortcuts](docs/screenshots/v0.3.2/commit-actions.png)
 
-![Pull Request workbench: list, create, detail and comments](docs/screenshots/v0.4.0/pull-requests.png)
+![Pull Request workbench: list, create, detail and comments](docs/screenshots/v0.3.2/pull-requests.png)
 
 ### Run
 

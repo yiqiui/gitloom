@@ -4,7 +4,7 @@ All notable changes to GitLoom are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versioning rules in
 [VERSIONING.md](VERSIONING.md).
 
-## [0.4.0] - 2026-12-27
+## [0.3.2] - 2026-12-28
 
 ### Added
 - **Clean two-line Git emblem**: the app, window, installer and About icon now

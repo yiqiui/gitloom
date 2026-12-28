@@ -4,7 +4,7 @@
 ; Uninstalling never touches user settings in %USERPROFILE%\.gitloom.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.4.0"
+  #define MyAppVersion "0.3.2"
 #endif
 #ifndef MyAppOutDir
   #define MyAppOutDir SourcePath + "..\..\dist"
