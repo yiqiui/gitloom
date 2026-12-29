@@ -58,7 +58,7 @@
 - 两个提交直接对比：历史列表 Ctrl-click 第二个提交后显示 Compare selected 按钮；按历史顺序生成 older → newer；提交右键菜单新增 Compare with HEAD。
 - 对比视图：文件列表、状态徽章、复用现有 diff（DiffSpec::Revisions），含加载/空列表/错误状态，Change revisions… 与 Close comparison 可返回提交详情。
 - 自动获取（auto-fetch）：设置 → Git 增加开关与 1/5/10/30/60 分钟间隔；每 15 秒检查到期，经既有执行器执行全量 fetch，只更新远端分支，不 pull / merge / push；错误显示在设置页并记入 console。
-- 修复：uto_fetch 事件作为控制事件处理并按 epoch 判定是否刷新，避免刷新/切换仓库后 busy 卡死；历史上新不再关闭正在进行的对比；两个被选中的提交都高亮；长 hash 在对比标题截为 10 位以显示 A → B。
+- 修复：auto_fetch 事件作为控制事件处理并按 epoch 判定是否刷新，避免刷新/切换仓库后 busy 卡死；历史上新不再关闭正在进行的对比；两个被选中的提交都高亮；长 hash 在对比标题截为 10 位以显示 A → B。
 
 验证（Windows 调试版，仓库 .tmp/compare-demo）：
 
