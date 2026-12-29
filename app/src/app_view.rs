@@ -2635,6 +2635,65 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
 
 fn render_blame_page(app: &GitLoomApp, _cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let mono = Theme::global(_cx).mono_font_family.clone();
+    let rev_label = app
+        .state
+        .blame_rev
+        .clone()
+        .unwrap_or_else(|| tr("Working tree"));
+    let ignore_label = match &app.state.blame_ignore_revs {
+        Some(file) => trf("Ignored revisions: {}", &[("{}", file.as_str())]),
+        None => tr("Ignore revisions file…"),
+    };
+    let controls = div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap_1()
+        .mt_1()
+        .child(action_btn(
+            "blame-ignore-ws",
+            format!(
+                "{} {}",
+                if app.state.blame_ignore_ws { "✓" } else { "○" },
+                tr("Ignore whitespace")
+            ),
+            "toggle:blame_ignore_ws",
+            _cx,
+        ))
+        .child(action_btn(
+            "blame-ignore-revs",
+            ignore_label,
+            "prompt:blame_ignore_revs",
+            _cx,
+        ))
+        .when(app.state.blame_ignore_revs.is_some(), |d| {
+            d.child(action_btn(
+                "blame-ignore-revs-clear",
+                tr("Clear"),
+                "blame_clear_ignore_revs",
+                _cx,
+            ))
+        })
+        .child(action_btn(
+            "blame-revision",
+            trf("Revision: {}", &[("{}", rev_label.as_str())]),
+            "prompt:blame_rev",
+            _cx,
+        ))
+        .when(app.state.blame_rev.is_some(), |d| {
+            d.child(action_btn(
+                "blame-worktree",
+                tr("Working tree"),
+                "blame_worktree",
+                _cx,
+            ))
+        })
+        .child(action_btn(
+            "blame-previous",
+            tr("Previous revision"),
+            "blame_prev",
+            _cx,
+        ));
     let header = div()
         .flex()
         .flex_col()
@@ -2672,7 +2731,8 @@ fn render_blame_page(app: &GitLoomApp, _cx: &Context<GitLoomApp>, p: &Palette) -
                 .text_size(px(11.))
                 .text_color(p.muted)
                 .child(tr("Each line is attributed to the last commit that changed it.")),
-        );
+        )
+        .child(controls);
     if app.state.blame.is_empty() {
         return div()
             .flex()

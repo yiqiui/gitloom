@@ -302,7 +302,7 @@ fn blame_and_history_follow_renames() {
     fs::write(dir.join("src/a.txt"), "one\ntwo\nTHREE\n").unwrap();
     must(&dir, &["add", "."]);
     commit(&dir, "third line", 1_700_000_100);
-    let blame = svc.blame(&r, "src/a.txt", None).unwrap();
+    let blame = svc.blame(&r, "src/a.txt", None, &Default::default()).unwrap();
     assert_eq!(blame.len(), 3);
     assert_eq!((blame[2].content.as_str(), blame[2].summary.as_str()), ("THREE", "third line"));
     assert_eq!(blame[0].summary, "first");
@@ -314,6 +314,55 @@ fn blame_and_history_follow_renames() {
     let hist = svc.history(&r, "src/renamed.txt").unwrap();
     assert_eq!(hist.len(), 3);
     assert_eq!(hist[0].change.as_ref().unwrap().old_path.as_deref(), Some("src/a.txt"));
+}
+
+#[test]
+fn blame_options_ignore_whitespace_and_listed_revisions() {
+    let dir = temp_repo("blame-opts");
+    let (svc, r) = (GitCliService::new("git"), open(&dir));
+    fs::write(dir.join("src/a.txt"), "one\n  two  \nthree\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "whitespace only", 1_700_000_500);
+    let whitespace_hash =
+        String::from_utf8(git(&dir, &["rev-parse", "HEAD"]).stdout).unwrap();
+
+    let plain = svc
+        .blame(&r, "src/a.txt", None, &Default::default())
+        .unwrap();
+    assert_eq!(plain[1].summary, "whitespace only");
+
+    let ignoring_ws = svc
+        .blame(
+            &r,
+            "src/a.txt",
+            None,
+            &gitloom_core::service::BlameOptions {
+                ignore_whitespace: true,
+                ignore_revs_file: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(ignoring_ws[1].summary, "first");
+
+    fs::write(dir.join(".git-blame-ignore-revs"), whitespace_hash).unwrap();
+    let ignoring_rev = svc
+        .blame(
+            &r,
+            "src/a.txt",
+            None,
+            &gitloom_core::service::BlameOptions {
+                ignore_whitespace: false,
+                ignore_revs_file: Some(".git-blame-ignore-revs".into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(ignoring_rev[1].summary, "first");
+
+    // Blaming an earlier revision shows the content that existed then.
+    let previous = svc
+        .blame(&r, "src/a.txt", Some("HEAD^"), &Default::default())
+        .unwrap();
+    assert_eq!(previous[1].content, "two");
 }
 
 #[test]

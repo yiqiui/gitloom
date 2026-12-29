@@ -202,6 +202,39 @@ pub struct ReflogEntry {
     pub time: i64,
 }
 
+/// Options for `git blame`, shared by the Blame view and its "previous
+/// revision" action.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlameOptions {
+    /// `-w`: ignore whitespace changes when attributing lines.
+    pub ignore_whitespace: bool,
+    /// `--ignore-revs-file <file>`: revisions listed in this file are skipped.
+    pub ignore_revs_file: Option<String>,
+}
+
+/// The exact `git blame` invocation for a path, revision and option set.
+pub fn blame_args(path: &str, rev: Option<&str>, options: &BlameOptions) -> Vec<String> {
+    let mut a = args!["blame", "--porcelain"];
+    if options.ignore_whitespace {
+        a.push("-w".into());
+    }
+    if let Some(file) = options
+        .ignore_revs_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+    {
+        a.push("--ignore-revs-file".into());
+        a.push(file.to_string());
+    }
+    if let Some(r) = rev {
+        a.push(r.to_string());
+    }
+    a.push("--".into());
+    a.push(path.to_string());
+    a
+}
+
 impl ReflogEntry {
     pub fn short(&self) -> &str {
         self.hash.get(..9).unwrap_or(&self.hash)
@@ -310,7 +343,13 @@ pub trait RepoService: Send + Sync {
     fn patch_preview(&self, repo: &Repo, file: &std::path::Path) -> Result<String>;
     fn difftool(&self, repo: &Repo, spec: &DiffSpec) -> Result<CommandOutput>;
     fn show_file_at(&self, repo: &Repo, rev: &str, path: &str) -> Result<String>;
-    fn blame(&self, repo: &Repo, path: &str, rev: Option<&str>) -> Result<Vec<BlameLine>>;
+    fn blame(
+        &self,
+        repo: &Repo,
+        path: &str,
+        rev: Option<&str>,
+        options: &BlameOptions,
+    ) -> Result<Vec<BlameLine>>;
     fn history(&self, repo: &Repo, path: &str) -> Result<Vec<HistoryEntry>>;
     fn rev_parse(&self, repo: &Repo, rev: &str) -> Result<String>;
     fn three_way(&self, repo: &Repo, path: &str) -> Result<ThreeWay>;
@@ -1849,14 +1888,14 @@ impl RepoService for GitCliService {
         self.out(&repo.root, &args!["show", &format!("{rev}:{path}")])
     }
 
-    fn blame(&self, repo: &Repo, path: &str, rev: Option<&str>) -> Result<Vec<BlameLine>> {
-        let mut a = args!["blame", "--porcelain"];
-        if let Some(r) = rev {
-            a.push(r.to_string());
-        }
-        a.push("--".into());
-        a.push(path.to_string());
-        parser::parse_blame(&self.out(&repo.root, &a)?)
+    fn blame(
+        &self,
+        repo: &Repo,
+        path: &str,
+        rev: Option<&str>,
+        options: &BlameOptions,
+    ) -> Result<Vec<BlameLine>> {
+        parser::parse_blame(&self.out(&repo.root, &blame_args(path, rev, options))?)
     }
 
     fn history(&self, repo: &Repo, path: &str) -> Result<Vec<HistoryEntry>> {
@@ -2651,6 +2690,27 @@ mod tests {
         assert_eq!(a[dash + 1], "src/main.rs");
         // Paths come after the revision arguments.
         assert!(a[..dash].contains(&"--branches".to_string()));
+    }
+
+    #[test]
+    fn builds_blame_args_with_options() {
+        let a = blame_args("src/a.txt", None, &BlameOptions::default());
+        assert_eq!(a[..2], ["blame", "--porcelain"]);
+        assert_eq!(a[a.len() - 2..], ["--", "src/a.txt"]);
+        assert!(!a.contains(&"-w".to_string()));
+        let options = BlameOptions {
+            ignore_whitespace: true,
+            ignore_revs_file: Some(" .git-blame-ignore-revs ".into()),
+        };
+        let a = blame_args("src/a.txt", Some("HEAD^"), &options);
+        assert!(a.contains(&"-w".into()));
+        let f = a
+            .iter()
+            .position(|x| x == "--ignore-revs-file")
+            .expect("ignore revs flag");
+        assert_eq!(a[f + 1], ".git-blame-ignore-revs");
+        let dash = a.iter().position(|x| x == "--").unwrap();
+        assert_eq!(a[dash - 1], "HEAD^");
     }
 
     #[test]

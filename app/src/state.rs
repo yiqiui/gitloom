@@ -17,8 +17,8 @@ use gitloom_core::model::{
     ResetImpact,
 };
 use gitloom_core::service::{
-    ChangeAction, CommitOptions, GitCliService, LogQuery, MergeOptions, Progress, RebaseAction,
-    RebaseStep, RepoService, Submodule, ThreeWay, EMPTY_TREE,
+    BlameOptions, ChangeAction, CommitOptions, GitCliService, LogQuery, MergeOptions, Progress,
+    RebaseAction, RebaseStep, RepoService, Submodule, ThreeWay, EMPTY_TREE,
 };
 use gitloom_core::settings::{Settings, UpdatePolicy};
 use gitloom_core::commit_menu::{commit_commands, default_shortcut};
@@ -248,6 +248,11 @@ pub struct GitLoomState {
     pub diff_reload: Option<(String, bool)>,
     pub blame: Vec<BlameLine>,
     pub blame_path: Option<String>,
+    /// Options and revision of the Blame view (session-scoped).
+    pub blame_ignore_ws: bool,
+    pub blame_ignore_revs: Option<String>,
+    /// Revision shown by the Blame view; `None` blames the working tree.
+    pub blame_rev: Option<String>,
     /// When set, the log query follows this path instead of the repository log.
     pub follow_path: Option<String>,
     /// Editable interactive-rebase plan, oldest commit first.
@@ -405,6 +410,9 @@ impl GitLoomState {
             diff_reload: None,
             blame: Vec::new(),
             blame_path: None,
+            blame_ignore_ws: false,
+            blame_ignore_revs: None,
+            blame_rev: None,
             follow_path: None,
             rebase_plan: Vec::new(),
             commit_message: String::new(),
@@ -675,7 +683,31 @@ impl GitLoomState {
         let path = target.path;
         let revision = target.revision;
         self.spawn(format!("diff_blame:{ticket}"), move |s, r| {
-            s.blame(r, &path, revision.as_deref())
+            s.blame(r, &path, revision.as_deref(), &BlameOptions::default())
+        });
+    }
+
+    /// Current blame options for the Blame view.
+    fn blame_options(&self) -> BlameOptions {
+        BlameOptions {
+            ignore_whitespace: self.blame_ignore_ws,
+            ignore_revs_file: self.blame_ignore_revs.clone(),
+        }
+    }
+
+    /// Re-read the Blame view with the current path, revision and options.
+    /// Opening a new path bumps the ticket so a late answer cannot overwrite it.
+    fn request_blame(&mut self) {
+        let Some(path) = self.blame_path.clone() else {
+            return;
+        };
+        self.blame_seq = self.blame_seq.wrapping_add(1);
+        let ticket = self.blame_seq;
+        self.blame.clear();
+        let rev = self.blame_rev.clone();
+        let options = self.blame_options();
+        self.spawn(format!("blame:{ticket}"), move |s, r| {
+            s.blame(r, &path, rev.as_deref(), &options)
         });
     }
 
@@ -1247,14 +1279,32 @@ impl GitLoomState {
                         }
                     }
                 }
-                key if key.starts_with("blame:") => {
+                key if key.starts_with("blame:") || key.starts_with("blame_prev:") => {
                     let ticket = key
                         .rsplit_once(':')
                         .and_then(|(_, n)| n.parse::<u64>().ok());
                     if ticket != Some(self.blame_seq) {
                         continue;
                     }
-                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<BlameLine>>>() {
+                    if key.starts_with("blame_prev:") {
+                        if let Ok(v) =
+                            ev.value.downcast::<gitloom_core::Result<(Vec<BlameLine>, String)>>()
+                        {
+                            match *v {
+                                Ok((lines, rev)) => {
+                                    self.blame = lines;
+                                    self.blame_rev = Some(rev);
+                                    self.error = None;
+                                }
+                                Err(e) => {
+                                    self.blame.clear();
+                                    self.error = Some(e.to_string());
+                                }
+                            }
+                        }
+                    } else if let Ok(v) =
+                        ev.value.downcast::<gitloom_core::Result<Vec<BlameLine>>>()
+                    {
                         match *v {
                             Ok(lines) => {
                                 self.blame = lines;
@@ -2365,12 +2415,38 @@ impl GitLoomState {
         }
         if let Some(path) = key.strip_prefix("blame:") {
             let path = path.to_string();
+            self.blame_path = Some(path.clone());
+            // "Annotate" from a diff always starts from the working tree; the
+            // revision picker in the Blame view is opt-in.
+            self.blame_rev = None;
+            self.active_tab = Tab::Blame;
+            self.request_blame();
+            return;
+        }
+        if key == "blame_prev" {
+            let Some(path) = self.blame_path.clone() else {
+                return;
+            };
+            let rev = self.blame_rev.clone().unwrap_or_else(|| "HEAD".to_string());
             self.blame_seq = self.blame_seq.wrapping_add(1);
             let ticket = self.blame_seq;
             self.blame.clear();
-            self.blame_path = Some(path.clone());
-            self.active_tab = Tab::Blame;
-            self.spawn(format!("blame:{ticket}"), move |s, r| s.blame(r, &path, None));
+            let options = self.blame_options();
+            self.spawn(format!("blame_prev:{ticket}"), move |s, r| {
+                let parent = s.rev_parse(r, &format!("{rev}^"))?;
+                let lines = s.blame(r, &path, Some(&parent), &options)?;
+                Ok::<_, gitloom_core::Error>((lines, parent))
+            });
+            return;
+        }
+        if key == "blame_worktree" {
+            self.blame_rev = None;
+            self.request_blame();
+            return;
+        }
+        if key == "blame_clear_ignore_revs" {
+            self.blame_ignore_revs = None;
+            self.request_blame();
             return;
         }
         if let Some(path) = key.strip_prefix("follow_history:") {
@@ -2457,6 +2533,14 @@ impl GitLoomState {
                     self.compare_draft_from.clone(),
                 ),
                 "compare_to" => (tr("Compare revisions — head"), "HEAD".to_string()),
+                "blame_rev" => (
+                    tr("Blame revision"),
+                    self.blame_rev.clone().unwrap_or_else(|| "HEAD".to_string()),
+                ),
+                "blame_ignore_revs" => (
+                    tr("Ignore Revisions File"),
+                    self.blame_ignore_revs.clone().unwrap_or_default(),
+                ),
                 "clone_url" => {
                     self.clone_dir = self.settings.default_clone_dir.clone().unwrap_or_else(|| {
                         std::env::current_dir()
@@ -2793,6 +2877,10 @@ impl GitLoomState {
                         self.seed_diff_blame_line();
                     }
                 }
+                "blame_ignore_ws" => {
+                    self.blame_ignore_ws = !self.blame_ignore_ws;
+                    self.request_blame();
+                }
                 "sign_commits" => {
                     self.settings.sign_commits = !self.settings.sign_commits;
                     self.save_settings();
@@ -3117,6 +3205,19 @@ impl GitLoomState {
     pub fn submit_prompt(&mut self) {
         let Some((_, _, what)) = self.prompt.clone() else { return };
         let value = self.input.trim().to_string();
+        if what == "blame_ignore_revs" {
+            self.prompt.take();
+            self.blame_ignore_revs = (!value.is_empty()).then_some(value.clone());
+            self.request_blame();
+            return;
+        }
+        if what == "blame_rev" {
+            self.prompt.take();
+            self.blame_rev = (!value.is_empty() && !value.eq_ignore_ascii_case("worktree"))
+                .then_some(value.clone());
+            self.request_blame();
+            return;
+        }
         let optional = matches!(
             what.as_str(),
             "hook_pre" | "hook_post" | "git_path" | "proxy" | "ssh_key"

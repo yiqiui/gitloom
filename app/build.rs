@@ -10,4 +10,9 @@ fn main() {
     res.set("ProductName", "GitLoom");
     res.set("LegalCopyright", "Apache-2.0");
     let _ = res.compile();
+
+    // GPUI keeps surprisingly large render frames on the stack in debug builds.
+    // The Windows linker reserves 1 MiB for the main thread, and the commit page
+    // overflowed it; match the 8 MiB that macOS and Linux give the main thread.
+    println!("cargo:rustc-link-arg=/STACK:8388608");
 }
