@@ -264,6 +264,13 @@ impl Default for Settings {
 
 impl Settings {
     pub fn dir() -> PathBuf {
+        // `GITLOOM_CONFIG_DIR` lets portable installs (and the UI tests) keep settings
+        // next to the repository instead of in the user profile.
+        if let Some(dir) = std::env::var_os("GITLOOM_CONFIG_DIR") {
+            if !dir.is_empty() {
+                return PathBuf::from(dir);
+            }
+        }
         dirs::home_dir()
             .map(|h| h.join(".gitloom"))
             .unwrap_or_else(|| PathBuf::from(".gitloom"))
@@ -534,5 +541,14 @@ mod keymap_tests {
         custom.insert("my_action".into(), "F2".into());
         backfill_default_keymap(&mut custom);
         assert_eq!(custom.get("history_reword"), None);
+    }
+
+    #[test]
+    fn default_settings_serialize_and_round_trip_in_toml() {
+        let text =
+            toml::to_string_pretty(&Settings::default()).expect("Settings must serialize to TOML");
+        let back: Settings = toml::from_str(&text).expect("serialized settings must parse back");
+        assert_eq!(back.diff_whitespace, 0);
+        assert_eq!(back.diff_context, 3);
     }
 }

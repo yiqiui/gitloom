@@ -857,6 +857,81 @@ fn appearance_editor_card(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palett
             p,
         ),
     ];
+    let ws = app.state.settings.diff_whitespace;
+    let mut ws_choices: Vec<AnyElement> = Vec::new();
+    for (value, label) in [
+        (0u8, "Do not ignore whitespace"),
+        (1, "Ignore whitespace at line ends"),
+        (2, "Ignore all whitespace"),
+    ] {
+        let active = ws == value;
+        let action = format!("diff_ws:{value}");
+        ws_choices.push(
+            Button::new(format!("diff-ws-{value}"))
+                .label(tr(label))
+                .ghost()
+                .h(px(24.))
+                .px_2()
+                .rounded_md()
+                .text_xs()
+                .when(active, |b| b.bg(p.selection).text_color(p.accent))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.action(&action);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    }
+    children.push(row(
+        "Ignore whitespace",
+        "Hide changes that only touch whitespace",
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(2.))
+            .rounded_md()
+            .bg(p.field)
+            .p(px(2.))
+            .children(ws_choices)
+            .into_any_element(),
+        p,
+    ));
+    let ctx_lines = app.state.settings.diff_context;
+    let mut ctx_choices: Vec<AnyElement> = Vec::new();
+    for value in [2u8, 3, 5, 8] {
+        let active = ctx_lines == value;
+        let action = format!("diff_ctx:{value}");
+        ctx_choices.push(
+            Button::new(format!("diff-ctx-{value}"))
+                .label(value.to_string())
+                .ghost()
+                .h(px(24.))
+                .px_3()
+                .rounded_md()
+                .text_xs()
+                .when(active, |b| b.bg(p.selection).text_color(p.accent))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.action(&action);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    }
+    children.push(row(
+        "Context lines",
+        "Unchanged lines shown around each change",
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .rounded_md()
+            .bg(p.field)
+            .p(px(2.))
+            .children(ctx_choices)
+            .into_any_element(),
+        p,
+    ));
     let family_label: SharedString = if app.state.settings.font_family.trim().is_empty() {
         tr("System default").into()
     } else {

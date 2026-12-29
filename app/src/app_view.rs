@@ -10,7 +10,9 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
-use gitloom_core::diff::{side_by_side, FileDiff, Hunk, LineKind, SideLine, SideRow};
+use gitloom_core::diff::{
+    line_highlights, side_by_side, FileDiff, Hunk, LineKind, SideLine, SideRow,
+};
 use gitloom_core::i18n::{tr, trf};
 use gitloom_core::model::{format_date_time, format_log_date, ChangeEntry, InProgress, MergeSegment};
 use gpui_kit::assets::IconName;
@@ -3096,7 +3098,16 @@ fn diff_minimap_preview(
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .child(code_text(&line.text, lang, p, mono, syntax, line.kind != 0)),
+                        .child(code_text(
+                            &line.text,
+                            lang,
+                            p,
+                            mono,
+                            syntax,
+                            line.kind != 0,
+                            &[],
+                            None,
+                        )),
                 )
                 .into_any_element(),
         );
@@ -3249,7 +3260,8 @@ fn render_unified(
     let actions = app.state.diff_actions_available();
     for (hi, h) in diff.hunks.iter().enumerate() {
         rows.push(hunk_header(app, diff, hi, h, p, mono, cx));
-        for l in &h.lines {
+        let marks = line_highlights(h);
+        for (li, l) in h.lines.iter().enumerate() {
             let (bg, sign, sign_color) = match l.kind {
                 LineKind::Add => (p.add_bg, "+", p.add_fg),
                 LineKind::Delete => (p.del_bg, "-", p.del_fg),
@@ -3271,7 +3283,17 @@ fn render_unified(
             let new_no = l.new_no;
             let num = l.old_no.map(|n| n.to_string()).unwrap_or_default();
             let num2 = l.new_no.map(|n| n.to_string()).unwrap_or_default();
-            let code = code_text(&l.text, lang, p, mono, syntax, l.kind != LineKind::Context);
+            let word = marks.get(li).map(Vec::as_slice).unwrap_or(&[]);
+            let code = code_text(
+                &l.text,
+                lang,
+                p,
+                mono,
+                syntax,
+                l.kind != LineKind::Context,
+                word,
+                word_bg(l.kind, p),
+            );
             let row = div()
                 .id(format!("diff-line-{row_id}"))
                 .flex()
@@ -3538,7 +3560,7 @@ fn side_cell(
         LineKind::Delete => p.del_fg,
         LineKind::Context => p.faint,
     };
-    let code = code_text(&line.text, lang, p, mono, syntax, line.kind != LineKind::Context);
+    let code = code_text(&line.text, lang, p, mono, syntax, line.kind != LineKind::Context, &line.hl, word_bg(line.kind, p));
     let cell = div()
         .flex()
         .items_start()
@@ -3586,9 +3608,19 @@ fn code_text(
     mono: &SharedString,
     syntax: bool,
     changed: bool,
+    word: &[(usize, usize)],
+    word_bg: Option<Hsla>,
 ) -> AnyElement {
     let base = if changed { p.fg } else { p.fg };
-    if !syntax || text.is_empty() || lang == "plain" {
+    let mut highlights = if syntax && !text.is_empty() && lang != "plain" {
+        syntax_highlights(text, lang, p)
+    } else {
+        Vec::new()
+    };
+    if let Some(bg) = word_bg {
+        highlights = with_word_marks(text, highlights, word, bg);
+    }
+    if highlights.is_empty() {
         return div()
             .font_family(mono.clone())
             .text_size(px(12.))
@@ -3596,7 +3628,6 @@ fn code_text(
             .child(text.to_string())
             .into_any_element();
     }
-    let highlights = syntax_highlights(text, lang, p);
     let styled = StyledText::new(text.to_string()).with_highlights(highlights.into_iter());
     div()
         .font_family(mono.clone())
@@ -3604,6 +3635,68 @@ fn code_text(
         .text_color(base)
         .child(styled)
         .into_any_element()
+}
+
+/// Background tint for the bytes that changed inside a replaced line.
+fn word_bg(kind: LineKind, p: &Palette) -> Option<Hsla> {
+    match kind {
+        LineKind::Add => Some(mix(p.add_bg, p.add_fg, 0.30)),
+        LineKind::Delete => Some(mix(p.del_bg, p.del_fg, 0.30)),
+        LineKind::Context => None,
+    }
+}
+
+/// StyledText requires sorted, non-overlapping runs. Split the syntax colour
+/// runs at the word-diff boundaries and add the change tint to the slices that
+/// are covered by `word` so the two styles can be rendered together.
+fn with_word_marks(
+    text: &str,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    word: &[(usize, usize)],
+    bg: Hsla,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    if word.is_empty() {
+        return highlights;
+    }
+    let mut cuts: Vec<usize> = vec![0, text.len()];
+    for (range, _) in &highlights {
+        cuts.push(range.start.min(text.len()));
+        cuts.push(range.end.min(text.len()));
+    }
+    for &(start, end) in word {
+        cuts.push(start.min(text.len()));
+        cuts.push(end.min(text.len()));
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = Vec::new();
+    for pair in cuts.windows(2) {
+        let (start, end) = (pair[0], pair[1]);
+        if start >= end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+            continue;
+        }
+        let base = highlights
+            .iter()
+            .find(|(range, _)| range.start <= start && end <= range.end)
+            .map(|(_, style)| style.clone());
+        let marked = word.iter().any(|&(s, e)| s <= start && end <= e);
+        match (base, marked) {
+            (None, false) => {}
+            (Some(mut style), true) => {
+                style.background_color = Some(bg);
+                out.push((start..end, style));
+            }
+            (Some(style), false) => out.push((start..end, style)),
+            (None, true) => out.push((
+                start..end,
+                HighlightStyle {
+                    background_color: Some(bg),
+                    ..Default::default()
+                },
+            )),
+        }
+    }
+    out
 }
 
 fn language_for(path: &str) -> &'static str {

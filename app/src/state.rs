@@ -164,6 +164,9 @@ pub struct GitLoomState {
     pub commit_files: Vec<gitloom_core::model::FileChange>,
     pub diff: Option<FileDiff>,
     pub selected_commit_file: Option<String>,
+    /// The spec of the diff currently on screen, so changing diff options
+    /// (whitespace, context lines) can rebuild exactly that comparison.
+    pub last_diff_spec: Option<DiffSpec>,
     /// True only while a diff request is actually in flight. A selected commit
     /// without a selected file has no request and must not look like loading.
     pub diff_loading: bool,
@@ -321,6 +324,7 @@ impl GitLoomState {
             diff_blame: Vec::new(),
             diff_blame_line: None,
             diff_blame_target: None,
+            last_diff_spec: None,
             minimap_hover: None,
             diff_sel: HashSet::new(),
             diff_reload: None,
@@ -715,8 +719,11 @@ impl GitLoomState {
         // hunk the remaining unstaged diff stays in front, after unstaging the
         // remaining staged diff does. The other side is the fallback.
         self.diff_reload = Some((path, matches!(action, ChangeAction::Unstage)));
+        let (ws, ctx) = (self.settings.diff_whitespace, self.settings.diff_context);
         self.spawn("hunk_action", move |s, r| {
-            let req = DiffRequest::new(spec.clone());
+            let mut req = DiffRequest::new(spec.clone());
+            req.ws = ws;
+            req.ctx = ctx;
             let mut out = None;
             for (hi, flags) in &jobs {
                 out = Some(s.apply_hunk_change(r, &req, *hi, flags.as_deref(), action)?);
@@ -1698,7 +1705,9 @@ impl GitLoomState {
         self.diff_loading = true;
         self.diff_side_rows.clear();
         self.diff_empty = false;
-        self.spawn("diff", move |s, r| s.file_diff(r, &DiffRequest::new(spec)));
+        self.last_diff_spec = Some(spec.clone());
+        let req = self.diff_request(spec);
+        self.spawn("diff", move |s, r| s.file_diff(r, &req));
         self.set_diff_blame_target(target);
     }
 
@@ -1752,8 +1761,33 @@ impl GitLoomState {
             }
         };
         let target = blame_target(&spec);
-        self.spawn("diff", move |s, r| s.file_diff(r, &DiffRequest::new(spec)));
+        self.last_diff_spec = Some(spec.clone());
+        let req = self.diff_request(spec);
+        self.spawn("diff", move |s, r| s.file_diff(r, &req));
         self.set_diff_blame_target(target);
+    }
+
+    /// A diff request carrying the viewer options chosen in Settings.
+    fn diff_request(&self, spec: DiffSpec) -> DiffRequest {
+        let mut req = DiffRequest::new(spec);
+        req.ws = self.settings.diff_whitespace;
+        req.ctx = self.settings.diff_context;
+        req
+    }
+
+    /// Rebuild the visible diff after an option that changes git's output
+    /// (whitespace handling, context lines) was switched in Settings.
+    fn reload_diff_with_settings(&mut self) {
+        let Some(spec) = self.last_diff_spec.clone() else {
+            return;
+        };
+        if self.diff.is_none() && !self.diff_loading {
+            return;
+        }
+        let req = self.diff_request(spec);
+        self.diff_loading = true;
+        self.diff_sel.clear();
+        self.spawn("diff", move |s, r| s.file_diff(r, &req));
     }
 
     /// Every commit path (plain, commit-and-push, changelist) uses the same options.
@@ -2445,6 +2479,28 @@ impl GitLoomState {
                     self.save_settings();
                 }
                 _ => {}
+            }
+            return;
+        }
+        if let Some(ws) = key.strip_prefix("diff_ws:") {
+            if let Ok(v) = ws.parse::<u8>() {
+                let v = v.min(2);
+                if self.settings.diff_whitespace != v {
+                    self.settings.diff_whitespace = v;
+                    self.save_settings();
+                    self.reload_diff_with_settings();
+                }
+            }
+            return;
+        }
+        if let Some(ctx) = key.strip_prefix("diff_ctx:") {
+            if let Ok(v) = ctx.parse::<u8>() {
+                let v = v.min(30);
+                if self.settings.diff_context != v {
+                    self.settings.diff_context = v;
+                    self.save_settings();
+                    self.reload_diff_with_settings();
+                }
             }
             return;
         }

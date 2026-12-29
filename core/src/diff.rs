@@ -212,6 +212,7 @@ pub fn side_by_side(hunks: &[Hunk]) -> Vec<SideRow> {
     let mut rows = Vec::new();
     for hunk in hunks {
         let lines = &hunk.lines;
+        let hl = line_highlights(hunk);
         let mut i = 0;
         while i < lines.len() {
             let line = &lines[i];
@@ -231,9 +232,8 @@ pub fn side_by_side(hunks: &[Hunk]) -> Vec<SideRow> {
                         let (mut left, mut right) = (None, None);
                         match (dels.get(k), adds.get(k)) {
                             (Some(x), Some(y)) => {
-                                let (hx, hy) = inline_changes(&x.text, &y.text);
-                                left = Some(SideLine { kind: LineKind::Delete, text: x.text.clone(), no: x.old_no, hl: hx });
-                                right = Some(SideLine { kind: LineKind::Add, text: y.text.clone(), no: y.new_no, hl: hy });
+                                left = Some(SideLine { kind: LineKind::Delete, text: x.text.clone(), no: x.old_no, hl: hl[i + k].clone() });
+                                right = Some(SideLine { kind: LineKind::Add, text: y.text.clone(), no: y.new_no, hl: hl[i + d + k].clone() });
                             }
                             (Some(x), None) => left = Some(SideLine { kind: LineKind::Delete, text: x.text.clone(), no: x.old_no, hl: Vec::new() }),
                             (None, Some(y)) => right = Some(SideLine { kind: LineKind::Add, text: y.text.clone(), no: y.new_no, hl: Vec::new() }),
@@ -247,6 +247,37 @@ pub fn side_by_side(hunks: &[Hunk]) -> Vec<SideRow> {
         }
     }
     rows
+}
+
+/// Byte ranges changed inside the paired delete/add lines of a hunk, in the
+/// same order and with the same indices as `hunk.lines`. Lines without a
+/// counterpart (pure additions, pure deletions, context) stay empty. Unified
+/// rendering uses this to paint word-level marks without changing the layout.
+pub fn line_highlights(hunk: &Hunk) -> Vec<Vec<(usize, usize)>> {
+    let lines = &hunk.lines;
+    let mut out = vec![Vec::new(); lines.len()];
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].kind == LineKind::Context {
+            i += 1;
+            continue;
+        }
+        let d = lines[i..]
+            .iter()
+            .take_while(|l| l.kind == LineKind::Delete)
+            .count();
+        let a = lines[i + d..]
+            .iter()
+            .take_while(|l| l.kind == LineKind::Add)
+            .count();
+        for k in 0..d.min(a) {
+            let (hx, hy) = inline_changes(&lines[i + k].text, &lines[i + d + k].text);
+            out[i + k] = hx;
+            out[i + d + k] = hy;
+        }
+        i += d + a;
+    }
+    out
 }
 
 /// Returns the byte ranges that differ between `a` and `b` (character level LCS).
@@ -451,6 +482,21 @@ mod tests {
         assert!(a.is_empty() && b.is_empty());
         let (a, _) = inline_changes("中文abc", "中文x");
         assert_eq!(a, vec![(6, 9)]);
+    }
+
+    #[test]
+    fn line_highlights_align_with_unified_lines() {
+        let raw = "@@ -1,4 +1,5 @@\n a\n-let x = 1;\n-keep\n+let x = 2;\n+keep\n+tail\n";
+        let fd = parse_unified(raw, &spec());
+        let hl = line_highlights(&fd.hunks[0]);
+        assert_eq!(hl.len(), 6);
+        assert!(hl[0].is_empty());
+        assert_eq!(hl[1], vec![(8, 9)]);
+        assert_eq!(hl[3], vec![(8, 9)]);
+        // Unchanged pairs, pure context and an unmatched addition stay plain.
+        assert!(hl[2].is_empty());
+        assert!(hl[4].is_empty());
+        assert!(hl[5].is_empty());
     }
 
     #[test]
