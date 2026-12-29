@@ -122,9 +122,21 @@ pub struct CommitOptions {
     pub stage_and_only: bool,
     /// Sign the commit with the configured GPG/SSH key (`-S`).
     pub gpg_sign: bool,
+    /// Optional key id or public key path passed to `-S<key>`.
+    pub signing_key: Option<String>,
+    /// Signing format (`gpg` or `ssh`).
+    pub signing_format: Option<String>,
     /// Optional hooks executed in the same background job as the commit.
     pub pre_hook: Option<String>,
     pub post_hook: Option<String>,
+}
+
+/// What a hunk (or the selected lines inside it) should do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeAction {
+    Stage,
+    Unstage,
+    Discard,
 }
 
 /// Options of IDEA's merge dialog.
@@ -656,7 +668,14 @@ impl GitCliService {
                 )));
             }
         }
-        let mut a = args!["commit"];
+        let mut a: Vec<String> = Vec::new();
+        if o.gpg_sign {
+            if let Some(fmt) = o.signing_format.as_deref().map(str::trim).filter(|f| !f.is_empty() && !f.eq_ignore_ascii_case("gpg")) {
+                a.push("-c".into());
+                a.push(format!("gpg.format={fmt}"));
+            }
+        }
+        a.extend(args!["commit"]);
         if o.amend {
             a.push("--amend".into());
         }
@@ -667,7 +686,8 @@ impl GitCliService {
             a.push("--no-verify".into());
         }
         if o.gpg_sign {
-            a.push("-S".into());
+            let key = o.signing_key.as_deref().map(str::trim).unwrap_or("");
+            a.push(if key.is_empty() { "-S".into() } else { format!("-S{key}") });
         }
         if let Some((name, email)) = &o.author {
             a.push(format!("--author={} <{}>", name.trim(), email.trim()));
@@ -766,6 +786,179 @@ impl GitCliService {
         let mut a = args!["reset", "-q", "--"];
         a.extend(paths.iter().cloned());
         self.ok(&repo.root, &a)
+    }
+
+    /// Applies a hunk (or selected lines within it) to the index or the
+    /// working tree. Stage reads the index version and writes a new blob for
+    /// the hunk's new side; Unstage rewinds the index blob to the old side of a
+    /// staged diff; Discard rewrites the working-tree file back to the old
+    /// side. Nothing outside the selected hunk is touched.
+    pub fn apply_hunk_change(
+        &self,
+        repo: &Repo,
+        req: &DiffRequest,
+        hunk_index: usize,
+        lines: Option<&[bool]>,
+        action: ChangeAction,
+    ) -> Result<CommandOutput> {
+        let (path, staged) = match &req.spec {
+            DiffSpec::Work { path, staged } => (path.as_str(), *staged),
+            // A new file is staged from its untracked preview; discarding
+            // selected lines removes them from the file on disk.
+            DiffSpec::Untracked { path } => (path.as_str(), false),
+            _ => {
+                return Err(Error::Invalid(
+                    "Hunk actions are available for working-tree, staged and untracked changes only"
+                        .into(),
+                ));
+            }
+        };
+        let before = self.file_diff(repo, req)?;
+        let hunk = before
+            .hunks
+            .get(hunk_index)
+            .ok_or_else(|| Error::Invalid("This hunk no longer exists — refresh the diff".into()))?;
+        if hunk.lines.iter().all(|l| l.kind == diff::LineKind::Context) {
+            return Err(Error::Invalid("This hunk has no changed lines".into()));
+        }
+        let full = repo.root.join(path);
+        match action {
+            ChangeAction::Stage => {
+                if staged {
+                    return Err(Error::Invalid("This change is already staged".into()));
+                }
+                let index = self.index_text(repo, path);
+                let after = diff::apply_hunk(&index, hunk, lines, false);
+                if after.is_empty() && !full.exists() {
+                    // Staging every removed line of a deleted file must drop
+                    // its index entry, not store an empty blob.
+                    self.ok(
+                        &repo.root,
+                        &args!["update-index", "--force-remove", "--", path],
+                    )?;
+                } else {
+                    let mode = self.index_mode(repo, path);
+                    self.write_index_text(repo, path, &after, &mode)?;
+                }
+            }
+            ChangeAction::Unstage => {
+                if !staged || matches!(req.spec, DiffSpec::Untracked { .. }) {
+                    return Err(Error::Invalid("This change is not staged".into()));
+                }
+                let index = self.index_text(repo, path);
+                let after = diff::apply_hunk(&index, hunk, lines, true);
+                let mode = self.index_mode(repo, path);
+                self.write_index_text(repo, path, &after, &mode)?;
+            }
+            ChangeAction::Discard => {
+                if staged {
+                    return Err(Error::Invalid(
+                        "This change is staged — unstage it before discarding".into(),
+                    ));
+                }
+                let current = fs::read(&full)
+                    .map(|b| decode(&b))
+                    .unwrap_or_default();
+                let after = diff::apply_hunk(&current, hunk, lines, true);
+                if after.is_empty() && matches!(req.spec, DiffSpec::Untracked { .. }) {
+                    let _ = fs::remove_file(&full);
+                } else {
+                    fs::write(&full, after.as_bytes())?;
+                }
+            }
+        }
+        Ok(CommandOutput {
+            cmd: format!("gitloom hunk {action:?} {}#{hunk_index}", path),
+            stdout: String::new(),
+            stderr: String::new(),
+            code: 0,
+        })
+    }
+
+    /// Stage-0 contents of `path`, or an empty string when it is untracked.
+    fn index_text(&self, repo: &Repo, path: &str) -> String {
+        self.out(&repo.root, &args!["show", &format!(":{path}")])
+            .unwrap_or_default()
+    }
+
+    /// Mode of the staged entry (`100644`, `100755`, …), defaulting to a
+    /// regular file for new paths.
+    fn index_mode(&self, repo: &Repo, path: &str) -> String {
+        self.out(&repo.root, &args!["ls-files", "-s", "--", path])
+            .ok()
+            .and_then(|text| text.split_whitespace().next().map(str::to_string))
+            .filter(|m| m.starts_with("100"))
+            .unwrap_or_else(|| "100644".to_string())
+    }
+
+    /// Writes `text` as the stage-0 blob of `path`. An empty result for a path
+    /// that does not exist in HEAD removes the entry instead, so unstaging the
+    /// last line of a new file leaves nothing staged.
+    fn write_index_text(&self, repo: &Repo, path: &str, text: &str, mode: &str) -> Result<()> {
+        if text.is_empty() {
+            let in_head = self
+                .run_in(
+                    &repo.root,
+                    &args!["cat-file", "-e", &format!("HEAD:{path}"),],
+                )
+                .map(|o| o.code == 0)
+                .unwrap_or(false);
+            if !in_head {
+                let _ = self.run_in(
+                    &repo.root,
+                    &args!["update-index", "--force-remove", "--", path],
+                );
+                return Ok(());
+            }
+        }
+        let r = self.raw_with_stdin(
+            &repo.root,
+            &args!["hash-object", "-w", "--stdin"],
+            text.as_bytes(),
+        )?;
+        if r.code != 0 {
+            return Err(Error::Git {
+                args: "hash-object -w --stdin".into(),
+                code: r.code,
+                stderr: decode(&r.stderr),
+            });
+        }
+        let hash = decode(&r.stdout).trim().to_string();
+        self.ok(
+            &repo.root,
+            &args![
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("{mode},{hash},{path}")
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn raw_with_stdin(&self, dir: &Path, args: &[String], input: &[u8]) -> Result<Raw> {
+        use std::io::Write;
+
+        let mut cmd = self.configured_command(dir, args, &[]);
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| Error::Invalid(format!("Cannot start \"{}\": {}", self.git, e)))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(input)
+                .map_err(|e| Error::Invalid(e.to_string()))?;
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        Ok(Raw {
+            stdout: out.stdout,
+            stderr: out.stderr,
+            code: out.status.code().unwrap_or(-1),
+        })
     }
 
     pub fn checkout(&self, repo: &Repo, target: &str) -> Result<CommandOutput> {
@@ -886,9 +1079,9 @@ impl GitCliService {
         self.ok(&repo.root, &args!["revert", "--no-edit", hash])
     }
 
-    /// `mode`: 0 soft, 1 mixed, 2 hard.
+    /// `mode`: 0 soft, 1 mixed, 2 hard, 3 keep.
     pub fn reset(&self, repo: &Repo, rev: &str, mode: u8) -> Result<CommandOutput> {
-        let flag = ["--soft", "--mixed", "--hard"][mode as usize % 3];
+        let flag = ["--soft", "--mixed", "--hard", "--keep"][mode as usize % 4];
         self.ok(&repo.root, &args!["reset", flag, rev])
     }
 
@@ -1514,14 +1707,8 @@ impl RepoService for GitCliService {
 
     fn file_diff(&self, repo: &Repo, req: &DiffRequest) -> Result<FileDiff> {
         let root = &repo.root;
-        let mut a = args![
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--find-renames",
-            "--unified=3",
-        ];
+        let mut a = args!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames"];
+        a.push(format!("--unified={}", req.ctx.clamp(0, 30)));
         match req.ws {
             1 => a.push("--ignore-space-at-eol".into()),
             2 => a.push("--ignore-all-space".into()),

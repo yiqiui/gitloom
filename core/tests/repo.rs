@@ -9,7 +9,7 @@ use gitloom_core::diff;
 use gitloom_core::graph;
 use gitloom_core::model::*;
 use gitloom_core::service::{
-    CommitOptions, GitCliService, LogQuery, Progress, RebaseAction, RebaseStep, RepoService,
+    ChangeAction, CommitOptions, GitCliService, LogQuery, Progress, RebaseAction, RebaseStep, RepoService,
 };
 
 fn git(dir: &Path, args: &[&str]) -> std::process::Output {
@@ -662,4 +662,127 @@ fn commit_command_eligibility_allows_history_rewrites_on_linear_branches() {
     // Once a merge brings the side branch in, earlier commits lose bit 2.
     must(&dir, &["merge", "--no-ff", "-m", "merge side", "side"]);
     assert_eq!(svc.commit_command_eligibility(&r, &side).unwrap(), 1);
+}
+
+
+#[test]
+fn hunk_actions_stage_unstage_discard_and_partial_selection() {
+    let dir = temp_repo("hunk-actions");
+    let svc = GitCliService::new("git");
+    let repo = open(&dir);
+    let work = |path: &str, staged: bool| {
+        DiffRequest::new(DiffSpec::Work { path: path.into(), staged })
+    };
+    fn index(dir: &Path, path: &str) -> String {
+        String::from_utf8_lossy(&git(dir, &["show", &format!(":{path}")]).stdout).to_string()
+    }
+
+    // Two distant edits in one file produce two separate hunks; staging the
+    // first must leave the second one in the working tree.
+    let base: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
+    let original = format!("{}\n", base.join("\n"));
+    fs::write(dir.join("src/a.txt"), &original).unwrap();
+    must(&dir, &["add", "src/a.txt"]);
+    commit(&dir, "twenty lines", 1_700_000_300);
+    let edited = original
+        .replacen("line 2\n", "line TWO\n", 1)
+        .replacen("line 19\n", "line NINETEEN\n", 1);
+    fs::write(dir.join("src/a.txt"), &edited).unwrap();
+    let d = svc.file_diff(&repo, &work("src/a.txt", false)).unwrap();
+    assert_eq!(d.hunks.len(), 2);
+    svc.apply_hunk_change(&repo, &work("src/a.txt", false), 0, None, ChangeAction::Stage).unwrap();
+    assert!(index(&dir, "src/a.txt").contains("line TWO\n"));
+    assert!(index(&dir, "src/a.txt").contains("line 19\n"));
+    let rest = svc.file_diff(&repo, &work("src/a.txt", false)).unwrap();
+    assert_eq!(rest.hunks.len(), 1);
+    assert!(rest.hunks[0].lines.iter().any(|l| l.kind == diff::LineKind::Add && l.text == "line NINETEEN"));
+    svc.apply_hunk_change(&repo, &work("src/a.txt", false), 0, None, ChangeAction::Stage).unwrap();
+    assert_eq!(index(&dir, "src/a.txt"), edited);
+    assert!(svc.file_diff(&repo, &work("src/a.txt", false)).unwrap().hunks.is_empty());
+
+    // Unstaging the first hunk returns only those lines of the index to HEAD;
+    // the worktree file and the other staged hunk are untouched.
+    svc.apply_hunk_change(&repo, &work("src/a.txt", true), 0, None, ChangeAction::Unstage).unwrap();
+    let idx = index(&dir, "src/a.txt");
+    assert!(idx.contains("line 2\n") && !idx.contains("line TWO"));
+    assert!(idx.contains("line NINETEEN\n"));
+    assert_eq!(fs::read_to_string(dir.join("src/a.txt")).unwrap(), edited);
+
+    // Stage it again, then unstage both hunks: the index is back to HEAD.
+    svc.apply_hunk_change(&repo, &work("src/a.txt", false), 0, None, ChangeAction::Stage).unwrap();
+    assert_eq!(index(&dir, "src/a.txt"), edited);
+    for _ in 0..2 {
+        let sd = svc.file_diff(&repo, &work("src/a.txt", true)).unwrap();
+        if sd.hunks.is_empty() {
+            break;
+        }
+        svc.apply_hunk_change(&repo, &work("src/a.txt", true), 0, None, ChangeAction::Unstage).unwrap();
+    }
+    assert_eq!(index(&dir, "src/a.txt"), original);
+    assert!(svc.file_diff(&repo, &work("src/a.txt", true)).unwrap().hunks.is_empty());
+
+    // Line-level selection: stage both hunks again, then unstage only the
+    // added side of hunk 0. Reversing an addition alone drops the new line from
+    // the index without restoring the old one; the second hunk stays staged.
+    svc.apply_hunk_change(&repo, &work("src/a.txt", false), 0, None, ChangeAction::Stage).unwrap();
+    svc.apply_hunk_change(&repo, &work("src/a.txt", false), 0, None, ChangeAction::Stage).unwrap();
+    assert_eq!(index(&dir, "src/a.txt"), edited);
+    let sd = svc.file_diff(&repo, &work("src/a.txt", true)).unwrap();
+    let adds: Vec<bool> = sd.hunks[0].lines.iter().map(|l| l.kind == diff::LineKind::Add).collect();
+    svc.apply_hunk_change(&repo, &work("src/a.txt", true), 0, Some(&adds), ChangeAction::Unstage).unwrap();
+    let idx = index(&dir, "src/a.txt");
+    assert!(!idx.contains("line TWO") && !idx.contains("line 2\n"));
+    assert!(idx.contains("line NINETEEN\n"));
+
+    // Discard the working-tree changes hunk by hunk once nothing is staged.
+    for _ in 0..2 {
+        let sd = svc.file_diff(&repo, &work("src/a.txt", true)).unwrap();
+        if sd.hunks.is_empty() {
+            break;
+        }
+        svc.apply_hunk_change(&repo, &work("src/a.txt", true), 0, None, ChangeAction::Unstage).unwrap();
+    }
+    assert_eq!(index(&dir, "src/a.txt"), original);
+    let d = svc.file_diff(&repo, &work("src/a.txt", false)).unwrap();
+    assert_eq!(d.hunks.len(), 2);
+    svc.apply_hunk_change(&repo, &work("src/a.txt", false), 0, None, ChangeAction::Discard).unwrap();
+    let now = fs::read_to_string(dir.join("src/a.txt")).unwrap();
+    assert!(now.contains("line 2\n") && now.contains("line NINETEEN\n"));
+    assert_eq!(svc.file_diff(&repo, &work("src/a.txt", false)).unwrap().hunks.len(), 1);
+    svc.apply_hunk_change(&repo, &work("src/a.txt", false), 0, None, ChangeAction::Discard).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("src/a.txt")).unwrap(), original);
+
+    // A brand-new file is staged from its untracked preview, line by line.
+    fs::write(dir.join("src/fresh.txt"), "n1\nn2\nn3\n").unwrap();
+    let ureq = DiffRequest::new(DiffSpec::Untracked { path: "src/fresh.txt".into() });
+    let ud = svc.file_diff(&repo, &ureq).unwrap();
+    assert_eq!(ud.hunks.len(), 1);
+    svc.apply_hunk_change(&repo, &ureq, 0, Some(&[false, true, true]), ChangeAction::Stage).unwrap();
+    assert_eq!(index(&dir, "src/fresh.txt"), "n2\nn3\n");
+    // Unstaging everything removes the new entry from the index again.
+    let sd = svc.file_diff(&repo, &work("src/fresh.txt", true)).unwrap();
+    assert_eq!(sd.hunks.len(), 1);
+    svc.apply_hunk_change(&repo, &work("src/fresh.txt", true), 0, None, ChangeAction::Unstage).unwrap();
+    assert!(!git(&dir, &["ls-files", "--error-unmatch", "src/fresh.txt"]).status.success());
+    // The working file was never touched by staging points: all three lines
+    // are still on disk and the whole file is untracked again.
+    assert_eq!(fs::read_to_string(dir.join("src/fresh.txt")).unwrap(), "n1\nn2\nn3\n");
+
+    // Staging the deletion of a fully staged new file drops its index entry.
+    svc.apply_hunk_change(&repo, &ureq, 0, None, ChangeAction::Stage).unwrap();
+    assert_eq!(index(&dir, "src/fresh.txt"), "n1\nn2\nn3\n");
+    fs::remove_file(dir.join("src/fresh.txt")).unwrap();
+    let dd = svc.file_diff(&repo, &work("src/fresh.txt", false)).unwrap();
+    assert_eq!(dd.hunks.len(), 1);
+    svc.apply_hunk_change(&repo, &work("src/fresh.txt", false), 0, None, ChangeAction::Stage).unwrap();
+    assert!(!git(&dir, &["ls-files", "--error-unmatch", "src/fresh.txt"]).status.success());
+
+    // Discarding selected lines of an untracked file removes just those lines.
+    fs::write(dir.join("src/fresh2.txt"), "a\nb\nc\n").unwrap();
+    let ureq2 = DiffRequest::new(DiffSpec::Untracked { path: "src/fresh2.txt".into() });
+    svc.file_diff(&repo, &ureq2).unwrap();
+    svc.apply_hunk_change(&repo, &ureq2, 0, Some(&[false, true, false]), ChangeAction::Discard).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("src/fresh2.txt")).unwrap(), "a\nc\n");
+    svc.apply_hunk_change(&repo, &ureq2, 0, None, ChangeAction::Discard).unwrap();
+    assert!(!dir.join("src/fresh2.txt").exists());
 }

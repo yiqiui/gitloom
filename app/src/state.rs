@@ -1,12 +1,13 @@
 //! GPUI application state and background Git service bridge.
 //! Reuses `gitloom-core` services and executor without duplicating any Git logic.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gitloom_core::diff::{side_by_side, FileDiff, SideRow};
+use gitloom_core::diff::LineKind;
 use gitloom_core::executor::Executor;
 use gitloom_core::i18n::{tr, trf};
 use gitloom_core::model::{
@@ -15,8 +16,8 @@ use gitloom_core::model::{
     ResetImpact,
 };
 use gitloom_core::service::{
-    CommitOptions, GitCliService, LogQuery, MergeOptions, Progress, RebaseAction, RebaseStep,
-    RepoService, Submodule, ThreeWay, EMPTY_TREE,
+    ChangeAction, CommitOptions, GitCliService, LogQuery, MergeOptions, Progress, RebaseAction,
+    RebaseStep, RepoService, Submodule, ThreeWay, EMPTY_TREE,
 };
 use gitloom_core::settings::{Settings, UpdatePolicy};
 use gitloom_core::commit_menu::{commit_commands, default_shortcut};
@@ -174,6 +175,12 @@ pub struct GitLoomState {
     pub diff_blame_target: Option<DiffBlameTarget>,
     /// Pointer position over the diff minimap, driving the hover code preview.
     pub minimap_hover: Option<MinimapHover>,
+    /// Changed lines ticked for a partial stage/unstage/discard, keyed by
+    /// `(hunk index, old line number, new line number)`.
+    pub diff_sel: HashSet<(usize, Option<u32>, Option<u32>)>,
+    /// After a hunk action the next status refresh re-selects this path; the
+    /// bool says whether the staged entry is the preferred one.
+    pub diff_reload: Option<(String, bool)>,
     pub blame: Vec<BlameLine>,
     pub blame_path: Option<String>,
     /// When set, the log query follows this path instead of the repository log.
@@ -315,6 +322,8 @@ impl GitLoomState {
             diff_blame_line: None,
             diff_blame_target: None,
             minimap_hover: None,
+            diff_sel: HashSet::new(),
+            diff_reload: None,
             blame: Vec::new(),
             blame_path: None,
             follow_path: None,
@@ -597,6 +606,179 @@ impl GitLoomState {
         self.diff_blame_line = Some(line_no);
     }
 
+    /// True when the diff on screen belongs to the working tree or the index,
+    /// so hunks and single lines can be staged, unstaged or discarded.
+    pub fn diff_actions_available(&self) -> bool {
+        matches!(
+            self.diff.as_ref().map(|d| &d.spec),
+            Some(DiffSpec::Work { .. }) | Some(DiffSpec::Untracked { .. })
+        )
+    }
+
+    /// The diff shows the staged side of a change.
+    pub fn diff_staged_view(&self) -> bool {
+        matches!(
+            self.diff.as_ref().map(|d| &d.spec),
+            Some(DiffSpec::Work { staged: true, .. })
+        )
+    }
+
+    /// Tick or untick one changed line. The key is `(hunk, old_no, new_no)`.
+    pub fn toggle_diff_line(&mut self, key: (usize, Option<u32>, Option<u32>)) {
+        let Some(diff) = self.diff.as_ref() else { return };
+        let changed = diff.hunks.get(key.0).is_some_and(|h| {
+            h.lines.iter().any(|l| {
+                l.old_no == key.1 && l.new_no == key.2 && l.kind != LineKind::Context
+            })
+        });
+        if !changed {
+            return;
+        }
+        if !self.diff_sel.remove(&key) {
+            self.diff_sel.insert(key);
+        }
+    }
+
+    /// Tick every changed line of a hunk, or clear them when all were ticked.
+    pub fn toggle_diff_hunk(&mut self, hunk: usize) {
+        let Some(h) = self.diff.as_ref().and_then(|d| d.hunks.get(hunk)) else { return };
+        let keys: Vec<_> = h
+            .lines
+            .iter()
+            .filter(|l| l.kind != LineKind::Context)
+            .map(|l| (hunk, l.old_no, l.new_no))
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let all = keys.iter().all(|k| self.diff_sel.contains(k));
+        for k in keys {
+            if all {
+                self.diff_sel.remove(&k);
+            } else {
+                self.diff_sel.insert(k);
+            }
+        }
+    }
+
+    /// Toggle a group of changed lines together (a side-by-side row pair: the
+    /// deleted line and the added line that replaced it).
+    pub fn toggle_diff_keys(&mut self, keys: &[(usize, Option<u32>, Option<u32>)]) {
+        if keys.is_empty() {
+            return;
+        }
+        let all = keys.iter().all(|k| self.diff_sel.contains(k));
+        for k in keys {
+            if all {
+                self.diff_sel.remove(k);
+            } else {
+                self.diff_sel.insert(*k);
+            }
+        }
+    }
+
+    /// `(all, some)`: whether every / at least one changed line of the hunk is ticked.
+    pub fn hunk_selection(&self, hunk: usize) -> (bool, bool) {
+        let Some(h) = self.diff.as_ref().and_then(|d| d.hunks.get(hunk)) else {
+            return (false, false);
+        };
+        let keys: Vec<_> = h
+            .lines
+            .iter()
+            .filter(|l| l.kind != LineKind::Context)
+            .map(|l| (hunk, l.old_no, l.new_no))
+            .collect();
+        if keys.is_empty() {
+            return (false, false);
+        }
+        let some = keys.iter().any(|k| self.diff_sel.contains(k));
+        let all = keys.iter().all(|k| self.diff_sel.contains(k));
+        (all, some)
+    }
+
+    pub fn clear_diff_selection(&mut self) {
+        self.diff_sel.clear();
+    }
+
+    fn spawn_hunk_action(
+        &mut self,
+        diff: FileDiff,
+        jobs: Vec<(usize, Option<Vec<bool>>)>,
+        action: ChangeAction,
+    ) {
+        if jobs.is_empty() {
+            return;
+        }
+        let path = diff.path.clone();
+        let spec = diff.spec.clone();
+        // Prefer keeping the side the user was working on: after staging one
+        // hunk the remaining unstaged diff stays in front, after unstaging the
+        // remaining staged diff does. The other side is the fallback.
+        self.diff_reload = Some((path, matches!(action, ChangeAction::Unstage)));
+        self.spawn("hunk_action", move |s, r| {
+            let req = DiffRequest::new(spec.clone());
+            let mut out = None;
+            for (hi, flags) in &jobs {
+                out = Some(s.apply_hunk_change(r, &req, *hi, flags.as_deref(), action)?);
+            }
+            out.ok_or_else(|| {
+                gitloom_core::Error::Invalid("No lines selected for this change".to_string())
+            })
+        });
+    }
+
+    /// Stage, unstage or discard one hunk. When lines inside the hunk are
+    /// ticked only those lines are applied (partial hunk staging), otherwise
+    /// the whole hunk.
+    pub fn hunk_change(&mut self, hunk: usize, action: ChangeAction) {
+        let Some(diff) = self.diff.clone() else { return };
+        if !self.diff_actions_available() {
+            return;
+        }
+        let Some(h) = diff.hunks.get(hunk) else { return };
+        let mut flags = Vec::with_capacity(h.lines.len());
+        let mut any = false;
+        for l in &h.lines {
+            let sel = l.kind != LineKind::Context
+                && self.diff_sel.contains(&(hunk, l.old_no, l.new_no));
+            any |= sel;
+            flags.push(sel);
+        }
+        let flags = if any { Some(flags) } else { None };
+        self.diff_sel.clear();
+        self.spawn_hunk_action(diff, vec![(hunk, flags)], action);
+    }
+
+    /// Apply the currently ticked lines across every hunk they belong to.
+    pub fn apply_diff_selection(&mut self, action: ChangeAction) {
+        let Some(diff) = self.diff.clone() else { return };
+        if !self.diff_actions_available() {
+            return;
+        }
+        let mut jobs: Vec<(usize, Option<Vec<bool>>)> = Vec::new();
+        for (hi, h) in diff.hunks.iter().enumerate() {
+            let mut flags = Vec::with_capacity(h.lines.len());
+            let mut any = false;
+            for l in &h.lines {
+                let sel = l.kind != LineKind::Context
+                    && self.diff_sel.contains(&(hi, l.old_no, l.new_no));
+                any |= sel;
+                flags.push(sel);
+            }
+            if any {
+                jobs.push((hi, Some(flags)));
+            }
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        // Descending: applying an earlier hunk shifts the indices of the
+        // hunks that follow, so work from the bottom of the file upwards.
+        jobs.sort_by(|a, b| b.0.cmp(&a.0));
+        self.diff_sel.clear();
+        self.spawn_hunk_action(diff, jobs, action);
+    }
+
     /// The annotation for a diff row, only when the blame line really belongs
     /// to the text currently shown at that line number.
     pub fn blame_annotation(&self, line_no: Option<u32>, text: &str) -> Option<&BlameLine> {
@@ -853,6 +1035,28 @@ impl GitLoomState {
                                         self.select_change(first);
                                     }
                                 }
+                                // A hunk action just finished: the refreshed
+                                // status tells us which entry to show now.
+                                if let Some((path, prefer_staged)) = self.diff_reload.take() {
+                                    let pick = self
+                                        .changes
+                                        .iter()
+                                        .find(|c| c.path == path && c.staged == prefer_staged)
+                                        .or_else(|| self.changes.iter().find(|c| c.path == path))
+                                        .cloned();
+                                    if let Some(c) = pick {
+                                        self.select_change(c);
+                                    } else {
+                                        self.selected_change = None;
+                                        self.diff = None;
+                                        self.minimap_hover = None;
+                                        self.diff_sel.clear();
+                                        self.diff_loading = false;
+                                        self.diff_side_rows.clear();
+                                        self.diff_empty = false;
+                                        self.set_diff_blame_target(None);
+                                    }
+                                }
                             }
                             Err(e) => self.error = Some(e.to_string()),
                         }
@@ -1070,15 +1274,36 @@ impl GitLoomState {
                                 self.diff_empty = d.is_empty();
                                 self.diff = Some(d);
                                 self.minimap_hover = None;
+                                self.diff_sel.clear();
                                 self.rebuild_side_rows();
                                 self.seed_diff_blame_line();
                             }
                             Err(e) => {
                                 self.diff = None;
                                 self.minimap_hover = None;
+                                self.diff_sel.clear();
                                 self.diff_side_rows.clear();
                                 self.diff_blame.clear();
                                 self.diff_blame_line = None;
+                                self.error = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+                "hunk_action" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<CommandOutput>>() {
+                        match *v {
+                            Ok(out) => {
+                                self.console.push((true, out.cmd.clone()));
+                                for l in out.stderr.lines().filter(|l| !l.trim().is_empty()) {
+                                    self.console.push((false, l.to_string()));
+                                }
+                                self.notice = Some(tr("Done"));
+                                self.error = None;
+                                self.refresh();
+                            }
+                            Err(e) => {
+                                self.diff_reload = None;
                                 self.error = Some(e.to_string());
                             }
                         }
@@ -1296,6 +1521,8 @@ impl GitLoomState {
                 self.commit_files.clear();
                 self.diff = None;
                 self.minimap_hover = None;
+                self.diff_sel.clear();
+                self.diff_reload = None;
                 self.diff_loading = false;
                 self.diff_side_rows.clear();
                 self.diff_empty = false;
@@ -1422,6 +1649,8 @@ impl GitLoomState {
         self.selected_commit_file = None;
         self.diff = None;
         self.minimap_hover = None;
+        self.diff_sel.clear();
+        self.diff_reload = None;
         self.diff_loading = false;
         self.diff_side_rows.clear();
         self.diff_empty = false;
@@ -1464,6 +1693,8 @@ impl GitLoomState {
         let target = blame_target(&spec);
         self.diff = None;
         self.minimap_hover = None;
+        self.diff_sel.clear();
+        self.diff_reload = None;
         self.diff_loading = true;
         self.diff_side_rows.clear();
         self.diff_empty = false;
@@ -1507,6 +1738,8 @@ impl GitLoomState {
         self.selected_change = Some(c.clone());
         self.diff = None;
         self.minimap_hover = None;
+        self.diff_sel.clear();
+        self.diff_reload = None;
         self.diff_loading = true;
         self.diff_side_rows.clear();
         self.diff_empty = false;
@@ -1563,6 +1796,38 @@ impl GitLoomState {
 
     /// Common Git operations, all executed on the background executor.
     pub fn action(&mut self, key: &str) {
+        // Hunk-level and ticked-line actions in the diff viewer.
+        if let Some(n) = key.strip_prefix("hunk_stage:").and_then(|v| v.parse::<usize>().ok()) {
+            self.hunk_change(n, ChangeAction::Stage);
+            return;
+        }
+        if let Some(n) = key.strip_prefix("hunk_unstage:").and_then(|v| v.parse::<usize>().ok()) {
+            self.hunk_change(n, ChangeAction::Unstage);
+            return;
+        }
+        if let Some(n) = key.strip_prefix("hunk_discard:").and_then(|v| v.parse::<usize>().ok()) {
+            self.hunk_change(n, ChangeAction::Discard);
+            return;
+        }
+        match key {
+            "diff_sel_stage" => {
+                self.apply_diff_selection(ChangeAction::Stage);
+                return;
+            }
+            "diff_sel_unstage" => {
+                self.apply_diff_selection(ChangeAction::Unstage);
+                return;
+            }
+            "diff_sel_discard" => {
+                self.apply_diff_selection(ChangeAction::Discard);
+                return;
+            }
+            "diff_sel_clear" => {
+                self.clear_diff_selection();
+                return;
+            }
+            _ => {}
+        }
         if key == "updates:check" {
             self.check_updates();
             return;

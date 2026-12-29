@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
-use gitloom_core::diff::{side_by_side, FileDiff, Hunk, LineKind, SideLine};
+use gitloom_core::diff::{side_by_side, FileDiff, Hunk, LineKind, SideLine, SideRow};
 use gitloom_core::i18n::{tr, trf};
 use gitloom_core::model::{format_date_time, format_log_date, ChangeEntry, InProgress, MergeSegment};
 use gpui_kit::assets::IconName;
@@ -1806,8 +1806,72 @@ fn render_commit_page(
                 ))
             })
         })
-        .child(action_btn("diff-stage", "Stage", "stage", cx).flex_shrink_0())
-        .child(action_btn("diff-unstage", "Unstage", "unstage", cx).flex_shrink_0());
+        .when(
+            app.state.diff_actions_available() && !app.state.diff_sel.is_empty(),
+            |d| {
+                let n = app.state.diff_sel.len().to_string();
+                let mut d = d.child(
+                    Button::new("diff-sel-clear")
+                        .icon(icon(IconName::X, 12.))
+                        .ghost()
+                        .compact()
+                        .w(px(22.))
+                        .h(px(22.))
+                        .flex_shrink_0()
+                        .on_click(cx.listener(|this, _, _, _| {
+                            this.state.action("diff_sel_clear")
+                        })),
+                );
+                if app.state.diff_staged_view() {
+                    d = d.child(
+                        Button::new("diff-sel-unstage")
+                            .label(trf("Unstage {n} lines", &[("n", n.as_str())]))
+                            .ghost()
+                            .h(px(26.))
+                            .px_2()
+                            .text_xs()
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.state.action("diff_sel_unstage")
+                            })),
+                    );
+                } else {
+                    d = d.child(
+                        Button::new("diff-sel-stage")
+                            .label(trf("Stage {n} lines", &[("n", n.as_str())]))
+                            .ghost()
+                            .h(px(26.))
+                            .px_2()
+                            .text_xs()
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.state.action("diff_sel_stage")
+                            })),
+                    );
+                    d = d.child(
+                        Button::new("diff-sel-discard")
+                            .label(trf("Discard {n} lines", &[("n", n.as_str())]))
+                            .ghost()
+                            .h(px(26.))
+                            .px_2()
+                            .text_xs()
+                            .text_color(p.danger)
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.state.action("diff_sel_discard")
+                            })),
+                    );
+                }
+                d
+            },
+        )
+        .when(
+            !(app.state.diff_actions_available() && !app.state.diff_sel.is_empty()),
+            |d| {
+                d.child(action_btn("diff-stage", "Stage", "stage", cx).flex_shrink_0())
+                    .child(action_btn("diff-unstage", "Unstage", "unstage", cx).flex_shrink_0())
+            },
+        );
 
     div()
         .flex()
@@ -3054,24 +3118,121 @@ fn diff_minimap_preview(
     )
 }
 
-fn hunk_header(h: &Hunk, p: &Palette, mono: &SharedString) -> AnyElement {
-    div()
+fn hunk_header(
+    app: &GitLoomApp,
+    diff: &FileDiff,
+    index: usize,
+    h: &Hunk,
+    p: &Palette,
+    mono: &SharedString,
+    cx: &Context<GitLoomApp>,
+) -> AnyElement {
+    let _ = diff;
+    let actions = app.state.diff_actions_available();
+    let staged = app.state.diff_staged_view();
+    let (all, some) = if actions {
+        app.state.hunk_selection(index)
+    } else {
+        (false, false)
+    };
+    let mut row = div()
         .flex()
         .items_center()
+        .gap_1()
         .h(px(26.))
-        .px_3()
+        .px_2()
         .my(px(3.))
         .mx_2()
         .rounded_md()
         .bg(p.accent.opacity(0.10))
         .font_family(mono.clone())
         .text_size(px(11.))
-        .text_color(p.accent)
-        .child(format!(
-            "@@ -{},{} +{},{} @@",
-            h.old_start, h.old_lines, h.new_start, h.new_lines
-        ))
-        .into_any_element()
+        .text_color(p.accent);
+    if actions {
+        // IDEA-style checkbox: tick every changed line of the hunk, a partial
+        // tick shows a dash.
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("hunk-check-{index}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(15.))
+                .flex_shrink_0()
+                .rounded(px(3.))
+                .border_1()
+                .border_color(if some { p.accent } else { p.border })
+                .bg(if all {
+                    p.accent
+                } else if some {
+                    p.accent.opacity(0.20)
+                } else {
+                    p.panel
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.toggle_diff_hunk(index);
+                    cx.notify();
+                }))
+                .child(if all {
+                    icon(IconName::Check, 11.).text_color(p.bg).into_any_element()
+                } else if some {
+                    icon(IconName::Minus, 11.).text_color(p.accent).into_any_element()
+                } else {
+                    div().into_any_element()
+                }),
+        );
+    }
+    row = row.child(format!(
+        "@@ -{},{} +{},{} @@",
+        h.old_start, h.old_lines, h.new_start, h.new_lines
+    ));
+    if actions {
+        row = row.child(div().flex_1());
+        if staged {
+            row = row.child(hunk_btn(
+                SharedString::from(format!("hunk-unstage-{index}")),
+                "Unstage hunk",
+                SharedString::from(format!("hunk_unstage:{index}")),
+                p.accent,
+                cx,
+            ));
+        } else {
+            row = row.child(hunk_btn(
+                SharedString::from(format!("hunk-stage-{index}")),
+                "Stage hunk",
+                SharedString::from(format!("hunk_stage:{index}")),
+                p.accent,
+                cx,
+            ));
+            row = row.child(hunk_btn(
+                SharedString::from(format!("hunk-discard-{index}")),
+                "Discard hunk",
+                SharedString::from(format!("hunk_discard:{index}")),
+                p.danger,
+                cx,
+            ));
+        }
+    }
+    row.into_any_element()
+}
+
+/// A compact button living inside a hunk header.
+fn hunk_btn(
+    id: SharedString,
+    label: &'static str,
+    action: SharedString,
+    color: Hsla,
+    cx: &Context<GitLoomApp>,
+) -> Button {
+    Button::new(id)
+        .label(tr(label))
+        .ghost()
+        .h(px(21.))
+        .px_1()
+        .text_xs()
+        .text_color(color)
+        .on_click(cx.listener(move |this, _, _, _| this.state.action(&action)))
 }
 
 fn render_unified(
@@ -3085,8 +3246,9 @@ fn render_unified(
 ) -> AnyElement {
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut row_id: usize = 0;
-    for h in &diff.hunks {
-        rows.push(hunk_header(h, p, mono));
+    let actions = app.state.diff_actions_available();
+    for (hi, h) in diff.hunks.iter().enumerate() {
+        rows.push(hunk_header(app, diff, hi, h, p, mono, cx));
         for l in &h.lines {
             let (bg, sign, sign_color) = match l.kind {
                 LineKind::Add => (p.add_bg, "+", p.add_fg),
@@ -3096,7 +3258,16 @@ fn render_unified(
             let selected = app.state.settings.inline_blame
                 && l.new_no.is_some()
                 && app.state.diff_blame_line == l.new_no;
-            let bg = if selected { mix(bg, p.accent, 0.16) } else { bg };
+            let toggle = actions && l.kind != LineKind::Context;
+            let key = (hi, l.old_no, l.new_no);
+            let checked = toggle && app.state.diff_sel.contains(&key);
+            let bg = if checked {
+                mix(bg, p.accent, 0.30)
+            } else if selected {
+                mix(bg, p.accent, 0.16)
+            } else {
+                bg
+            };
             let new_no = l.new_no;
             let num = l.old_no.map(|n| n.to_string()).unwrap_or_default();
             let num2 = l.new_no.map(|n| n.to_string()).unwrap_or_default();
@@ -3108,9 +3279,15 @@ fn render_unified(
                 .w_full()
                 .min_h(px(20.))
                 .bg(bg)
+                .when(checked, |d| d.border_l_2().border_color(p.accent))
+                .when(toggle, |d| d.cursor_pointer())
                 .text_size(px(12.))
                 .font_family(mono.clone())
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if toggle {
+                        this.state.toggle_diff_line(key);
+                        cx.notify();
+                    }
                     if let Some(no) = new_no {
                         this.state.select_diff_blame_line(no);
                     }
@@ -3220,13 +3397,15 @@ fn render_side_by_side(
     let mut row_id: usize = 0;
     let cached = &app.state.diff_side_rows;
     let use_cache = cached.len() == diff.hunks.len();
+    let actions = app.state.diff_actions_available();
     for (hi, h) in diff.hunks.iter().enumerate() {
-        rows.push(hunk_header(h, p, mono));
+        rows.push(hunk_header(app, diff, hi, h, p, mono, cx));
         if use_cache {
             for row in &cached[hi] {
                 let blame = side_blame(app, &row.right);
+                let keys = if actions { side_row_keys(hi, row) } else { Vec::new() };
                 rows.push(side_row(
-                    app, &row.left, &row.right, lang, p, mono, syntax, cx, row_id,
+                    app, &row.left, &row.right, &keys, lang, p, mono, syntax, cx, row_id,
                 ));
                 row_id += 1;
                 if let Some(blame) = blame {
@@ -3238,8 +3417,9 @@ fn render_side_by_side(
             // diff event has populated the cache).
             for row in side_by_side(std::slice::from_ref(h)) {
                 let blame = side_blame(app, &row.right);
+                let keys = if actions { side_row_keys(hi, &row) } else { Vec::new() };
                 rows.push(side_row(
-                    app, &row.left, &row.right, lang, p, mono, syntax, cx, row_id,
+                    app, &row.left, &row.right, &keys, lang, p, mono, syntax, cx, row_id,
                 ));
                 row_id += 1;
                 if let Some(blame) = blame {
@@ -3260,10 +3440,29 @@ fn render_side_by_side(
     div().flex().flex_col().w_full().children(rows).into_any_element()
 }
 
+/// The tick keys of the changed lines in one side-by-side row. Both halves of
+/// a replacement pair are ticked together; context rows have no keys.
+fn side_row_keys(hunk: usize, row: &SideRow) -> Vec<(usize, Option<u32>, Option<u32>)> {
+    let mut keys = Vec::new();
+    for line in [row.left.as_ref(), row.right.as_ref()].into_iter().flatten() {
+        if line.kind == LineKind::Context {
+            continue;
+        }
+        let (old, new) = if line.kind == LineKind::Delete {
+            (line.no, None)
+        } else {
+            (None, line.no)
+        };
+        keys.push((hunk, old, new));
+    }
+    keys
+}
+
 fn side_row(
     app: &GitLoomApp,
     left: &Option<SideLine>,
     right: &Option<SideLine>,
+    keys: &[(usize, Option<u32>, Option<u32>)],
     lang: &str,
     p: &Palette,
     mono: &SharedString,
@@ -3275,19 +3474,27 @@ fn side_row(
     let selected = app.state.settings.inline_blame
         && selected_no.is_some()
         && app.state.diff_blame_line == selected_no;
+    let checked = keys.iter().any(|k| app.state.diff_sel.contains(k));
+    let toggle = !keys.is_empty();
+    let owned: Vec<_> = keys.to_vec();
     div()
         .id(format!("diff-side-line-{row_id}"))
         .flex()
         .w_full()
         .min_h(px(21.))
+        .when(toggle, |d| d.cursor_pointer())
         .on_click(cx.listener(move |this, _, _, cx| {
+            if toggle {
+                this.state.toggle_diff_keys(&owned);
+                cx.notify();
+            }
             if let Some(no) = selected_no {
                 this.state.select_diff_blame_line(no);
             }
         }))
-        .child(side_cell(left, lang, p, mono, syntax, false))
+        .child(side_cell(left, lang, p, mono, syntax, false, checked))
         .child(div().w(px(1.)).flex_shrink_0().bg(p.border_soft))
-        .child(side_cell(right, lang, p, mono, syntax, selected))
+        .child(side_cell(right, lang, p, mono, syntax, selected, checked))
         .into_any_element()
 }
 
@@ -3298,6 +3505,7 @@ fn side_cell(
     mono: &SharedString,
     syntax: bool,
     selected: bool,
+    checked: bool,
 ) -> AnyElement {
     let Some(line) = line else {
         return div()
@@ -3305,7 +3513,7 @@ fn side_cell(
             .w(relative(0.5))
             .min_w_0()
             .h(px(21.))
-            .bg(p.bg)
+            .bg(if checked { mix(p.bg, p.accent, 0.30) } else { p.bg })
             .into_any_element();
     };
     let bg = match line.kind {
@@ -3313,7 +3521,13 @@ fn side_cell(
         LineKind::Delete => p.del_bg,
         LineKind::Context => p.bg,
     };
-    let bg = if selected { mix(bg, p.accent, 0.16) } else { bg };
+    let bg = if checked {
+        mix(bg, p.accent, 0.30)
+    } else if selected {
+        mix(bg, p.accent, 0.16)
+    } else {
+        bg
+    };
     let sign = match line.kind {
         LineKind::Add => "+",
         LineKind::Delete => "-",

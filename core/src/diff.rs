@@ -334,6 +334,63 @@ fn runs(chars: &[char], changed: &[bool], offset: usize) -> Vec<(usize, usize)> 
     out
 }
 
+/// Applies one hunk to the whole pre-image text and returns the result.
+///
+/// `lines` selects individual hunk lines (same indexing as `hunk.lines`).
+/// `None` applies the complete hunk. `reverse` turns the new side back into
+/// the old side, which is what unstaging or discarding a hunk needs. Only the
+/// lines covered by the hunk are rewritten; everything else keeps its order.
+pub fn apply_hunk(base: &str, hunk: &Hunk, lines: Option<&[bool]>, reverse: bool) -> String {
+    let crlf = base.contains("\r\n") || hunk.lines.iter().any(|l| l.text.ends_with('\r'));
+    let mut base_lines: Vec<String> = base
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
+        .collect();
+    let trailing = base_lines.last().map(|l| l.is_empty()).unwrap_or(true);
+    if trailing {
+        base_lines.pop();
+    }
+    let (start, count) = if reverse {
+        (
+            if hunk.new_lines == 0 { hunk.new_start as usize } else { (hunk.new_start as usize).saturating_sub(1) },
+            hunk.new_lines as usize,
+        )
+    } else {
+        (
+            if hunk.old_lines == 0 { hunk.old_start as usize } else { (hunk.old_start as usize).saturating_sub(1) },
+            hunk.old_lines as usize,
+        )
+    };
+    let start = start.min(base_lines.len());
+    let end = (start + count).min(base_lines.len());
+    let mut replacement: Vec<String> = Vec::new();
+    for (i, line) in hunk.lines.iter().enumerate() {
+        let selected = lines.map(|s| s.get(i).copied().unwrap_or(false)).unwrap_or(true);
+        let text = line.text.strip_suffix('\r').unwrap_or(&line.text).to_string();
+        match (line.kind, reverse, selected) {
+            (LineKind::Context, _, _) => replacement.push(text),
+            (LineKind::Add, false, true) => replacement.push(text),
+            (LineKind::Add, false, false) => {}
+            (LineKind::Delete, false, false) => replacement.push(text),
+            (LineKind::Delete, false, true) => {}
+            (LineKind::Add, true, true) => {}
+            (LineKind::Add, true, false) => replacement.push(text),
+            (LineKind::Delete, true, true) => replacement.push(text),
+            (LineKind::Delete, true, false) => {}
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    out.extend_from_slice(&base_lines[..start]);
+    out.extend(replacement);
+    out.extend_from_slice(&base_lines[end..]);
+    let sep = if crlf { "\r\n" } else { "\n" };
+    let mut result = out.join(sep);
+    if trailing && !result.is_empty() {
+        result.push_str(sep);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,5 +451,33 @@ mod tests {
         assert!(a.is_empty() && b.is_empty());
         let (a, _) = inline_changes("中文abc", "中文x");
         assert_eq!(a, vec![(6, 9)]);
+    }
+
+    #[test]
+    fn apply_hunk_roundtrips_whole_and_partial_changes() {
+        let raw = "@@ -1,3 +1,4 @@\n a\n+b2\n b\n-c\n+C\n";
+        let fd = parse_unified(raw, &spec());
+        let h = &fd.hunks[0];
+        let base = "a\nb\nc\n";
+        let applied = apply_hunk(base, h, None, false);
+        assert_eq!(applied, "a\nb2\nb\nC\n");
+        assert_eq!(apply_hunk(&applied, h, None, true), base);
+        // Only the added line is staged; the deletion stays unapplied.
+        let sel = [false, true, false, false, false];
+        assert_eq!(apply_hunk(base, h, Some(&sel), false), "a\nb2\nb\nc\n");
+        // Applying nothing is a no-op.
+        let none = [false; 5];
+        assert_eq!(apply_hunk(base, h, Some(&none), false), base);
+    }
+
+    #[test]
+    fn apply_hunk_handles_new_files_and_crlf() {
+        let fd = from_text("a\r\nb\r\n", &spec());
+        let h = &fd.hunks[0];
+        // A brand-new file has no base and takes the hunk's rendered (LF) text.
+        assert_eq!(apply_hunk("", h, None, false), "a\nb\n");
+        // With an existing CRLF file, the inserted lines keep CRLF endings.
+        assert_eq!(apply_hunk("x\r\ny\r\n", h, None, false), "a\r\nb\r\nx\r\ny\r\n");
+        assert_eq!(apply_hunk("a\r\nb\r\n", h, None, true), "");
     }
 }

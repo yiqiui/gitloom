@@ -504,16 +504,18 @@ impl DiffSpec {
     }
 }
 
-/// A diff request plus the whitespace policy it was made with (0 none, 1 at EOL, 2 all).
+/// A diff request plus the whitespace policy it was made with (0 none, 1 at EOL, 2 all)
+/// and the number of context lines shown around each hunk.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DiffRequest {
     pub spec: DiffSpec,
     pub ws: u8,
+    pub ctx: u8,
 }
 
 impl DiffRequest {
     pub fn new(spec: DiffSpec) -> Self {
-        DiffRequest { spec, ws: 0 }
+        DiffRequest { spec, ws: 0, ctx: 3 }
     }
 }
 

@@ -70,6 +70,32 @@ impl Lang {
     }
 }
 
+/// Accept both the plain enum names written by older versions (`zh`, `zhtw`)
+/// and BCP-47 style tags (`zh-CN`, `en-US`, `zh-Hant`). A tag that older builds
+/// or a hand-edited settings file left behind used to fail the whole TOML
+/// parse and silently reset every other preference to its default.
+fn deserialize_lang<'de, D>(deserializer: D) -> Result<Lang, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    let key = raw.trim().to_ascii_lowercase();
+    Ok(match key.as_str() {
+        "system" => Lang::System,
+        "zh" => Lang::Zh,
+        "zhtw" => Lang::ZhTw,
+        "ja" => Lang::Ja,
+        "ko" => Lang::Ko,
+        "fr" => Lang::Fr,
+        "de" => Lang::De,
+        "ru" => Lang::Ru,
+        "es" => Lang::Es,
+        "pt" => Lang::Pt,
+        "en" => Lang::En,
+        other => Lang::from_locale(other),
+    })
+}
+
 /// User-customizable RGB colors for the UI (hex strings like "#2B2D30").
 /// Kept as strings so settings stay readable and forward-compatible.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -117,6 +143,7 @@ pub enum UpdatePolicy {
 #[serde(default, rename_all = "snake_case")]
 pub struct Settings {
     pub theme: Theme,
+    #[serde(deserialize_with = "deserialize_lang")]
     pub lang: Lang,
     /// Empty means the system UI font.  A concrete family name is applied to
     /// both the chrome and the editor.
@@ -173,6 +200,20 @@ pub struct Settings {
     pub ai_api_key: String,
     /// Model name for AI commit messages (e.g. gpt-4o-mini).
     pub ai_model: String,
+    /// Diff viewer: ignore whitespace (0 none, 1 trailing whitespace, 2 all whitespace).
+    pub diff_whitespace: u8,
+    /// Diff viewer: number of context lines around each hunk.
+    pub diff_context: u8,
+    /// Fetch remotes in the background after a repository is opened.
+    pub auto_fetch: bool,
+    /// Minimum number of minutes between automatic fetches.
+    pub auto_fetch_minutes: u32,
+    /// Commit signing key format: `gpg` or `ssh`.
+    pub signing_format: String,
+    /// Optional key id (GPG) or public key path (SSH) passed to `-S`.
+    pub signing_key: Option<String>,
+    /// Recently used commit messages, newest first.
+    pub commit_history: Vec<String>,
 }
 
 impl Default for Settings {
@@ -210,6 +251,13 @@ impl Default for Settings {
             ai_base_url: String::new(),
             ai_api_key: String::new(),
             ai_model: "gpt-4o-mini".to_string(),
+            diff_whitespace: 0,
+            diff_context: 3,
+            auto_fetch: false,
+            auto_fetch_minutes: 10,
+            signing_format: "gpg".to_string(),
+            signing_key: None,
+            commit_history: Vec::new(),
         }
     }
 }
@@ -243,7 +291,12 @@ impl Settings {
                 s
             }
             Err(_) => {
-                let _ = fs::rename(&path, path.with_extension("toml.bak"));
+                // Windows refuses to rename over an existing file. Drop the
+                // previous backup first so a broken settings file is actually
+                // set aside instead of being re-read (and re-failing) forever.
+                let backup = path.with_extension("toml.bak");
+                let _ = fs::remove_file(&backup);
+                let _ = fs::rename(&path, &backup);
                 Settings::default()
             }
         }
@@ -300,6 +353,21 @@ mod tests {
         let back: Settings = toml::from_str(&text).unwrap();
         assert!(back.inline_blame);
         assert!(Settings::default().inline_blame);
+    }
+
+    #[test]
+    fn language_tags_and_enum_names_both_parse() {
+        let zh: Settings = toml::from_str("lang = \"zh-CN\"").unwrap();
+        assert_eq!(zh.lang, Lang::Zh);
+        let tw: Settings = toml::from_str("lang = \"zh-TW\"").unwrap();
+        assert_eq!(tw.lang, Lang::ZhTw);
+        let plain: Settings = toml::from_str("lang = \"zhtw\"").unwrap();
+        assert_eq!(plain.lang, Lang::ZhTw);
+        let en: Settings = toml::from_str("lang = \"en-US\"").unwrap();
+        assert_eq!(en.lang, Lang::En);
+        let text = toml::to_string(&Settings::default()).unwrap();
+        let sys: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(sys.lang, Lang::System);
     }
 }
 
