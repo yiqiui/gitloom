@@ -1,0 +1,67 @@
+# GitLoom 完整 Git 工作流与 IDEA 交互对齐
+
+> Status: In Progress
+> Created: 2026-12-29
+
+## 1. 背景与目标
+
+将前次差距分析列出的 Git 能力、交互问题及 IDEA / 主流客户端工作流分批补齐，并通过测试和实际窗口验证。
+
+## 2. 范围与方案
+
+采用 **B：复用现有 `RepoService → GitLoomState → app_view` 分层，逐批交付**，而不新增独立工具进程，也不把大量 Git 逻辑塞进视图。
+
+- A：只补视图入口，改动少但会造成“看起来能用、实际未接入”的假功能。
+- B：核心 Git 能力、状态管理、视图和测试同步补齐，影响面适中且可验证。
+- C：重写为统一命令总线，长期更整齐，但本次波及过大。
+
+推荐 B，理由是现有异步任务、事件去重、权限确认和 i18n 机制可复用，同时每批能独立提交和回退。
+
+首批范围：任意两个 revision 的文件列表/diff 对比，支持两个提交直接对比；补齐对比视图入口、加载错误和关闭行为。
+
+后续按现有服务契约逐步覆盖：blame 选项、reflog 与撤销、提交信息历史、Git 操作高级选项、外部工具、auto-fetch、远端平台/LFS/签名/stacked branches/AI 拆分等。避免同一 UI 多入口和重复状态。
+
+不包含：重写 GUI 框架、替换本地 Git 为自实现协议栈、把外部平台登录凭据写入日志。
+
+## 3. 数据流与接口
+
+`revision A/B → diff_names → compare_files event → select_compare_file → DiffSpec::Revisions → file_diff → diff viewer`。
+
+新增 `CompareState { from, to, files, selected, loading }`；对比期间复用现有 diff，不另造解析器。从两个提交进入比较时，较早者为 A、较新者为 B，文件列表直接反映该区间变化。
+
+## 4. 文件变更
+
+| 文件 | 操作 | 内容 |
+|---|---|---|
+| `app/src/state.rs` | 修改 | 对比状态、动作、异步结果、提示框流程 |
+| `app/src/app_view.rs` | 修改 | 对比详情、工具栏、多选提交 |
+| `core/src/commit_menu.rs` | 修改 | 对比入口的语义与测试 |
+| `core/src/i18n*.rs` | 修改 | 本地化文案 |
+| 后续批次相关服务/UI | 修改 | 按单项功能追加 |
+
+## 5. 测试与风险
+
+- 单元：两段提示输入、事件结果、提交选择、Git 命令参数和异常 revision。
+- 构建：`cargo +nightly test --workspace --offline`。
+- 手测：Windows 窗口打开任意 revision 对比、双提交对比、文件切换和退出。
+- 风险：任务晚到覆盖新视图；非法 revision；根提交；重命名路径；长文件 diff；多选时焦点丢失。需要沿用任务 ticket/epoch 和既有错误展示，不在异步任务中阻塞 UI。
+
+## 6. 发布与回退
+
+每批编译测试后单独提交并推送。回退以提交为单位，不引入数据库迁移或不可逆配置。外部平台功能只有实际测试通过后才宣称完整验证，沙箱不可用服务会明确标注。
+
+## 7. 进展（2026-12-29）
+
+已完成并验证：
+
+- 任意 revision 对比：历史工具栏的 Compare revisions… 打开两段输入框（base 默认当前提交，head 默认 HEAD）。
+- 两个提交直接对比：历史列表 Ctrl-click 第二个提交后显示 Compare selected 按钮；按历史顺序生成 older → newer；提交右键菜单新增 Compare with HEAD。
+- 对比视图：文件列表、状态徽章、复用现有 diff（DiffSpec::Revisions），含加载/空列表/错误状态，Change revisions… 与 Close comparison 可返回提交详情。
+- 自动获取（auto-fetch）：设置 → Git 增加开关与 1/5/10/30/60 分钟间隔；每 15 秒检查到期，经既有执行器执行全量 fetch，只更新远端分支，不 pull / merge / push；错误显示在设置页并记入 console。
+- 修复：uto_fetch 事件作为控制事件处理并按 epoch 判定是否刷新，避免刷新/切换仓库后 busy 卡死；历史上新不再关闭正在进行的对比；两个被选中的提交都高亮；长 hash 在对比标题截为 10 位以显示 A → B。
+
+验证（Windows 调试版，仓库 .tmp/compare-demo）：
+
+- cargo +nightly test --workspace --offline：core 63、core 集成 17、app 16 全部通过。
+- 手测：HEAD~1 → HEAD 对比显示 2 个改动文件和 alpha/beta 的 diff，切换 beta.txt 显示 old beta → new beta；Close comparison 回到选中提交详情；Ctrl-click 旧提交后 Compare selected 正确显示 832f8ed… → HEAD。
+- 自动获取手测：compare-demo 以 bare 仓库为 origin，另一 clone 推送 8ce1ec6 Peer change on main 后，等待约 65 秒，日志出现 origin/main 新提交与 main ↓1，origin/main 前进而本地 HEAD/main 保持 2ede115，证明只 fetch 不合并。

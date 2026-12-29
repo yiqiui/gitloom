@@ -368,6 +368,16 @@ fn main() {
                         font_size_picker_open: false,
                         }
                     });
+                    cx.spawn({
+                        let app = app.clone();
+                        async move |cx| {
+                            loop {
+                                cx.background_executor().timer(Duration::from_secs(15)).await;
+                                app.update(cx, |app, _| app.state.tick_auto_fetch());
+                            }
+                        }
+                    })
+                    .detach();
                     window.focus(&root_focus, cx);
 
                     let weak = app.downgrade();

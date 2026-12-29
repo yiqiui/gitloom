@@ -1126,9 +1126,46 @@ fn git_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<An
                 cx,
                 p,
             ),
+            toggle_row(
+                "toggle-auto-fetch",
+                "Fetch remotes automatically",
+                "Update remote branches in the background. Never pulls, merges or pushes local work",
+                s.auto_fetch,
+                "toggle:auto_fetch",
+                cx,
+                p,
+            ),
+            row(
+                "Automatic fetch interval",
+                "Minimum time between background fetches; network errors are reported here",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .children([1u32, 5, 10, 30, 60].into_iter().map(|minutes| {
+                        let active = s.auto_fetch_minutes == minutes;
+                        Button::new(format!("auto-fetch-{minutes}"))
+                            .label(format!("{minutes} min"))
+                            .ghost()
+                            .h(px(24.))
+                            .px_2()
+                            .rounded_md()
+                            .text_xs()
+                            .when(active, |b| b.bg(p.selection).text_color(p.accent))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.state.action(&format!("auto_fetch_minutes:{minutes}"));
+                                cx.notify();
+                            }))
+                    }))
+                    .into_any_element(),
+                p,
+            ),
         ],
         p,
     ));
+    if let Some(error) = &app.state.auto_fetch_error {
+        blocks.push(text_note(trf("Automatic fetch failed: {error}", &[("error", error)]), p));
+    }
 
     blocks
 }

@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use gitloom_core::diff::{side_by_side, FileDiff, SideRow};
 use gitloom_core::diff::LineKind;
@@ -53,6 +54,7 @@ const FIND_ACTIONS: &[(&str, &str)] = &[
     ("menu:git", "Git Menu"),
     ("prompt:clone_url", "Clone repository…"),
     ("prompt:open_repo", "Open repository…"),
+    ("compare", "Compare revisions…"),
 ];
 
 /// How many commits History fetches per page; "Load more" adds another page.
@@ -138,6 +140,17 @@ pub struct MinimapHover {
     pub top: f32,
 }
 
+/// An arbitrary two-revision comparison, shown in place of the commit details
+/// in the History pane.
+#[derive(Clone, Debug, Default)]
+pub struct CompareState {
+    pub from: String,
+    pub to: String,
+    pub files: Vec<gitloom_core::model::FileChange>,
+    pub selected: Option<String>,
+    pub loading: bool,
+}
+
 /// A compact edit of the result, not a replacement for the three stored stages.
 /// Unapplied edits stay in the resolver; refreshing merges preserves the choices.
 #[derive(Clone, Debug)]
@@ -207,6 +220,12 @@ pub struct GitLoomState {
     pub commit_files: Vec<gitloom_core::model::FileChange>,
     pub diff: Option<FileDiff>,
     pub selected_commit_file: Option<String>,
+    /// Arbitrary two-revision comparison shown above the History file list.
+    pub compare: Option<CompareState>,
+    /// Base revision kept between the two Compare prompts.
+    pub compare_draft_from: String,
+    /// Two commits selected for a direct comparison, newest first.
+    pub compare_selection: Vec<Commit>,
     /// The spec of the diff currently on screen, so changing diff options
     /// (whitespace, context lines) can rebuild exactly that comparison.
     pub last_diff_spec: Option<DiffSpec>,
@@ -316,6 +335,10 @@ pub struct GitLoomState {
     pub update_expanded: Option<usize>,
     pub update_checked: bool,
     pub update_loading: bool,
+    /// Tracks the next passive remote update. Fetch never merges or pushes.
+    next_auto_fetch: Option<Instant>,
+    auto_fetch_busy: bool,
+    pub auto_fetch_error: Option<String>,
     epoch: u64,
     diff_blame_seq: u64,
     blame_seq: u64,
@@ -367,6 +390,9 @@ impl GitLoomState {
             commit_files: Vec::new(),
             diff: None,
             selected_commit_file: None,
+            compare: None,
+            compare_draft_from: String::new(),
+            compare_selection: Vec::new(),
             diff_loading: false,
             diff_side_rows: Vec::new(),
             diff_empty: false,
@@ -451,6 +477,9 @@ impl GitLoomState {
             update_expanded: None,
             update_checked: false,
             update_loading: false,
+            next_auto_fetch: None,
+            auto_fetch_busy: false,
+            auto_fetch_error: None,
             epoch: 0,
             diff_blame_seq: 0,
             blame_seq: 0,
@@ -494,6 +523,7 @@ impl GitLoomState {
                 state.open_repo(path);
             }
         }
+        state.schedule_auto_fetch();
         if state.settings.auto_check_updates
             && std::env::var_os("GITLOOM_NO_UPDATE_CHECK").is_none()
         {
@@ -507,6 +537,28 @@ impl GitLoomState {
             .with_credential_prompt(s.credential_prompt)
             .with_proxy(s.proxy.clone())
             .with_ssh_key(s.ssh_key.clone())
+    }
+
+    pub fn tick_auto_fetch(&mut self) {
+        let due = self.next_auto_fetch.is_some_and(|at| at <= Instant::now());
+        if due {
+            self.auto_fetch();
+        }
+    }
+
+    fn schedule_auto_fetch(&mut self) {
+        self.next_auto_fetch = self.settings.auto_fetch.then(|| {
+            Instant::now() + Duration::from_secs(auto_fetch_interval(self.settings.auto_fetch_minutes))
+        });
+    }
+
+    pub fn auto_fetch(&mut self) {
+        if self.repo.is_none() || !self.settings.auto_fetch || self.auto_fetch_busy {
+            return;
+        }
+        self.schedule_auto_fetch();
+        self.auto_fetch_busy = true;
+        self.spawn("auto_fetch", |s, r| s.fetch(r, true, false));
     }
 
     pub fn rebuild_service(&mut self) {
@@ -1058,7 +1110,10 @@ impl GitLoomState {
                 self.history_busy = self.history_busy.saturating_sub(1);
                 if self.history_busy == 0 { self.history_op = None; }
             }
-            let is_control = ev.key == "op" || ev.key == "cloned" || ev.key == "updates";
+            let is_control = ev.key == "op"
+                || ev.key == "cloned"
+                || ev.key == "updates"
+                || ev.key == "auto_fetch";
             if ev.epoch != self.epoch && !is_control {
                 continue;
             }
@@ -1145,6 +1200,8 @@ impl GitLoomState {
                     if let Ok(v) = ev.value.downcast::<gitloom_core::Result<(Vec<Commit>, bool)>>() {
                         if let Ok((commits, more)) = *v {
                             self.commits = commits;
+                            self.compare_selection
+                                .retain(|selected| self.commits.iter().any(|c| c.hash == selected.hash));
                             self.log_has_more = more;
                             self.bisect_active = self.repo.as_ref()
                                 .is_some_and(|r| r.git_dir.join("BISECT_LOG").exists());
@@ -1300,6 +1357,39 @@ impl GitLoomState {
                         }
                     }
                 }
+                "compare_files" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<gitloom_core::model::FileChange>>>() {
+                        match *v {
+                            Ok(files) => {
+                                self.error = None;
+                                if let Some(c) = self.compare.as_mut() {
+                                    c.loading = false;
+                                    c.files = files;
+                                }
+                                let first = self
+                                    .compare
+                                    .as_ref()
+                                    .and_then(|c| c.files.first().cloned());
+                                if let Some(first) = first {
+                                    if let Some(c) = self.compare.as_mut() {
+                                        c.selected = Some(first.path.clone());
+                                    }
+                                    self.select_compare_file(
+                                        first.path,
+                                        first.old_path,
+                                        first.status,
+                                    );
+                                }
+                            }
+                            Err(e) => {
+                                if let Some(c) = self.compare.as_mut() {
+                                    c.loading = false;
+                                }
+                                self.error = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
                 "rebase_plan" => {
                     if let Ok(v) =
                         ev.value.downcast::<gitloom_core::Result<(Vec<String>, bool)>>()
@@ -1404,6 +1494,26 @@ impl GitLoomState {
                                 self.error = Some(e.to_string());
                                 if key.starts_with("op:resolve:") { self.conflict_status.remove(&self.conflict_file.as_ref().map(|f| f.path.clone()).unwrap_or_default()); }
                                 else { self.history_base = None; }
+                            }
+                        }
+                    }
+                }
+                "auto_fetch" => {
+                    self.auto_fetch_busy = false;
+                    if ev.epoch != self.epoch {
+                        continue;
+                    }
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<CommandOutput>>() {
+                        match *v {
+                            Ok(out) => {
+                                self.auto_fetch_error = None;
+                                self.console.push((true, out.cmd));
+                                self.refresh();
+                            }
+                            Err(e) => {
+                                let error = e.to_string();
+                                self.console.push((false, error.clone()));
+                                self.auto_fetch_error = Some(error);
                             }
                         }
                     }
@@ -1540,6 +1650,9 @@ impl GitLoomState {
         self.epoch = self.epoch.wrapping_add(1);
         self.history_busy = 0;
         self.history_op = None;
+        self.auto_fetch_busy = false;
+        self.auto_fetch_error = None;
+        self.schedule_auto_fetch();
         self.ai_busy = false;
         self.clear_resolver();
         self.conflict_resolver_open = false;
@@ -1576,6 +1689,9 @@ impl GitLoomState {
                 self.submodules.clear();
                 self.pr_list.clear();
                 self.commit_files.clear();
+                self.compare = None;
+                self.compare_selection.clear();
+                self.compare_draft_from.clear();
                 self.diff = None;
                 self.minimap_hover = None;
                 self.diff_sel.clear();
@@ -1719,6 +1835,8 @@ impl GitLoomState {
     }
 
     pub fn select_commit(&mut self, c: Commit) {
+        self.compare = None;
+        self.compare_selection.clear();
         self.selected_commit = Some(c.clone());
         self.selected_commit_file = None;
         self.diff = None;
@@ -1739,6 +1857,38 @@ impl GitLoomState {
             let hash = c.hash.clone();
             self.launch_private("commit_eligibility", seq, move |s, r| s.commit_command_eligibility(r, &hash).map(|bits| (hash, bits)));
         }
+    }
+
+    /// Select one commit, or Ctrl-click another one to compare exactly two.
+    /// This does not require a platform-specific drag or rubber-band gesture.
+    pub fn select_commit_with_modifiers(&mut self, c: Commit, additive: bool) {
+        if !additive {
+            self.select_commit(c);
+            return;
+        }
+        let Some(current) = self.selected_commit.clone() else {
+            self.select_commit(c);
+            return;
+        };
+        if current.hash == c.hash {
+            self.compare_selection.clear();
+            return;
+        }
+        self.compare_selection = vec![current, c];
+    }
+
+    /// Compare the two marked commits in chronological order.
+    pub fn compare_marked(&mut self) {
+        let [a, b] = self.compare_selection.as_slice() else {
+            self.error = Some(tr("Select two commits to compare"));
+            return;
+        };
+        let (from, to) = ordered_commit_pair(a, b, &self.commits);
+        self.run_compare(from, to);
+    }
+
+    pub fn compare_from_hash(&mut self, hash: String) {
+        self.run_compare(hash, "HEAD".to_string());
     }
 
     pub fn select_commit_file(
@@ -1776,6 +1926,90 @@ impl GitLoomState {
         let req = self.diff_request(spec);
         self.spawn("diff", move |s, r| s.file_diff(r, &req));
         self.set_diff_blame_target(target);
+    }
+
+    /// Ask for the base revision of an arbitrary two-revision comparison.
+    pub fn start_compare(&mut self) {
+        let initial = self
+            .selected_commit
+            .as_ref()
+            .map(|c| c.hash.clone())
+            .unwrap_or_else(|| "HEAD~1".to_string());
+        self.compare_draft_from = initial.clone();
+        self.open_prompt(tr("Compare revisions — base"), initial, "compare_from".into());
+    }
+
+    /// Remember the base revision and ask for the head revision.
+    fn compare_ask_head(&mut self, from: String) {
+        self.compare_draft_from = from;
+        self.open_prompt(tr("Compare revisions — head"), "HEAD".to_string(), "compare_to".into());
+    }
+
+    /// Load the file list for `git diff from to`.
+    fn run_compare(&mut self, from: String, to: String) {
+        self.selected_commit_file = None;
+        self.diff = None;
+        self.minimap_hover = None;
+        self.diff_sel.clear();
+        self.diff_reload = None;
+        self.diff_loading = false;
+        self.diff_side_rows.clear();
+        self.diff_empty = false;
+        self.last_diff_spec = None;
+        self.set_diff_blame_target(None);
+        self.compare = Some(CompareState {
+            from: from.clone(),
+            to: to.clone(),
+            loading: true,
+            ..Default::default()
+        });
+        self.spawn("compare_files", move |s, r| s.diff_names(r, &from, &to));
+    }
+
+    /// Show one file of the active comparison.
+    pub fn select_compare_file(&mut self, path: String, old_path: Option<String>, status: char) {
+        let Some(c) = self.compare.clone() else { return };
+        if let Some(st) = self.compare.as_mut() {
+            st.selected = Some(path.clone());
+        }
+        let spec = DiffSpec::Revisions {
+            a: c.from.clone(),
+            b: c.to.clone(),
+            path,
+            old_path,
+            status,
+        };
+        let target = blame_target(&spec);
+        self.diff = None;
+        self.minimap_hover = None;
+        self.diff_sel.clear();
+        self.diff_reload = None;
+        self.diff_loading = true;
+        self.diff_side_rows.clear();
+        self.diff_empty = false;
+        self.last_diff_spec = Some(spec.clone());
+        let req = self.diff_request(spec);
+        self.spawn("diff", move |s, r| s.file_diff(r, &req));
+        self.set_diff_blame_target(target);
+    }
+
+    /// Leave comparison mode and bring back the selected commit's details.
+    pub fn close_compare(&mut self) {
+        self.compare = None;
+        self.compare_draft_from.clear();
+        self.compare_selection.clear();
+        self.diff = None;
+        self.minimap_hover = None;
+        self.diff_sel.clear();
+        self.diff_reload = None;
+        self.diff_loading = false;
+        self.diff_side_rows.clear();
+        self.diff_empty = false;
+        self.last_diff_spec = None;
+        self.set_diff_blame_target(None);
+        if let Some(commit) = self.selected_commit.clone() {
+            self.select_commit(commit);
+        }
     }
 
     pub fn clone_url(&mut self, url: String, parent: std::path::PathBuf) {
@@ -1897,6 +2131,22 @@ impl GitLoomState {
 
     /// Common Git operations, all executed on the background executor.
     pub fn action(&mut self, key: &str) {
+        if key == "compare" {
+            self.start_compare();
+            return;
+        }
+        if key == "compare_marked" {
+            self.compare_marked();
+            return;
+        }
+        if key == "compare_close" {
+            self.close_compare();
+            return;
+        }
+        if let Some(hash) = key.strip_prefix("history_compare:") {
+            self.compare_from_hash(hash.to_string());
+            return;
+        }
         // Hunk-level and ticked-line actions in the diff viewer.
         if let Some(n) = key.strip_prefix("hunk_stage:").and_then(|v| v.parse::<usize>().ok()) {
             self.hunk_change(n, ChangeAction::Stage);
@@ -2202,6 +2452,11 @@ impl GitLoomState {
                 "changelist_move" => (tr("Move to Changelist"), String::new()),
                 "log_filter" => (tr("Search"), self.log_query_text()),
                 "find_action" => (tr("Find Action"), String::new()),
+                "compare_from" => (
+                    tr("Compare revisions — base"),
+                    self.compare_draft_from.clone(),
+                ),
+                "compare_to" => (tr("Compare revisions — head"), "HEAD".to_string()),
                 "clone_url" => {
                     self.clone_dir = self.settings.default_clone_dir.clone().unwrap_or_else(|| {
                         std::env::current_dir()
@@ -2547,6 +2802,15 @@ impl GitLoomState {
                     self.rebuild_service();
                     self.save_settings();
                 }
+                "auto_fetch" => {
+                    self.settings.auto_fetch = !self.settings.auto_fetch;
+                    self.save_settings();
+                    if self.settings.auto_fetch {
+                        self.next_auto_fetch = Some(Instant::now());
+                    } else {
+                        self.next_auto_fetch = None;
+                    }
+                }
                 "sign_off" => {
                     self.settings.sign_off = !self.settings.sign_off;
                     self.save_settings();
@@ -2581,6 +2845,14 @@ impl GitLoomState {
                     self.save_settings();
                     self.reload_diff_with_settings();
                 }
+            }
+            return;
+        }
+        if let Some(minutes) = key.strip_prefix("auto_fetch_minutes:") {
+            if let Ok(minutes) = minutes.parse::<u32>() {
+                self.settings.auto_fetch_minutes = minutes.clamp(1, 1440);
+                self.save_settings();
+                self.schedule_auto_fetch();
             }
             return;
         }
@@ -2859,6 +3131,16 @@ impl GitLoomState {
             self.prompt.take();
             let target = hash.to_string();
             self.edit_commit_message(&target, &value);
+            return;
+        }
+        if what == "compare_from" {
+            self.prompt.take();
+            self.compare_ask_head(value);
+            return;
+        }
+        if what == "compare_to" {
+            self.prompt.take();
+            self.run_compare(self.compare_draft_from.clone(), value);
             return;
         }
         self.prompt.take();
@@ -3431,6 +3713,7 @@ impl GitLoomState {
             "history_new_branch" => { self.history_base = Some(hash.clone()); self.open_prompt(tr("New Branch"), String::new(), format!("history_new_branch:{hash}")); },
             "history_new_tag" => { self.history_base = Some(hash.clone()); self.open_prompt(tr("New Tag"), String::new(), format!("history_new_tag:{hash}")); },
             "history_rebase_plan" => { self.rebase_target = Some(hash.clone()); self.confirm = Some((tr("Interactive Rebase…"), tr("Choose which commits to rewrite on the current branch.").into(), format!("history_rebase_plan:{hash}"))); }
+            "history_compare" => self.compare_from_hash(hash),
             "history_copy_hash" => { self.clipboard_hash = Some(hash); self.notice = Some(tr("Copied to clipboard")); }
             "history_copy_subject" => { self.clipboard_subject = Some(commit.subject.clone()); self.notice = Some(tr("Copied to clipboard")); }
             "history_cherry_pick" => { self.launch_history("cherry", move |s, r| s.cherry_pick(r, &hash, false)); }
@@ -3467,6 +3750,21 @@ fn split_log_search(value: &str) -> (String, String, String, String, String) {
     (grep.join(" "), author, path, since, until)
 }
 
+/// Seconds between automatic fetches, with a defensive lower/upper bound.
+fn auto_fetch_interval(minutes: u32) -> u64 {
+    u64::from(minutes.clamp(1, 1440)) * 60
+}
+
+/// Order two commits as (older, newer) using their positions in History.
+fn ordered_commit_pair(a: &Commit, b: &Commit, commits: &[Commit]) -> (String, String) {
+    let ai = commits.iter().position(|c| c.hash == a.hash);
+    let bi = commits.iter().position(|c| c.hash == b.hash);
+    match (ai, bi) {
+        (Some(ai), Some(bi)) if ai <= bi => (b.hash.clone(), a.hash.clone()),
+        _ => (a.hash.clone(), b.hash.clone()),
+    }
+}
+
 /// Whitespace-split the History search, honouring double quotes so relative
 /// dates like `until:"2 days ago"` survive as one token.
 fn split_log_tokens(value: &str) -> Vec<String> {
@@ -3494,6 +3792,16 @@ fn split_log_tokens(value: &str) -> Vec<String> {
 mod tests {
     use super::GitLoomState;
     use super::split_log_search;
+    use super::ordered_commit_pair;
+    use super::auto_fetch_interval;
+    use gitloom_core::model::Commit;
+
+    #[test]
+    fn auto_fetch_interval_is_bounded() {
+        assert_eq!(auto_fetch_interval(0), 60);
+        assert_eq!(auto_fetch_interval(10), 600);
+        assert_eq!(auto_fetch_interval(u32::MAX), 86_400);
+    }
 
     #[test]
     fn find_action_lists_all_matching_candidates() {
@@ -3517,5 +3825,22 @@ mod tests {
         assert_eq!(until, "2 days ago");
         let (grep, _, _, _, _) = split_log_search("plain message");
         assert_eq!(grep, "plain message");
+    }
+
+    #[test]
+    fn two_commit_comparison_follows_history_direction() {
+        let newer = Commit { hash: "new".into(), ..Default::default() };
+        let older = Commit { hash: "old".into(), ..Default::default() };
+        let commits = vec![newer.clone(), older.clone()];
+        assert_eq!(ordered_commit_pair(&newer, &older, &commits), ("old".into(), "new".into()));
+        assert_eq!(ordered_commit_pair(&older, &newer, &commits), ("old".into(), "new".into()));
+        assert_eq!(ordered_commit_pair(&older, &newer, &[]), ("old".into(), "new".into()));
+    }
+
+    #[test]
+    fn find_action_includes_arbitrary_revision_comparison() {
+        let keys: Vec<_> = GitLoomState::find_action_matches("compare")
+            .into_iter().map(|(key, _)| key).collect();
+        assert!(keys.contains(&"compare"));
     }
 }

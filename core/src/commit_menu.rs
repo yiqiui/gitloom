@@ -30,6 +30,7 @@ pub const COMMAND_TAG: &str = "history_new_tag";
 pub const COMMAND_COPY_HASH: &str = "history_copy_hash";
 pub const COMMAND_COPY_SUBJECT: &str = "history_copy_subject";
 pub const COMMAND_REBASE_PLAN: &str = "history_rebase_plan";
+pub const COMMAND_COMPARE: &str = "history_compare";
 
 /// Build the actions for one full commit record. Branch-local resets require
 /// the commit to be reachable from HEAD; reword, drop and rebase require a
@@ -64,6 +65,7 @@ pub fn commit_commands(
     push(COMMAND_BRANCH, "New Branch Here…", true, false);
     push(COMMAND_TAG, "New Tag Here…", true, false);
     push(COMMAND_REBASE_PLAN, "Interactive Rebase…", soft, false);
+    push(COMMAND_COMPARE, "Compare with HEAD", true, false);
     // Copy commands are not Git mutations and are safe at any commit.
     out.push(CommitCommand {
         action: format!("{COMMAND_COPY_HASH}:{hash}"),

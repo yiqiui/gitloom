@@ -20,7 +20,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::theme::Theme;
 use gpui_kit::component::Icon;
-use gpui_kit::gpui::{MouseButton,MouseDownEvent, MouseMoveEvent,
+use gpui_kit::gpui::{MouseButton,MouseDownEvent, ClickEvent, MouseMoveEvent,
     canvas, div, fill, hsla, img, point, px, relative, size, AnyElement, Bounds, Context, FontWeight,
     HighlightStyle, Hsla, Image, PaintQuad, BorderStyle, ScrollHandle,
     ImageFormat, ImageSource, IntoElement, KeyDownEvent, ObjectFit, SharedString, StyledText, Div,
@@ -2140,6 +2140,15 @@ fn render_commit_graph(
     .into_any_element()
 }
 
+/// Shorten full object ids for the comparison header; refs keep their names.
+fn short_revision(rev: &str) -> &str {
+    if rev.len() > 10 && rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+        &rev[..10]
+    } else {
+        rev
+    }
+}
+
 fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let selected = app.state.selected_commit.as_ref().map(|c| c.hash.clone());
     let visible = &app.state.commits[..];
@@ -2157,7 +2166,12 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
         .clamp(1, 8);
     let mut rows: Vec<AnyElement> = Vec::new();
     for (row_index, c) in visible.iter().enumerate() {
-        let sel = selected.as_deref() == Some(c.hash.as_str());
+        let sel = selected.as_deref() == Some(c.hash.as_str())
+            || app
+                .state
+                .compare_selection
+                .iter()
+                .any(|marked| marked.hash == c.hash);
         let cc = c.clone();
         let hash = c.hash.clone();
         let graph_cell = render_commit_graph(&graph[row_index], graph_lanes, p);
@@ -2171,7 +2185,9 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                 .flex()
                 .items_center()
                 .when(sel, |b| b.bg(p.selection))
-                .on_click(cx.listener(move |this, _, _, _| this.state.select_commit(cc.clone())))
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, _| {
+                    this.state.select_commit_with_modifiers(cc.clone(), event.modifiers().control)
+                }))
                 .child(graph_cell)
                 .child(
                     div()
@@ -2313,6 +2329,34 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
         .children(filter_bar)
         .child(
             div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(p.border_soft)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(10.))
+                        .text_color(p.muted)
+                        .child(if app.state.compare_selection.len() == 2 {
+                            tr("Two commits selected — compare their changes")
+                        } else {
+                            tr("Ctrl-click another commit to compare")
+                        }),
+                )
+                .child(if app.state.compare_selection.len() == 2 {
+                    action_btn("compare-marked", "Compare selected", "compare_marked", cx)
+                } else {
+                    action_btn("compare-revisions", "Compare revisions…", "compare", cx)
+                }),
+        )
+        .child(
+            div()
                 .id("log-list-scroll")
                 .flex_1()
                 .min_h_0()
@@ -2322,7 +2366,113 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
         )
         .into_any_element();
 
-    let detail: AnyElement = match &app.state.selected_commit {
+    let detail: AnyElement = if let Some(compare) = &app.state.compare {
+        let mut files: Vec<AnyElement> = Vec::new();
+        for fc in &compare.files {
+            let path = fc.path.clone();
+            let old_path = fc.old_path.clone();
+            let status = fc.status;
+            let selected = compare.selected.as_deref() == Some(path.as_str());
+            let click_path = path.clone();
+            files.push(
+                Button::new(format!("compare-file-{path}"))
+                    .ghost()
+                    .w_full()
+                    .h(px(26.))
+                    .px_2()
+                    .justify_start()
+                    .when(selected, |b| b.bg(p.selection))
+                    .on_click(cx.listener(move |this, _, _, _| {
+                        this.state.select_compare_file(
+                            click_path.clone(),
+                            old_path.clone(),
+                            status,
+                        );
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .w_full()
+                            .min_w_0()
+                            .child(crate::icon_art::file_glyph(&path, 15.))
+                            .child(status_badge(status, p))
+                            .child(div().text_size(px(11.)).text_color(p.fg).truncate().child(path)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if files.is_empty() && !compare.loading {
+            files.push(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .child(tr("No files changed between these revisions"))
+                    .into_any_element(),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .p_3()
+                    .bg(p.panel)
+                    .border_b_1()
+                    .border_color(p.border_soft)
+                    .child(icon(IconName::FileDiff, 14.).text_color(p.accent))
+                    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(tr("Compare revisions")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(Theme::global(cx).mono_font_family.clone())
+                            .text_size(px(10.))
+                            .text_color(p.muted)
+                            .truncate()
+                            .child(format!(
+                                "{} → {}",
+                                short_revision(&compare.from),
+                                short_revision(&compare.to)
+                            )),
+                    )
+                    .child(action_btn("compare-again", "Change revisions…", "compare", cx))
+                    .child(action_btn("compare-close", "Close comparison", "compare_close", cx)),
+            )
+            .child(if compare.loading {
+                div().px_3().py_2().text_size(px(11.)).text_color(p.muted).child(tr("Loading changed files…")).into_any_element()
+            } else {
+                div()
+                    .text_size(px(10.))
+                    .text_color(p.muted)
+                    .px_3()
+                    .pt_2()
+                    .child(trf("{n} changed files", &[("n", &compare.files.len().to_string())]))
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .id("compare-files-scroll")
+                    .h(px(130.))
+                    .overflow_y_scroll()
+                    .border_b_1()
+                    .border_color(p.border_soft)
+                    .child(div().flex().flex_col().p_1().children(files)),
+            )
+            .child(render_diff(app, cx, p))
+            .into_any_element()
+    } else {
+        match &app.state.selected_commit {
         None => div()
             .flex()
             .flex_1()
@@ -2477,6 +2627,7 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                 )
                 .child(render_diff(app, cx, p))
                 .into_any_element()
+        }
         }
     };
     div().flex().flex_1().min_w_0().min_h_0().child(left).child(detail).into_any_element()
@@ -2797,8 +2948,14 @@ fn render_rebase_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette)
 
 fn render_diff(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let mono = Theme::global(cx).mono_font_family.clone();
-    if app.state.selected_change.is_none() && app.state.selected_commit.is_none() {
+    if app.state.selected_change.is_none() && app.state.selected_commit.is_none() && app.state.compare.is_none() {
         return empty_state(IconName::FileDiff, "No file selected", "Select a file to view its diff", p);
+    }
+    if let Some(compare) = &app.state.compare {
+        if compare.files.is_empty() && !compare.loading && app.state.diff.is_none() {
+            // The comparison header already explains that there are no files.
+            return div().flex_1().into_any_element();
+        }
     }
     if app.state.diff.is_none() {
         if app.state.diff_empty {
@@ -4489,5 +4646,15 @@ mod tests {
         assert_eq!(language_for("app/App.TSX"), "typescript");
         assert_eq!(language_for("README.md"), "plain");
         assert_eq!(language_for("no-extension"), "plain");
+    }
+
+    #[test]
+    fn comparison_header_shortens_full_hashes_but_keeps_refs() {
+        assert_eq!(
+            short_revision("832f8ed85c07c145f94c9d442b7915c1176f42ea"),
+            "832f8ed85c"
+        );
+        assert_eq!(short_revision("HEAD~1"), "HEAD~1");
+        assert_eq!(short_revision("main"), "main");
     }
 }
