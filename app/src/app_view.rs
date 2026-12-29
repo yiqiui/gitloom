@@ -28,7 +28,7 @@ use gpui_kit::gpui::{MouseButton,MouseDownEvent, MouseMoveEvent,
 };
 use gpui_kit::prelude::*;
 
-use crate::state::{MinimapHover, Tab};
+use crate::state::{GitLoomState, MinimapHover, Tab};
 use crate::GitLoomApp;
 
 // ---------------------------------------------------------------------------
@@ -817,7 +817,7 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
 fn commit_hard(key: &str) -> bool { key.starts_with("history_reset_hard:") }
 fn commit_mixed(key: &str) -> bool { key.starts_with("history_reset_mixed:") }
 fn render_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
-    let overlay = div().absolute().inset_0().flex().items_center().justify_center().bg(Hsla { a: 0.56, ..p.bg });
+    let overlay = div().absolute().inset_0().flex().items_center().justify_center().bg(Hsla { a: 0.56, ..p.bg }).occlude();
     if let Some((title, _, what)) = &app.state.prompt {
         let (title, what) = (title.clone(), what.clone());
         return match what.as_str() {
@@ -958,27 +958,68 @@ fn render_simple_prompt(
     overlay: Div,
     title: String,
 ) -> AnyElement {
-    overlay
+    let find_action = app
+        .state
+        .prompt
+        .as_ref()
+        .is_some_and(|(_, _, what)| what == "find_action");
+    let mut candidates: Vec<AnyElement> = Vec::new();
+    if find_action {
+        // IDEA-like find action: list every match for the typed query instead
+        // of silently running the first substring hit.
+        let matches = GitLoomState::find_action_matches(&app.state.input);
+        for (key, label) in matches.iter().take(10) {
+            let key = *key;
+            candidates.push(
+                Button::new(format!("find-action-result-{key}"))
+                    .label(tr(label))
+                    .ghost()
+                    .w_full()
+                    .h(px(30.))
+                    .justify_start()
+                    .text_sm()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.prompt = None;
+                        this.state.action(key);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if matches.is_empty() {
+            candidates.push(
+                div()
+                    .px_2()
+                    .py_2()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child(tr("No matching actions"))
+                    .into_any_element(),
+            );
+        }
+    }
+    let mut card = div()
+        .w(px(500.))
+        .rounded_lg()
+        .border_1()
+        .border_color(p.border)
+        .bg(p.raised)
+        .shadow_lg()
+        .p_5()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(dialog_header(title, cx))
         .child(
-            div()
-                .w(px(500.))
-                .rounded_lg()
-                .border_1()
-                .border_color(p.border)
-                .bg(p.raised)
-                .shadow_lg()
-                .p_5()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(dialog_header(title, cx))
-                .child(
-                    gpui_kit::component::input::Input::new(&app.prompt_input)
-                        .bordered(true)
-                        .into_any_element(),
-                )
-                .child(dialog_footer(cx, tr("OK"))),
-        )
+            gpui_kit::component::input::Input::new(&app.prompt_input)
+                .bordered(true)
+                .into_any_element(),
+        );
+    if find_action {
+        card = card.child(div().flex().flex_col().gap(px(2.)).children(candidates));
+    }
+    overlay
+        .child(card.child(dialog_footer(cx, tr("OK"))))
         .into_any_element()
 }
 
@@ -1775,12 +1816,13 @@ fn render_commit_page(
         .when(!compact, |d| {
             d.child(
                 Button::new("diff-prev")
-                    .icon(icon(IconName::ChevronDown, 13.))
+                    .icon(icon(IconName::ChevronUp, 13.))
                     .ghost()
                     .compact()
                     .w(px(24.))
                     .h(px(24.))
                     .flex_shrink_0()
+                    .tooltip(tr("Previous Change"))
                     .on_click(cx.listener(|this, _, _, _| this.state.cycle_selection(-1))),
             )
             .child(
@@ -1791,21 +1833,38 @@ fn render_commit_page(
                     .w(px(24.))
                     .h(px(24.))
                     .flex_shrink_0()
+                    .tooltip(tr("Next Change"))
                     .on_click(cx.listener(|this, _, _, _| this.state.cycle_selection(1))),
             )
             .when_some(app.state.selected_change.clone(), |d, c| {
-                d.child(dynamic_btn(
-                    "diff-follow",
-                    tr("Follow history"),
-                    format!("follow_history:{}", c.path),
-                    cx,
-                ))
-                .child(dynamic_btn(
-                    "diff-blame",
-                    tr("Blame"),
-                    format!("blame:{}", c.path),
-                    cx,
-                ))
+                let follow = format!("follow_history:{}", c.path);
+                let blame = format!("blame:{}", c.path);
+                d.child(
+                    Button::new("diff-follow")
+                        .icon(icon(IconName::ScrollText, 13.))
+                        .ghost()
+                        .compact()
+                        .w(px(24.))
+                        .h(px(24.))
+                        .flex_shrink_0()
+                        .tooltip(tr("Follow history"))
+                        .on_click(cx.listener(move |this, _, _, _| {
+                            this.state.action(&follow)
+                        })),
+                )
+                .child(
+                    Button::new("diff-blame")
+                        .icon(icon(IconName::UserRound, 13.))
+                        .ghost()
+                        .compact()
+                        .w(px(24.))
+                        .h(px(24.))
+                        .flex_shrink_0()
+                        .tooltip(tr("Blame"))
+                        .on_click(cx.listener(move |this, _, _, _| {
+                            this.state.action(&blame)
+                        })),
+                )
             })
         })
         .when(
@@ -1870,8 +1929,28 @@ fn render_commit_page(
         .when(
             !(app.state.diff_actions_available() && !app.state.diff_sel.is_empty()),
             |d| {
-                d.child(action_btn("diff-stage", "Stage", "stage", cx).flex_shrink_0())
-                    .child(action_btn("diff-unstage", "Unstage", "unstage", cx).flex_shrink_0())
+                d.child(
+                    Button::new("diff-stage")
+                        .icon(icon(IconName::CirclePlus, 13.))
+                        .ghost()
+                        .compact()
+                        .w(px(24.))
+                        .h(px(24.))
+                        .flex_shrink_0()
+                        .tooltip(tr("Stage"))
+                        .on_click(cx.listener(|this, _, _, _| this.state.action("stage"))),
+                )
+                .child(
+                    Button::new("diff-unstage")
+                        .icon(icon(IconName::CircleMinus, 13.))
+                        .ghost()
+                        .compact()
+                        .w(px(24.))
+                        .h(px(24.))
+                        .flex_shrink_0()
+                        .tooltip(tr("Unstage"))
+                        .on_click(cx.listener(|this, _, _, _| this.state.action("unstage"))),
+                )
             },
         );
 
@@ -2063,7 +2142,7 @@ fn render_commit_graph(
 
 fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let selected = app.state.selected_commit.as_ref().map(|c| c.hash.clone());
-    let visible = &app.state.commits[..app.state.commits.len().min(200)];
+    let visible = &app.state.commits[..];
     let graph_index: HashMap<&str, usize> = visible
         .iter()
         .enumerate()
@@ -2154,6 +2233,35 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
     if rows.is_empty() {
         rows.push(empty_state(IconName::GitCommitHorizontal, tr("No commits"), "Commits will appear here.", p));
     }
+    // Never let a capped history look complete: say how many are on screen and
+    // offer to fetch the next page when the last query hit the limit.
+    if app.state.log_has_more && !app.state.follow_path.is_some() {
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .py_2()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(trf("Showing the latest {n} commits", &[("n", &app.state.commits.len().to_string())]))
+                .child(action_btn("log-load-more", "Load more commits", "log_more", cx))
+                .into_any_element(),
+        );
+    } else if app.state.commits.len() >= app.state.log_limit && !app.state.follow_path.is_some() {
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .py_2()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(trf("Showing the latest {n} commits", &[("n", &app.state.commits.len().to_string())]))
+                .into_any_element(),
+        );
+    }
     let mut filter_bar: Vec<AnyElement> = Vec::new();
     if let Some(path) = &app.state.follow_path {
         filter_bar.push(
@@ -2177,7 +2285,7 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                 .child(action_btn("log-filter-clear", "Clear", "log_filter_clear", cx))
                 .into_any_element(),
         );
-    } else if !app.state.log_filter.is_empty() {
+    } else if !app.state.log_query_text().is_empty() {
         filter_bar.push(
             div()
                 .flex()
@@ -2187,7 +2295,7 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                 .px_3()
                 .text_size(px(11.))
                 .text_color(p.muted)
-                .child(trf("Filter: {}", &[("{}", &app.state.log_filter)]))
+                .child(trf("Filter: {}", &[("{}", &app.state.log_query_text())]))
                 .child(div().flex_1())
                 .child(action_btn("log-filter-clear", "Clear", "log_filter_clear", cx))
                 .into_any_element(),
@@ -2795,12 +2903,15 @@ fn render_diff(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
 }
 
 /// One row of the diff minimap: the colour class (0 context, 1 addition,
-/// 2 deletion, 3 hunk header) plus the line it stands for so the hover preview
-/// can show the code without re-reading the diff.
+/// 2 deletion) plus the line it stands for so the hover preview can show the
+/// code without re-reading the diff. `head` carries the hunk header when this
+/// is the first line of a hunk; hunk headers are drawn as separators and are
+/// not rows of their own, so hover positions only ever land on code lines.
 struct MinimapLine {
     kind: u8,
     no: Option<u32>,
     text: String,
+    head: Option<String>,
 }
 
 fn minimap_lines(app: &GitLoomApp, diff: &FileDiff, side_by_side: bool) -> Vec<MinimapLine> {
@@ -2808,16 +2919,34 @@ fn minimap_lines(app: &GitLoomApp, diff: &FileDiff, side_by_side: bool) -> Vec<M
     let cached = &app.state.diff_side_rows;
     let use_side = side_by_side && cached.len() == diff.hunks.len();
     for (hi, h) in diff.hunks.iter().enumerate() {
-        out.push(MinimapLine {
-            kind: 3,
-            no: None,
-            text: format!(
-                "@@ -{},{} +{},{} @@",
-                h.old_start, h.old_lines, h.new_start, h.new_lines
-            ),
-        });
+        let start = out.len();
         if use_side {
             for row in &cached[hi] {
+                // A modified line pairs the old and the new text on one row.
+                // Expand both so the hover preview still shows what was
+                // removed, just like the unified view does.
+                let paired = matches!(
+                    (&row.left, &row.right),
+                    (Some(l), Some(r)) if l.kind == LineKind::Delete && r.kind == LineKind::Add
+                );
+                if paired {
+                    let (l, r) = (row.left.as_ref(), row.right.as_ref());
+                    if let (Some(l), Some(r)) = (l, r) {
+                        out.push(MinimapLine {
+                            kind: 2,
+                            no: l.no,
+                            text: l.text.clone(),
+                            head: None,
+                        });
+                        out.push(MinimapLine {
+                            kind: 1,
+                            no: r.no,
+                            text: r.text.clone(),
+                            head: None,
+                        });
+                    }
+                    continue;
+                }
                 let (kind, no, text) = match (&row.left, &row.right) {
                     (_, Some(r)) if r.kind == LineKind::Add => (1u8, r.no, r.text.clone()),
                     (Some(l), _) if l.kind == LineKind::Delete => (2, l.no, l.text.clone()),
@@ -2825,7 +2954,7 @@ fn minimap_lines(app: &GitLoomApp, diff: &FileDiff, side_by_side: bool) -> Vec<M
                     (Some(l), None) => (0, l.no, l.text.clone()),
                     (None, None) => (0, None, String::new()),
                 };
-                out.push(MinimapLine { kind, no, text });
+                out.push(MinimapLine { kind, no, text, head: None });
             }
         } else {
             for line in &h.lines {
@@ -2838,8 +2967,15 @@ fn minimap_lines(app: &GitLoomApp, diff: &FileDiff, side_by_side: bool) -> Vec<M
                     kind,
                     no: line.new_no.or(line.old_no),
                     text: line.text.clone(),
+                    head: None,
                 });
             }
+        }
+        if let Some(first) = out.get_mut(start) {
+            first.head = Some(format!(
+                "@@ -{},{} +{},{} @@",
+                h.old_start, h.old_lines, h.new_start, h.new_lines
+            ));
         }
     }
     out
@@ -2861,10 +2997,10 @@ fn diff_minimap(
     scroll: &ScrollHandle,
     p: &Palette,
 ) -> AnyElement {
-    // (kind: 0 context, 1 addition, 2 deletion, 3 hunk divider, line length)
-    let rows: Vec<(u8, usize)> = lines
+    // (kind: 0 context, 1 addition, 2 deletion, line length, starts a hunk)
+    let rows: Vec<(u8, usize, bool)> = lines
         .iter()
-        .map(|l| (l.kind, if l.kind == 3 { 0 } else { l.text.chars().count() }))
+        .map(|l| (l.kind, l.text.chars().count(), l.head.is_some()))
         .collect();
     let n = rows.len();
     if n == 0 {
@@ -2872,8 +3008,7 @@ fn diff_minimap(
     }
     let max_len = rows
         .iter()
-        .filter(|(k, _)| *k != 3)
-        .map(|(_, l)| *l)
+        .map(|(_, l, _)| *l)
         .max()
         .unwrap_or(1)
         .max(1) as f32;
@@ -2972,16 +3107,21 @@ fn diff_minimap(
                     // always lines up with the rows that are on screen.
                     let row_h = (h / n as f32).clamp(0.6, 3.0);
                     let bar_h = (row_h * 0.62).clamp(0.4, 2.2);
-                    for (i, (kind, len)) in rows.iter().enumerate() {
+                    for (i, (kind, len, head)) in rows.iter().enumerate() {
                         let y = f32::from(bounds.origin.y) + i as f32 * row_h;
                         if y >= f32::from(bounds.bottom()) {
                             break;
                         }
-                        let bw = if *kind == 3 {
-                            usable
-                        } else {
-                            (*len as f32 / max_len).clamp(0.06, 1.0) * usable
-                        };
+                        if *head && i > 0 {
+                            // A thin accent line between hunks; it is not a row
+                            // so hovering never reports it as a code line.
+                            let sep = Bounds::new(
+                                point(bounds.origin.x + px(pad), px(y - 1.0)),
+                                size(px(usable), px(1.0)),
+                            );
+                            window.paint_quad(fill(sep, colors[3]));
+                        }
+                        let bw = (*len as f32 / max_len).clamp(0.06, 1.0) * usable;
                         let rect = Bounds::new(
                             point(bounds.origin.x + px(pad), px(y)),
                             size(px(bw), px(bar_h)),
@@ -3043,22 +3183,6 @@ fn diff_minimap_preview(
     let mut rows: Vec<AnyElement> = Vec::with_capacity(count);
     for (offset, line) in lines[start..start + count].iter().enumerate() {
         let focused = start + offset == hover.row;
-        if line.kind == 3 {
-            rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(MINIMAP_PREVIEW_ROW_H))
-                    .px_2()
-                    .whitespace_nowrap()
-                    .text_size(px(11.))
-                    .font_family(mono.clone())
-                    .text_color(p.accent.opacity(0.9))
-                    .child(line.text.clone())
-                    .into_any_element(),
-            );
-            continue;
-        }
         let (bg, sign, sign_color) = match line.kind {
             1 => (p.add_bg, "+", p.add_fg),
             2 => (p.del_bg, "-", p.del_fg),

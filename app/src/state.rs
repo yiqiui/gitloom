@@ -24,6 +24,40 @@ use gitloom_core::commit_menu::{commit_commands, default_shortcut};
 use gpui_kit::gpui::{App, Context};
 use crate::GitLoomApp;
 
+/// Commands offered by the Find Action dialog, in their default order.
+/// The label is a translation key as well as the English display name.
+const FIND_ACTIONS: &[(&str, &str)] = &[
+    ("commit", "Commit"),
+    ("commit_push", "Commit and Push"),
+    ("push", "Push"),
+    ("pull", "Pull"),
+    ("fetch", "Fetch"),
+    ("sync", "Sync"),
+    ("refresh", "Refresh"),
+    ("open_commit", "Open Commit"),
+    ("update", "Update Project"),
+    ("diff", "Show Diff"),
+    ("prompt:new_branch", "New Branch"),
+    ("prompt:new_tag", "New Tag"),
+    ("prompt:stash", "Stash"),
+    ("stash_pop", "Stash Pop"),
+    ("stage_all", "Stage All"),
+    ("unstage_all", "Unstage All"),
+    ("toggle:staging_area", "Toggle Staging Area"),
+    ("toggle:side_by_side", "Toggle Side-by-Side Diff"),
+    ("toggle:syntax_highlight", "Toggle Syntax Highlighting"),
+    ("toggle:inline_blame", "Inline Blame in Diffs"),
+    ("toggle:amend", "Amend Commit"),
+    ("commit_generate_message", "Generate with AI"),
+    ("commit_apply_template", "Template"),
+    ("menu:git", "Git Menu"),
+    ("prompt:clone_url", "Clone repository…"),
+    ("prompt:open_repo", "Open repository…"),
+];
+
+/// How many commits History fetches per page; "Load more" adds another page.
+const LOG_PAGE: usize = 150;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
     Commit,
@@ -156,6 +190,15 @@ pub struct GitLoomState {
     pub submodules: Vec<Submodule>,
     pub pr_list: String,
     pub log_filter: String,
+    /// Structured History filter fields; the search prompt accepts
+    /// `author:… path:… since:… until:…` tokens next to free text.
+    pub log_author: String,
+    pub log_path: String,
+    pub log_since: String,
+    pub log_until: String,
+    /// Number of commits requested for History and whether another page exists.
+    pub log_limit: usize,
+    pub log_has_more: bool,
     /// Search every local/remote branch and tag for History instead of only HEAD.
     pub log_all_branches: bool,
     pub active_tab: Tab,
@@ -311,6 +354,12 @@ impl GitLoomState {
             submodules: Vec::new(),
             pr_list: String::new(),
             log_filter: String::new(),
+            log_author: String::new(),
+            log_path: String::new(),
+            log_since: String::new(),
+            log_until: String::new(),
+            log_limit: LOG_PAGE,
+            log_has_more: false,
             log_all_branches: true,
             active_tab: Tab::Commit,
             selected_change: None,
@@ -1093,9 +1142,10 @@ impl GitLoomState {
                     }
                 }
                 "log" => {
-                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<Commit>>>() {
-                        if let Ok(commits) = *v {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<(Vec<Commit>, bool)>>() {
+                        if let Ok((commits, more)) = *v {
                             self.commits = commits;
+                            self.log_has_more = more;
                             self.bisect_active = self.repo.as_ref()
                                 .is_some_and(|r| r.git_dir.join("BISECT_LOG").exists());
                             if let Some(selected) = self.selected_commit.clone() {
@@ -1591,6 +1641,7 @@ impl GitLoomState {
             self.spawn("log", move |s, r| {
                 s.history(r, &path)
                     .map(|entries| entries.into_iter().map(|e| e.commit).collect::<Vec<_>>())
+                    .map(|commits| (commits, false))
             });
         } else {
             let grep = self.log_filter.clone();
@@ -1599,12 +1650,28 @@ impl GitLoomState {
             } else {
                 Vec::new()
             };
-            self.spawn("log", move |s, r| s.log(r, &LogQuery {
-                revs,
-                limit: 150,
-                grep: (!grep.trim().is_empty()).then_some(grep),
-                ..Default::default()
-            }));
+            let author = (!self.log_author.trim().is_empty()).then(|| self.log_author.trim().to_string());
+            let path = (!self.log_path.trim().is_empty()).then(|| self.log_path.trim().to_string());
+            let since = (!self.log_since.trim().is_empty()).then(|| self.log_since.trim().to_string());
+            let until = (!self.log_until.trim().is_empty()).then(|| self.log_until.trim().to_string());
+            let limit = self.log_limit.max(1);
+            self.spawn("log", move |s, r| {
+                // Ask for one extra commit so we know whether "Load more" has
+                // anything to fetch, without a second Git process.
+                let mut commits = s.log(r, &LogQuery {
+                    revs,
+                    limit: limit + 1,
+                    grep: (!grep.trim().is_empty()).then_some(grep),
+                    author,
+                    path,
+                    since,
+                    until,
+                    ..Default::default()
+                })?;
+                let more = commits.len() > limit;
+                commits.truncate(limit);
+                Ok((commits, more))
+            });
         }
     }
 
@@ -1881,7 +1948,15 @@ impl GitLoomState {
         }
         if key == "log_all_toggle" {
             self.log_all_branches = !self.log_all_branches;
+            self.log_limit = LOG_PAGE;
             self.refresh();
+            return;
+        }
+        if key == "log_more" {
+            if self.log_has_more {
+                self.log_limit += LOG_PAGE;
+                self.spawn_log();
+            }
             return;
         }
         if key == "open_commit" {
@@ -2125,7 +2200,7 @@ impl GitLoomState {
                 "ssh_key" => (tr("SSH key:"), self.settings.ssh_key.clone().unwrap_or_default()),
                 "keymap_edit" => (tr("Keymap"), String::new()),
                 "changelist_move" => (tr("Move to Changelist"), String::new()),
-                "log_filter" => (tr("Search"), String::new()),
+                "log_filter" => (tr("Search"), self.log_query_text()),
                 "find_action" => (tr("Find Action"), String::new()),
                 "clone_url" => {
                     self.clone_dir = self.settings.default_clone_dir.clone().unwrap_or_else(|| {
@@ -2162,6 +2237,11 @@ impl GitLoomState {
         }
         if key == "log_filter_clear" {
             self.log_filter.clear();
+            self.log_author.clear();
+            self.log_path.clear();
+            self.log_since.clear();
+            self.log_until.clear();
+            self.log_limit = LOG_PAGE;
             self.follow_path = None;
             self.refresh();
             return;
@@ -2988,8 +3068,9 @@ impl GitLoomState {
                 }
             }
             "log_filter" => {
-                self.log_filter = value;
+                self.apply_log_search(&value);
                 self.follow_path = None;
+                self.log_limit = LOG_PAGE;
                 self.refresh();
             }
             w if w.starts_with("reword:") => {
@@ -3023,30 +3104,11 @@ impl GitLoomState {
                 }
             }
             "find_action" => {
-                let q = value.to_lowercase();
-                let actions = [
-                    ("commit", "Commit"), ("commit_push", "Commit and Push"), ("push", "Push"),
-                    ("pull", "Pull"), ("fetch", "Fetch"), ("sync", "Sync"), ("refresh", "Refresh"),
-                    ("open_commit", "Open Commit"), ("update", "Update Project"), ("diff", "Show Diff"),
-                    ("prompt:new_branch", "New Branch"), ("prompt:new_tag", "New Tag"),
-                    ("prompt:stash", "Stash"), ("stash_pop", "Stash Pop"),
-                    ("stage_all", "Stage All"), ("unstage_all", "Unstage All"),
-                    ("toggle:staging_area", "Toggle Staging Area"),
-                    ("toggle:side_by_side", "Toggle Side-by-Side Diff"),
-                    ("toggle:syntax_highlight", "Toggle Syntax Highlighting"),
-                    ("toggle:inline_blame", "Inline Blame in Diffs"),
-                    ("toggle:amend", "Amend Commit"),
-                    ("commit_generate_message", "Generate with AI"),
-                    ("commit_apply_template", "Template"),
-                    ("menu:git", "Git Menu"),
-                    ("prompt:clone_url", "Clone repository…"),
-                    ("prompt:open_repo", "Open repository…"),
-                ];
-                if let Some((key, _)) = actions.iter().find(|(_, label)| {
-                    // Accept both the English action name and its localized
-                    // label, so Find Action works in every supported language.
-                    label.to_lowercase().contains(&q) || tr(label).to_lowercase().contains(&q)
-                }) {
+                // Run the first ranked candidate (the same ordering the dialog
+                // shows under the input). An ambiguous query such as "open" no
+                // longer silently runs the first substring hit: the dialog lists
+                // every candidate so the user can pick the intended one.
+                if let Some((key, _)) = Self::find_action_matches(&value).into_iter().next() {
                     self.action(key);
                 }
             }
@@ -3066,6 +3128,85 @@ impl GitLoomState {
             }
             _ => {}
         }
+    }
+
+    /// All commands exposed through Find Action (Ctrl+Shift+A).
+    pub fn find_action_matches(query: &str) -> Vec<(&'static str, &'static str)> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut scored: Vec<(u8, usize, (&'static str, &'static str))> = Vec::new();
+        for (i, &(key, label)) in FIND_ACTIONS.iter().enumerate() {
+            let en = label.to_lowercase();
+            let local = tr(label).to_lowercase();
+            // Lower rank wins: exact label, prefix, word start, substring of the
+            // label, then the internal action id.
+            let mut best: Option<u8> = None;
+            for text in [en.as_str(), local.as_str()] {
+                let rank = if text == q {
+                    Some(0)
+                } else if text.starts_with(&q) {
+                    Some(1)
+                } else if text
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| !w.is_empty() && w.starts_with(&q))
+                {
+                    Some(2)
+                } else if text.contains(&q) {
+                    Some(3)
+                } else {
+                    None
+                };
+                if let Some(r) = rank {
+                    best = Some(best.map_or(r, |b: u8| b.min(r)));
+                }
+            }
+            if best.is_none() && key.to_lowercase().contains(&q) {
+                best = Some(4);
+            }
+            if let Some(rank) = best {
+                scored.push((rank, i, (key, label)));
+            }
+        }
+        scored.sort_by_key(|(rank, i, _)| (*rank, *i));
+        scored.into_iter().map(|(_, _, a)| a).collect()
+    }
+
+    /// Text shown in the History search box: the structured qualifiers followed
+    /// by free-text grep, in a form `apply_log_search` can read back.
+    pub fn log_query_text(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        for (key, value) in [
+            ("author", &self.log_author),
+            ("path", &self.log_path),
+            ("since", &self.log_since),
+            ("until", &self.log_until),
+        ] {
+            if !value.trim().is_empty() {
+                let v = value.trim();
+                if v.chars().any(char::is_whitespace) {
+                    parts.push(format!("{key}:\"{v}\""));
+                } else {
+                    parts.push(format!("{key}:{v}"));
+                }
+            }
+        }
+        if !self.log_filter.trim().is_empty() {
+            parts.push(self.log_filter.trim().to_string());
+        }
+        parts.join(" ")
+    }
+
+    /// Parse the History search box: `author:… path:… since:… until:…` tokens
+    /// fill the structured LogQuery fields, everything else is message grep.
+    fn apply_log_search(&mut self, value: &str) {
+        let (grep, author, path, since, until) = split_log_search(value);
+        self.log_filter = grep;
+        self.log_author = author;
+        self.log_path = path;
+        self.log_since = since;
+        self.log_until = until;
     }
 
     pub fn status_text(&self) -> String {
@@ -3298,4 +3439,83 @@ impl GitLoomState {
         }
     }
 
+}
+
+/// Split the History search box into (grep, author, path, since, until).
+/// Tokens like `author:alice` fill a LogQuery field; anything else is grep.
+fn split_log_search(value: &str) -> (String, String, String, String, String) {
+    let (mut grep, mut author, mut path, mut since, mut until) = (
+        Vec::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    );
+    for token in split_log_tokens(value) {
+        if let Some(v) = token.strip_prefix("author:") {
+            author = v.to_string();
+        } else if let Some(v) = token.strip_prefix("path:") {
+            path = v.to_string();
+        } else if let Some(v) = token.strip_prefix("since:") {
+            since = v.to_string();
+        } else if let Some(v) = token.strip_prefix("until:") {
+            until = v.to_string();
+        } else {
+            grep.push(token);
+        }
+    }
+    (grep.join(" "), author, path, since, until)
+}
+
+/// Whitespace-split the History search, honouring double quotes so relative
+/// dates like `until:"2 days ago"` survive as one token.
+fn split_log_tokens(value: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for ch in value.chars() {
+        match ch {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GitLoomState;
+    use super::split_log_search;
+
+    #[test]
+    fn find_action_lists_all_matching_candidates() {
+        let hits = GitLoomState::find_action_matches("open");
+        let keys: Vec<&str> = hits.iter().map(|(k, _)| *k).collect();
+        assert!(keys.contains(&"open_commit"));
+        assert!(keys.contains(&"prompt:open_repo"));
+        assert!(!keys.contains(&"commit"));
+        assert!(GitLoomState::find_action_matches("").is_empty());
+        assert!(GitLoomState::find_action_matches("   ").is_empty());
+    }
+
+    #[test]
+    fn log_search_qualifiers_fill_query_fields() {
+        let (grep, author, path, since, until) =
+            split_log_search("fix author:alice path:app/src since:2026-01-01 until:\"2 days ago\"");
+        assert_eq!(grep, "fix");
+        assert_eq!(author, "alice");
+        assert_eq!(path, "app/src");
+        assert_eq!(since, "2026-01-01");
+        assert_eq!(until, "2 days ago");
+        let (grep, _, _, _, _) = split_log_search("plain message");
+        assert_eq!(grep, "plain message");
+    }
 }
