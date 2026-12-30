@@ -1236,7 +1236,7 @@ fn commit_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec
     ));
     blocks.push(card(
         "Commit signing",
-        Some("Signing uses your repository's user.signingkey or gpg.ssh configuration."),
+        Some("Format and key are passed to git commit -S; leave the key empty to use git's default."),
         vec![
             toggle_row(
                 "toggle-sign-commits",
@@ -1245,6 +1245,18 @@ fn commit_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec
                 s.sign_commits,
                 "toggle:sign_commits",
                 cx,
+                p,
+            ),
+            row(
+                "Signing format",
+                if s.signing_format.eq_ignore_ascii_case("ssh") { "SSH (gpg.format=ssh)" } else { "GPG / OpenPGP" },
+                outline_button("signing-format", "Change", "prompt:signing_format", cx, p).into_any_element(),
+                p,
+            ),
+            row(
+                "Signing key",
+                s.signing_key.clone().unwrap_or_else(|| tr("(git default user.signingkey)")),
+                outline_button("signing-key", "Change", "prompt:signing_key", cx, p).into_any_element(),
                 p,
             ),
             toggle_row(

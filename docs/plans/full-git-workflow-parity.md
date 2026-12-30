@@ -106,3 +106,9 @@
 - 修复 `core/src/i18n_clean.rs` 中 17 条被机器翻译脚本破坏的繁体/日/韩/法/德/俄/西/葡文案（含 `.gitignore`、空白符、快捷键等高频词条），新增 11 条 PR 新文案的完整 9 语言翻译。
 - 核心接口与单测：`core/src/service.rs` 新增 `pr_checks_cli` / `pr_review_cli` / `pr_merge_cli` / `pr_checks` / `pr_review` / `pr_merge`，单测 `builds_pull_request_review_merge_and_checks_args` 覆盖 GitHub/GitLab 参数分支。
 - 验证：`cargo +nightly check --workspace --offline` 与 `cargo +nightly test --workspace --offline` 通过（core 19、core 集成 66、app 20）。外部 GitHub/GitLab 服务在当前环境不可用，CLI 参数与事件链路已由单测和类型检查覆盖。
+
+## 12. 进展（2026-12-30）：SSH 签名完整 UI 配置
+
+- Settings → Commit signing 新增 Signing format（gpg/ssh，`gpg.format=`）与 Signing key（GPG key id 或 SSH 公钥路径，`-S<key>`）两行配置；留空密钥即使用 git 的 user.signingkey 默认值。
+- `CommitOptions.signing_key / signing_format` 现在从设置（`signing_format` / `signing_key`）传入，此前服务层支持但 UI 从未接线。
+- 验证：`cargo +nightly check` 与 `cargo +nightly test --workspace --offline` 通过（core 19、core 集成 66、app 20）。SSH/GPG 实际签名依赖本机密钥，未在沙箱内实测签名结果。

@@ -2339,6 +2339,9 @@ impl GitLoomState {
             amend,
             signoff: self.settings.sign_off,
             gpg_sign: self.settings.sign_commits,
+            signing_key: self.settings.signing_key.clone(),
+            signing_format: (!self.settings.signing_format.trim().is_empty())
+                .then(|| self.settings.signing_format.trim().to_string()),
             pre_hook: non_empty(&self.settings.pre_commit_hook),
             post_hook: non_empty(&self.settings.post_commit_hook),
             paths,
@@ -2801,6 +2804,14 @@ impl GitLoomState {
                 "pr_comment" => (tr("Write a comment"), self.pr_comment_new.clone()),
                 "proxy" => (tr("Proxy:"), self.settings.proxy.clone().unwrap_or_default()),
                 "ssh_key" => (tr("SSH key:"), self.settings.ssh_key.clone().unwrap_or_default()),
+                "signing_format" => (
+                    tr("Signing format (gpg or ssh)"),
+                    self.settings.signing_format.clone(),
+                ),
+                "signing_key" => (
+                    tr("Signing key (GPG key id or SSH public key path; empty = git default)"),
+                    self.settings.signing_key.clone().unwrap_or_default(),
+                ),
                 "keymap_edit" => (tr("Keymap"), String::new()),
                 "changelist_move" => (tr("Move to Changelist"), String::new()),
                 "log_filter" => (tr("Search"), self.log_query_text()),
@@ -3861,6 +3872,17 @@ impl GitLoomState {
                 self.settings.ssh_key = (!value.is_empty()).then(|| value.clone());
                 self.rebuild_service();
                 self.save_settings();
+            }
+            "signing_format" => {
+                let v = value.trim();
+                self.settings.signing_format = if v.is_empty() { "gpg".to_string() } else { v.to_string() };
+                self.save_settings();
+                self.notice = Some(tr("Saved"));
+            }
+            "signing_key" => {
+                self.settings.signing_key = (!value.trim().is_empty()).then(|| value.trim().to_string());
+                self.save_settings();
+                self.notice = Some(tr("Saved"));
             }
             "external_editor" => {
                 self.settings.external_editor = (!value.trim().is_empty()).then(|| value.trim().to_string());
