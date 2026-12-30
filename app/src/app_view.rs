@@ -338,6 +338,7 @@ pub(crate) fn render_shell(
         })
         .when(!app.state.rebase_plan.is_empty(), |d| d.child(render_rebase_dialog(app, cx, &p)))
         .when(app.state.msg_history_open, |d| d.child(render_msg_history_dialog(app, cx, &p)))
+        .when(app.state.reflog_open, |d| d.child(render_reflog_dialog(app, cx, &p)))
         .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, window.viewport_size())))
         .when(app.state.change_menu.is_some(), |d| d.child(crate::review_ui::render_change_menu(app, cx, &p)))
         .when(app.state.branch_menu.is_some(), |d| d.child(crate::review_ui::render_branch_menu(app, cx, &p)))
@@ -373,6 +374,10 @@ impl GitLoomApp {
             return;
         }
         if self.state.msg_history_open {
+            cx.stop_propagation();
+            return;
+        }
+        if self.state.reflog_open {
             cx.stop_propagation();
             return;
         }
@@ -420,6 +425,7 @@ fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window
             app.state.action("rebase_cancel");
         }
         app.state.msg_history_open = false;
+        app.state.reflog_open = false;
         app.state.confirm = None;
         if app.state.rebase_plan.is_empty() && !app.state.conflict_resolver_open {
             app.state.prompt = None;
@@ -722,11 +728,13 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
             ("---".into(), "---"),
             (tr("Interactive Rebase…"), "rebase_plan"),
             (tr("Checkout Revision…"), "prompt:checkout_rev"),
+            (tr("Show Reflog…"), "show_reflog"),
             (tr("Bisect…"), "bisect_start"),
             ("---".into(), "---"),
             (tr("Clone repository…"), "prompt:clone_url"),
             (tr("Open repository…"), "prompt:open_repo"),
             (tr("Commit Template"), "prompt:commit_template"),
+            (tr("Undo Last Commit"), "undo_last_commit"),
             (tr("Refresh"), "refresh"),
             (tr("Open Terminal"), "open_terminal"),
             (tr("Git Settings"), "tab:settings"),
@@ -2388,7 +2396,8 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                     action_btn("compare-marked", "Compare selected", "compare_marked", cx)
                 } else {
                     action_btn("compare-revisions", "Compare revisions…", "compare", cx)
-                }),
+                })
+                .child(action_btn("show-reflog", "Show Reflog…", "show_reflog", cx)),
         )
         .child(
             div()
@@ -3134,6 +3143,135 @@ fn render_msg_history_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Pal
                         .flex_col()
                         .gap(px(1.))
                         .max_h(px(340.))
+                        .overflow_y_scroll()
+                        .children(rows),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_reflog_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let overlay = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(Hsla { a: 0.56, ..p.bg })
+        .occlude();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    if app.state.reflog.is_empty() {
+        rows.push(
+            div()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(tr(if app.state.reflog_loading {
+                    "Loading reflog…"
+                } else {
+                    "No reflog entries"
+                }))
+                .into_any_element(),
+        );
+    }
+    for (idx, entry) in app.state.reflog.iter().enumerate() {
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .child(
+                    Button::new(format!("reflog-{idx}"))
+                        .label(format!(
+                            "{}  {}  {}",
+                            entry.selector,
+                            entry.short(),
+                            entry.subject
+                        ))
+                        .ghost()
+                        .flex_1()
+                        .justify_start()
+                        .h(px(26.))
+                        .px_2()
+                        .text_xs()
+                        .truncate()
+                        .tooltip(format!(
+                            "{}  {}",
+                            entry.hash,
+                            format_log_date(entry.time)
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.action(&format!("reflog_pick:{idx}"));
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new(format!("reflog-reset-{idx}"))
+                        .label(tr("Reset…"))
+                        .ghost()
+                        .h(px(26.))
+                        .px_2()
+                        .text_xs()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.action(&format!("reflog_reset:{idx}"));
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        );
+    }
+    overlay
+        .child(
+            div()
+                .w(px(640.))
+                .max_h(px(520.))
+                .rounded_lg()
+                .border_1()
+                .border_color(p.border)
+                .bg(p.raised)
+                .shadow_lg()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("Reflog")),
+                        )
+                        .child(
+                            Button::new("reflog-x")
+                                .icon(icon(IconName::X, 14.))
+                                .ghost()
+                                .compact()
+                                .w(px(26.))
+                                .h(px(26.))
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    this.state.action("reflog_close");
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(tr(
+                            "Recent HEAD movements. Pick an entry to open its commit, or reset the branch to it.",
+                        )),
+                )
+                .child(
+                    div()
+                        .id("reflog-scroll")
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .max_h(px(380.))
                         .overflow_y_scroll()
                         .children(rows),
                 ),

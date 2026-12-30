@@ -1124,6 +1124,25 @@ impl GitCliService {
         self.ok(&repo.root, &args!["reset", flag, rev])
     }
 
+    /// Undo the latest commit while keeping its changes staged: `reset --soft
+    /// HEAD~1`. A root commit has no parent to reset to, so its `HEAD` ref is
+    /// deleted instead; the index and working tree are left untouched either
+    /// way, so the commit's snapshot stays visible as staged changes.
+    pub fn undo_last_commit(&self, repo: &Repo) -> Result<CommandOutput> {
+        let parent = self.run_in(
+            &repo.root,
+            &args!["rev-parse", "--verify", "--quiet", "HEAD~1"],
+        )?;
+        if parent.code == 0 {
+            return self.reset(repo, "HEAD~1", 0);
+        }
+        let head = self.run_in(&repo.root, &args!["rev-parse", "--verify", "--quiet", "HEAD"])?;
+        if head.code != 0 {
+            return Err(Error::Invalid("Nothing to undo".into()));
+        }
+        self.ok(&repo.root, &args!["update-ref", "-d", "HEAD"])
+    }
+
     pub fn fetch(&self, repo: &Repo, all: bool, prune: bool) -> Result<CommandOutput> {
         let mut a = args!["fetch"];
         if all { a.push("--all".into()); }

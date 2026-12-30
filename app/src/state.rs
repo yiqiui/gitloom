@@ -18,7 +18,7 @@ use gitloom_core::model::{
 };
 use gitloom_core::service::{
     BlameOptions, ChangeAction, CommitOptions, GitCliService, LogQuery, MergeOptions, Progress,
-    RebaseAction, RebaseStep, RepoService, Submodule, ThreeWay, EMPTY_TREE,
+    RebaseAction, RebaseStep, ReflogEntry, RepoService, Submodule, ThreeWay, EMPTY_TREE,
 };
 use gitloom_core::settings::{Settings, UpdatePolicy};
 use gitloom_core::commit_menu::{commit_commands, default_shortcut};
@@ -56,6 +56,8 @@ const FIND_ACTIONS: &[(&str, &str)] = &[
     ("prompt:clone_url", "Clone repository…"),
     ("prompt:open_repo", "Open repository…"),
     ("compare", "Compare revisions…"),
+    ("show_reflog", "Show Reflog…"),
+    ("undo_last_commit", "Undo Last Commit"),
 ];
 
 /// How many commits History fetches per page; "Load more" adds another page.
@@ -275,6 +277,14 @@ pub struct GitLoomState {
     pub msg_history_open: bool,
     /// Deduplicated recent commit messages loaded for the history dialog.
     pub msg_history: Vec<String>,
+    /// True while the reflog dialog is open.
+    pub reflog_open: bool,
+    /// Entries loaded for the reflog dialog, newest first.
+    pub reflog: Vec<ReflogEntry>,
+    pub reflog_loading: bool,
+    /// Commit picked from the reflog: keep its details visible even when it is
+    /// not reachable from the refreshed history list.
+    pinned_commit: Option<String>,
     pub menu: Option<String>,
     /// Commit and its window-space position while the log context menu is open.
     pub context_menu: Option<(Commit, gpui_kit::gpui::Point<gpui_kit::gpui::Pixels>)>,
@@ -432,6 +442,10 @@ impl GitLoomState {
             confirm: None,
             msg_history_open: false,
             msg_history: Vec::new(),
+            reflog_open: false,
+            reflog: Vec::new(),
+            reflog_loading: false,
+            pinned_commit: None,
             menu: std::env::var("GITLOOM_MENU").ok(),
             context_menu: None,
             change_menu: None,
@@ -1278,7 +1292,7 @@ impl GitLoomState {
                             if let Some(selected) = self.selected_commit.clone() {
                                 if let Some(fresh) = self.commits.iter().find(|c| c.hash == selected.hash) {
                                     self.selected_commit = Some(fresh.clone());
-                                } else {
+                                } else if self.pinned_commit.as_deref() != Some(selected.hash.as_str()) {
                                     // A history rewrite moved or removed the selected
                                     // commit. Never leave its stale details on screen.
                                     self.selected_commit = None;
@@ -1311,6 +1325,29 @@ impl GitLoomState {
                             }
                             msgs.truncate(60);
                             self.msg_history = msgs;
+                        }
+                    }
+                }
+                "reflog" => {
+                    self.reflog_loading = false;
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<ReflogEntry>>>() {
+                        match *v {
+                            Ok(mut entries) => {
+                                entries.truncate(60);
+                                self.reflog = entries;
+                            }
+                            Err(e) => self.error = Some(e.to_string()),
+                        }
+                    }
+                }
+                "reflog_commit" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<Commit>>>() {
+                        if let Ok(commits) = *v {
+                            if let Some(first) = commits.first().cloned() {
+                                let hash = first.hash.clone();
+                                self.select_commit(first);
+                                self.pinned_commit = Some(hash);
+                            }
                         }
                     }
                 }
@@ -1941,6 +1978,7 @@ impl GitLoomState {
     pub fn select_commit(&mut self, c: Commit) {
         self.compare = None;
         self.compare_selection.clear();
+        self.pinned_commit = None;
         self.selected_commit = Some(c.clone());
         self.selected_commit_file = None;
         self.diff = None;
@@ -2382,6 +2420,58 @@ impl GitLoomState {
                 self.commit_input_version = self.commit_input_version.wrapping_add(1);
                 self.msg_history_open = false;
             }
+            return;
+        }
+        if key == "show_reflog" {
+            if self.repo.is_none() {
+                return;
+            }
+            self.reflog.clear();
+            self.reflog_loading = true;
+            self.reflog_open = true;
+            self.spawn("reflog", |s, r| s.reflog(r, 60));
+            return;
+        }
+        if key == "reflog_close" {
+            self.reflog_open = false;
+            return;
+        }
+        if let Some(idx) = key.strip_prefix("reflog_pick:") {
+            let idx: usize = idx.parse().unwrap_or(usize::MAX);
+            if let Some(entry) = self.reflog.get(idx).cloned() {
+                self.reflog_open = false;
+                let hash = entry.hash;
+                self.set_tab(Tab::Log);
+                self.spawn("reflog_commit", move |s, r| {
+                    s.log(r, &LogQuery::new(&[hash.as_str()], 1))
+                });
+            }
+            return;
+        }
+        if let Some(idx) = key.strip_prefix("reflog_reset:") {
+            let idx: usize = idx.parse().unwrap_or(usize::MAX);
+            if let Some(entry) = self.reflog.get(idx).cloned() {
+                self.reflog_open = false;
+                self.confirm = Some((
+                    tr("Reset Branch to Reflog Entry"),
+                    trf(
+                        "Move the current branch to {selector} ({hash})? Uncommitted changes stay in the working tree.",
+                        &[("selector", &entry.selector), ("hash", entry.short())],
+                    ),
+                    format!("reflog_reset:{idx}"),
+                ));
+            }
+            return;
+        }
+        if key == "undo_last_commit" {
+            if self.repo.is_none() {
+                return;
+            }
+            self.confirm = Some((
+                tr("Undo Last Commit"),
+                tr("Undo the last commit? Its changes stay staged."),
+                "undo_last_commit".to_string(),
+            ));
             return;
         }
         if key == "open_terminal" {
@@ -3252,7 +3342,15 @@ impl GitLoomState {
     pub fn confirm_yes(&mut self) {
         let Some((_, _, key)) = self.confirm.take() else { return };
         let key = key.as_str();
-        if key.starts_with("history_rebase_plan:") {
+        if let Some(idx) = key.strip_prefix("reflog_reset:") {
+            let idx: usize = idx.parse().unwrap_or(usize::MAX);
+            if let Some(entry) = self.reflog.get(idx).cloned() {
+                let target = entry.hash;
+                self.launch_history("reset", move |s, r| s.reset(r, &target, 1));
+            }
+        } else if key == "undo_last_commit" {
+            self.launch_history("undo_last_commit", |s, r| s.undo_last_commit(r));
+        } else if key.starts_with("history_rebase_plan:") {
             let hash = key["history_rebase_plan:".len()..].to_string();
             self.start_rebase_plan(hash);
         } else if key.starts_with("history_drop:") {

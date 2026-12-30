@@ -72,3 +72,16 @@
 - 外部编辑器 / 终端：diff 工具栏按钮与 Git 菜单入口；Windows 终端用 `cmd /c start` 包装以保留控制台；可配置命令和参数（`external_editor` / `external_terminal`），失败显示原因。手测 Notepad 打开文件成功、PowerShell 12 秒后仍存活。
 - 提交信息历史：提交页「↺」打开对话框，先显示设置里提交过的信息，再由后台 `git log HEAD` 补齐并去重（截 60 条）；点击一条回填提交信息。异步加载，对话框 `.occlude()`，Esc 关闭并拦截底层快捷键。
 - 验证：`cargo +nightly test --workspace --offline` 通过（core 64、core 集成 18、app 19）；Windows 调试版 .tmp/blame-demo 手测 blame 忽略空白/忽略 revision 文件、修订导航、提交信息历史回填。
+
+## 9. 进展（2026-12-30）：reflog 与撤消提交
+
+- Reflog 查看：Log 工具栏「Show Reflog…」和 Git 菜单「Show Reflog…」打开引用日志对话框，列出最近 60 条 `HEAD@{n}`（selector、短 hash、消息、tooltip 完整 hash 与时间）。
+- Reflog 跳转：点条目在 Log 中打开该提交；`pinned_commit` 让已不可达的提交仍保持详情显示，直到用户另选提交。
+- Reflog 重置：每个条目上有 Reset… 按钮，确认框显示 selector 与 hash，确认后 mixed reset 到该提交（未提交修改留在工作区）；执行后自动刷新历史。
+- 撤消上次提交：Git 菜单「Undo Last Commit」，确认后 `reset --soft HEAD~1` 保留改动在暂存区；根提交用 `update-ref -d HEAD` 清空分支引用而保留索引/工作区；无提交时报 “Nothing to undo”。
+- 核心接口：`GitCliService::undo_last_commit`（core/src/service.rs），集成测试 `undo_last_commit_keeps_the_changes_staged_and_handles_a_root_commit` 与 `reflog_lists_head_movements_newest_first`（core/tests/repo.rs）。
+- 本地化：i18n_clean.rs 新增 9 条词条（保持排序）。
+- 验证：`cargo +nightly test --workspace --offline` 通过（core 64、core 集成 20、app 19）；Windows 调试版 .tmp/blame-demo 手测：
+  - Reflog 对话框显示 3 条；对 HEAD@{1} 重置后 main 到 65c908e、新增 reset reflog 条目、历史变 2 条。
+  - 重置后在 Reflog 中选择已不可达的 90f5fe9（Real change），右侧显示其详情与 diff，而历史列表只有 2 条。
+  - Git 菜单 Undo Last Commit 确认后 main 到 05d23ee first，历史 1 条，已暂存修改保留（git status `MM a.txt`）。

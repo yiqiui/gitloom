@@ -835,3 +835,82 @@ fn hunk_actions_stage_unstage_discard_and_partial_selection() {
     svc.apply_hunk_change(&repo, &ureq2, 0, None, ChangeAction::Discard).unwrap();
     assert!(!dir.join("src/fresh2.txt").exists());
 }
+
+fn porcelain(dir: &Path) -> String {
+    String::from_utf8_lossy(&git(dir, &["status", "--porcelain"]).stdout).to_string()
+}
+
+#[test]
+fn undo_last_commit_keeps_the_changes_staged_and_handles_a_root_commit() {
+    let dir = temp_repo("undo-last-commit");
+    let svc = GitCliService::new("git");
+    let repo = open(&dir);
+    let head = || {
+        let out = git(&dir, &["rev-parse", "--verify", "HEAD"]);
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+
+    // A regular commit on top of the root: undo moves HEAD to its parent and
+    // leaves the committed edits staged (both the changed file and the new one).
+    fs::write(dir.join("src/a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+    fs::write(dir.join("src/b.txt"), "brand new\n").unwrap();
+    must(&dir, &["add", "-A"]);
+    commit(&dir, "second", 1_700_000_100);
+    let before = head().expect("second commit exists");
+    let out = svc.undo_last_commit(&repo).unwrap();
+    assert!(out.code == 0);
+    assert_eq!(head().unwrap().len(), 40);
+    assert_ne!(head().unwrap(), before);
+    assert_eq!(git(&dir, &["log", "-1", "--format=%s"]).status.success(), true);
+    assert_eq!(
+        String::from_utf8_lossy(&git(&dir, &["log", "-1", "--format=%s"]).stdout).trim(),
+        "first"
+    );
+    let status = porcelain(&dir);
+    assert!(status.contains(" M src/a.txt") || status.contains("M  src/a.txt"), "{status}");
+    assert!(status.contains("A  src/b.txt"), "{status}");
+    assert!(status.contains("src/a.txt") && !status.contains("?? "), "{status}");
+    // The content is still there, both in the working tree and in the index.
+    assert_eq!(fs::read_to_string(dir.join("src/b.txt")).unwrap(), "brand new\n");
+    assert_eq!(
+        String::from_utf8_lossy(&git(&dir, &["show", ":src/b.txt"]).stdout),
+        "brand new\n"
+    );
+
+    // The root commit: deleting HEAD leaves everything it contained staged.
+    svc.undo_last_commit(&repo).unwrap();
+    assert!(head().is_none());
+    let status = porcelain(&dir);
+    assert!(status.contains("A  src/a.txt") && status.contains("A  src/b.txt"), "{status}");
+    assert!(!status.contains("?? "), "{status}");
+    assert_eq!(fs::read_to_string(dir.join("src/a.txt")).unwrap(), "one\ntwo\nthree\nfour\n");
+
+    // Nothing left to undo: the error is explicit instead of a git failure.
+    let err = svc.undo_last_commit(&repo).unwrap_err();
+    assert!(err.to_string().contains("Nothing to undo"), "{err}");
+}
+
+#[test]
+fn reflog_lists_head_movements_newest_first() {
+    let dir = temp_repo("reflog");
+    let svc = GitCliService::new("git");
+    let repo = open(&dir);
+    fs::write(dir.join("src/a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+    must(&dir, &["add", "-A"]);
+    commit(&dir, "second", 1_700_000_100);
+    let head = String::from_utf8_lossy(&git(&dir, &["rev-parse", "HEAD"]).stdout)
+        .trim()
+        .to_string();
+
+    let entries = svc.reflog(&repo, 20).unwrap();
+    assert!(entries.len() >= 2, "{entries:?}");
+    assert_eq!(entries[0].hash, head);
+    assert_eq!(entries[0].selector, "HEAD@{0}");
+    assert!(entries[0].subject.contains("second"), "{:?}", entries[0]);
+    assert!(entries.iter().any(|e| e.subject.contains("first")), "{entries:?}");
+    assert_eq!(entries[0].short().len(), 9);
+    assert!(entries.iter().all(|e| e.time > 0));
+    let limited = svc.reflog(&repo, 1).unwrap();
+    assert_eq!(limited.len(), 1);
+    assert_eq!(limited[0].hash, head);
+}

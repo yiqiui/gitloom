@@ -122,6 +122,8 @@
 | 多仓库会话 / Push-Fetch-Update All | F | 完整 |
 | Blame 视图 / 修订选择 / 在修订中打开 | F | 完整 |
 | Init/Clone/Rollback/Undo/Ignore/Diff/External Diff/Console | F | 完整 |
+| Reflog 查看 / 跳转 / 重置 | F | Log 工具栏与 Git 菜单 Show Reflog…；点条目打开提交（含不可达提交），Reset… 确认后 mixed reset |
+| 撤消上次提交（Undo Last Commit） | F | Git 菜单；确认后 soft reset，改动保留在暂存区；根提交用 `update-ref -d HEAD` |
 | GitHub/GitLab 认证、SSH/GPG 密钥 UI | F | 依赖 `gh` 登录；SSH key 与 GPG signing key 有 UI 配置 |
 
 ## 仍缺项
