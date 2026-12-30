@@ -52,6 +52,7 @@ const FIND_ACTIONS: &[(&str, &str)] = &[
     ("commit_generate_message", "Generate with AI"),
     ("commit_apply_template", "Template"),
     ("menu:git", "Git Menu"),
+    ("open_terminal", "Open Terminal"),
     ("prompt:clone_url", "Clone repository…"),
     ("prompt:open_repo", "Open repository…"),
     ("compare", "Compare revisions…"),
@@ -270,6 +271,10 @@ pub struct GitLoomState {
     /// the shared input widget with the new prompt's initial text.
     pub prompt_version: u64,
     pub confirm: Option<(String, String, String)>,
+    /// True while the commit-message history dialog is open.
+    pub msg_history_open: bool,
+    /// Deduplicated recent commit messages loaded for the history dialog.
+    pub msg_history: Vec<String>,
     pub menu: Option<String>,
     /// Commit and its window-space position while the log context menu is open.
     pub context_menu: Option<(Commit, gpui_kit::gpui::Point<gpui_kit::gpui::Pixels>)>,
@@ -425,6 +430,8 @@ impl GitLoomState {
             prompt: None,
             prompt_version: 0,
             confirm: None,
+            msg_history_open: false,
+            msg_history: Vec::new(),
             menu: std::env::var("GITLOOM_MENU").ok(),
             context_menu: None,
             change_menu: None,
@@ -576,6 +583,37 @@ impl GitLoomState {
     pub fn save_settings(&mut self) {
         let _ = self.settings.save();
         gitloom_core::i18n::set_lang(self.settings.lang);
+    }
+
+    /// Record a used commit message in the settings history (deduplicated,
+    /// newest first, capped) so the message dialog can offer it again.
+    pub fn remember_commit_message(&mut self, msg: &str) {
+        push_commit_history(&mut self.settings.commit_history, msg);
+        self.save_settings();
+    }
+
+    /// Open the user's configured external terminal (or an OS default) at the
+    /// repository root.
+    pub fn open_external_terminal(&self) -> Result<(), String> {
+        let Some(repo) = self.repo.as_ref() else {
+            return Err(tr("No repository open"));
+        };
+        launch_external(self.settings.external_terminal.as_deref(), None, &repo.root, true)
+    }
+
+    /// Open a file (absolute path) in the user's configured external editor
+    /// (or an OS default).
+    pub fn open_external_editor(&self, path: &str) -> Result<(), String> {
+        let Some(repo) = self.repo.as_ref() else {
+            return Err(tr("No repository open"));
+        };
+        let abs = repo.root.join(path);
+        launch_external(
+            self.settings.external_editor.as_deref(),
+            Some(&abs.display().to_string()),
+            &repo.root,
+            false,
+        )
     }
 
     pub fn spawn<F, V>(&mut self, key: impl Into<String>, job: F)
@@ -2287,6 +2325,7 @@ impl GitLoomState {
                 self.error = Some(tr("Please enter a commit message"));
                 return;
             }
+            self.remember_commit_message(&msg);
             let Some(options) = self.commit_options(msg, Vec::new(), false) else {
                 return;
             };
@@ -2299,6 +2338,62 @@ impl GitLoomState {
                 });
             } else {
                 self.run_op(move |s, r| s.commit(r, &options));
+            }
+            return;
+        }
+        if key == "commit_show_history" {
+            // Settings history (what the user actually typed) first, then git
+            // log HEAD, deduplicated, newest first, capped.
+            let mut msgs: Vec<String> = self.settings.commit_history.clone();
+            if let Some(repo) = self.repo.as_ref() {
+                if let Ok(commits) = self.service.log(repo, &LogQuery::new(&["HEAD"], 40)) {
+                    for c in commits {
+                        let msg = c.message().trim_end().to_string();
+                        if msg.trim().is_empty() || msgs.iter().any(|m| m == &msg) {
+                            continue;
+                        }
+                        msgs.push(msg);
+                    }
+                }
+            }
+            msgs.truncate(60);
+            self.msg_history = msgs;
+            self.msg_history_open = true;
+            return;
+        }
+        if key == "msg_history_close" {
+            self.msg_history_open = false;
+            return;
+        }
+        if let Some(idx) = key.strip_prefix("msg_history_pick:") {
+            let idx: usize = idx.parse().unwrap_or(usize::MAX);
+            if let Some(msg) = self.msg_history.get(idx).cloned() {
+                self.commit_message = msg;
+                self.commit_input_version = self.commit_input_version.wrapping_add(1);
+                self.msg_history_open = false;
+            }
+            return;
+        }
+        if key == "open_terminal" {
+            match self.open_external_terminal() {
+                Ok(()) => self.notice = Some(tr("Opened terminal")),
+                Err(e) => self.error = Some(e),
+            }
+            return;
+        }
+        if let Some(rel) = key.strip_prefix("open_editor:") {
+            let path = if rel.is_empty() {
+                self.selected_change.as_ref().map(|c| c.path.clone())
+            } else {
+                Some(rel.to_string())
+            };
+            let Some(path) = path else {
+                self.error = Some(tr("No file selected"));
+                return;
+            };
+            match self.open_external_editor(&path) {
+                Ok(()) => self.notice = Some(tr("Opened in editor")),
+                Err(e) => self.error = Some(e),
             }
             return;
         }
@@ -2540,6 +2635,14 @@ impl GitLoomState {
                 "blame_ignore_revs" => (
                     tr("Ignore Revisions File"),
                     self.blame_ignore_revs.clone().unwrap_or_default(),
+                ),
+                "external_editor" => (
+                    tr("External editor command (e.g. code -g)"),
+                    self.settings.external_editor.clone().unwrap_or_default(),
+                ),
+                "external_terminal" => (
+                    tr("External terminal command"),
+                    self.settings.external_terminal.clone().unwrap_or_default(),
                 ),
                 "clone_url" => {
                     self.clone_dir = self.settings.default_clone_dir.clone().unwrap_or_else(|| {
@@ -2967,6 +3070,7 @@ impl GitLoomState {
                 self.error = Some(tr("No local changes"));
                 return;
             }
+            self.remember_commit_message(&msg);
             let Some(options) = self.commit_options(msg, paths, true) else {
                 return;
             };
@@ -3412,6 +3516,16 @@ impl GitLoomState {
                 self.settings.ssh_key = (!value.is_empty()).then(|| value.clone());
                 self.rebuild_service();
                 self.save_settings();
+            }
+            "external_editor" => {
+                self.settings.external_editor = (!value.trim().is_empty()).then(|| value.trim().to_string());
+                self.save_settings();
+                self.notice = Some(tr("Saved"));
+            }
+            "external_terminal" => {
+                self.settings.external_terminal = (!value.trim().is_empty()).then(|| value.trim().to_string());
+                self.save_settings();
+                self.notice = Some(tr("Saved"));
             }
             w if w.starts_with("rebase_message:") => {
                 let idx: usize = w["rebase_message:".len()..].parse().unwrap_or(usize::MAX);
@@ -3889,12 +4003,117 @@ fn split_log_tokens(value: &str) -> Vec<String> {
     out
 }
 
+/// Push a commit message onto the history list: deduplicated, newest first,
+/// capped at 30 entries; blank messages are ignored.
+fn push_commit_history(history: &mut Vec<String>, msg: &str) {
+    let msg = msg.trim_end().to_string();
+    if msg.trim().is_empty() {
+        return;
+    }
+    history.retain(|m| m != &msg);
+    history.insert(0, msg);
+    history.truncate(30);
+}
+
+/// Default external tool command line per OS: a terminal shell, or a plain
+/// text editor for files.
+fn default_external(terminal: bool) -> Vec<String> {
+    if cfg!(target_os = "macos") {
+        if terminal {
+            vec!["open".into(), "-a".into(), "Terminal".into()]
+        } else {
+            vec!["open".into(), "-t".into()]
+        }
+    } else if cfg!(target_os = "windows") {
+        if terminal {
+            vec!["powershell".into(), "-NoExit".into()]
+        } else {
+            vec!["notepad".into()]
+        }
+    } else if terminal {
+        vec!["x-terminal-emulator".into()]
+    } else {
+        vec!["xdg-open".into()]
+    }
+}
+
+/// Launch an external editor or terminal. `configured` is the user's saved
+/// command line (program plus fixed arguments); when `None`/empty an
+/// OS-appropriate default is used. `arg` (e.g. the absolute file path) is
+/// appended when present, and the process runs with `cwd` as working
+/// directory. Detaches immediately — the tool's lifetime is its own.
+fn launch_external(
+    configured: Option<&str>,
+    arg: Option<&str>,
+    cwd: &std::path::Path,
+    terminal: bool,
+) -> Result<(), String> {
+    let mut parts = match configured.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(cmd) => split_log_tokens(cmd),
+        None => default_external(terminal),
+    };
+    if parts.is_empty() {
+        return Err(tr("External tool command is empty"));
+    }
+    if let Some(arg) = arg {
+        parts.push(arg.to_string());
+    }
+    #[cfg(windows)]
+    if terminal {
+        use std::os::windows::process::CommandExt;
+        // A direct CreateProcess from this windowless GUI app leaves some
+        // terminal programs (powershell.exe) dead within seconds even with
+        // -NoExit and null stdio. Going through `cmd /c start` re-launches
+        // via ShellExecute, which gives the child its own clean console and
+        // environment. The empty quoted title makes the first quoted token
+        // be treated as the window title, not the program.
+        let mut argv = vec!["/C".to_string(), "start".to_string(), String::new()];
+        argv.extend(parts);
+        parts = argv;
+        let mut cmd = std::process::Command::new("cmd");
+        // CREATE_NO_WINDOW on the wrapper itself: cmd exits immediately
+        // after `start` and must not flash a console of its own.
+        cmd.creation_flags(0x0800_0000);
+        cmd.args(&parts).current_dir(cwd);
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.spawn().map(|_| ()).map_err(|e| {
+            trf("Failed to launch {app}: {err}", &[("app", &parts[3]), ("err", &e.to_string())])
+        })?;
+        return Ok(());
+    }
+    let mut cmd = std::process::Command::new(&parts[0]);
+    cmd.args(&parts[1..]).current_dir(cwd);
+    // Detached launch: never hand our own stdio handles to the child. A GUI
+    // process (no console) passes invalid inherited handles, and console
+    // programs like powershell.exe exit immediately when they receive them
+    // even with -NoExit. Null stdio gives the child fresh handles; with
+    // CREATE_NEW_CONSOLE (terminals) they point at the new console.
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NEW_CONSOLE: give terminal tools their own window instead of
+        // inheriting the GUI process's (hidden) console.
+        if terminal {
+            cmd.creation_flags(0x0000_0010);
+        }
+    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| trf("Failed to launch {app}: {err}", &[("app", &parts[0]), ("err", &e.to_string())]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::GitLoomState;
     use super::split_log_search;
     use super::ordered_commit_pair;
     use super::auto_fetch_interval;
+    use super::{push_commit_history, default_external};
     use gitloom_core::model::Commit;
 
     #[test]
@@ -3926,6 +4145,41 @@ mod tests {
         assert_eq!(until, "2 days ago");
         let (grep, _, _, _, _) = split_log_search("plain message");
         assert_eq!(grep, "plain message");
+    }
+
+    #[test]
+    fn external_defaults_are_os_appropriate() {
+        let editor = super::default_external(false);
+        let terminal = super::default_external(true);
+        assert!(!editor.is_empty());
+        assert!(!terminal.is_empty());
+        if cfg!(target_os = "windows") {
+            assert_eq!(editor[0], "notepad");
+            assert_eq!(terminal[0], "powershell");
+        }
+    }
+
+    #[test]
+    fn commit_history_push_dedupes_and_caps() {
+        let mut history: Vec<String> = Vec::new();
+        for _ in 0..35 {
+            push_commit_history(&mut history, "a");
+        }
+        assert_eq!(history, vec!["a".to_string()]);
+        push_commit_history(&mut history, "first\n\nbody line\n");
+        assert_eq!(history[0], "first\n\nbody line");
+        push_commit_history(&mut history, "b");
+        push_commit_history(&mut history, "first\n\nbody line");
+        assert_eq!(history[0], "first\n\nbody line");
+        assert_eq!(history[1], "b");
+        push_commit_history(&mut history, "   ");
+        assert_eq!(history.len(), 3);
+    }
+
+    #[test]
+    fn find_action_exposes_open_terminal() {
+        let hits = GitLoomState::find_action_matches("terminal");
+        assert!(hits.iter().any(|(k, _)| *k == "open_terminal"));
     }
 
     #[test]

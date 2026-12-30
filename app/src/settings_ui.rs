@@ -1083,6 +1083,8 @@ fn git_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<An
     let effective_path = s.git_path.clone().unwrap_or_else(|| tr("git (from PATH)"));
     let proxy = s.proxy.clone().unwrap_or_else(|| tr("System default"));
     let key = s.ssh_key.clone().unwrap_or_else(|| tr("SSH agent / default"));
+    let editor = s.external_editor.clone().unwrap_or_else(|| tr("(OS default)"));
+    let terminal = s.external_terminal.clone().unwrap_or_else(|| tr("(OS default)"));
     let clone_dir = s.default_clone_dir.clone().unwrap_or_else(|| std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_else(|_| ".".into()));
 
     let mut blocks = vec![page_intro("Git", "Configure the Git executable, network access and update strategy.", p)];
@@ -1093,6 +1095,8 @@ fn git_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<An
             row("Git executable", effective_path, outline_button("git-exe", "Change", "prompt:git_path", cx, p).into_any_element(), p),
             row("HTTP(S) proxy", proxy, outline_button("git-proxy", "Change", "prompt:proxy", cx, p).into_any_element(), p),
             row("SSH private key", key, outline_button("git-ssh", "Change", "prompt:ssh_key", cx, p).into_any_element(), p),
+            row("External editor", editor, outline_button("git-editor", "Change", "prompt:external_editor", cx, p).into_any_element(), p),
+            row("External terminal", terminal, outline_button("git-terminal", "Change", "prompt:external_terminal", cx, p).into_any_element(), p),
             row("Default clone directory", clone_dir, outline_button("git-clone-dir", "Change", "prompt:clone_dir", cx, p).into_any_element(), p),
         ],
         p,

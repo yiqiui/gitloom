@@ -214,6 +214,10 @@ pub struct Settings {
     pub signing_key: Option<String>,
     /// Recently used commit messages, newest first.
     pub commit_history: Vec<String>,
+    /// Command line of the external editor (e.g. `code -g`); empty = OS default.
+    pub external_editor: Option<String>,
+    /// Command line of the external terminal (e.g. `wt -d`); empty = OS default.
+    pub external_terminal: Option<String>,
 }
 
 impl Default for Settings {
@@ -258,6 +262,8 @@ impl Default for Settings {
             signing_format: "gpg".to_string(),
             signing_key: None,
             commit_history: Vec::new(),
+            external_editor: None,
+            external_terminal: None,
         }
     }
 }

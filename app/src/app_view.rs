@@ -337,6 +337,7 @@ pub(crate) fn render_shell(
             d.child(render_dialog(app, cx, &p))
         })
         .when(!app.state.rebase_plan.is_empty(), |d| d.child(render_rebase_dialog(app, cx, &p)))
+        .when(app.state.msg_history_open, |d| d.child(render_msg_history_dialog(app, cx, &p)))
         .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, window.viewport_size())))
         .when(app.state.change_menu.is_some(), |d| d.child(crate::review_ui::render_change_menu(app, cx, &p)))
         .when(app.state.branch_menu.is_some(), |d| d.child(crate::review_ui::render_branch_menu(app, cx, &p)))
@@ -722,6 +723,7 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
             (tr("Open repository…"), "prompt:open_repo"),
             (tr("Commit Template"), "prompt:commit_template"),
             (tr("Refresh"), "refresh"),
+            (tr("Open Terminal"), "open_terminal"),
             (tr("Git Settings"), "tab:settings"),
         ],
         "view" => vec![
@@ -1712,6 +1714,20 @@ fn render_commit_page(
                                     this.state.action("commit_apply_template");
                                     cx.notify();
                                 })),
+                        )
+                        .child(
+                            Button::new("msg-history")
+                                .icon(crate::icon_art::Glyph::History.icon(13.))
+                                .ghost()
+                                .compact()
+                                .w(px(24.))
+                                .h(px(24.))
+                                .flex_shrink_0()
+                                .tooltip(tr("Commit message history"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.state.action("commit_show_history");
+                                    cx.notify();
+                                })),
                         ),
                 ),
         )
@@ -1839,7 +1855,21 @@ fn render_commit_page(
             .when_some(app.state.selected_change.clone(), |d, c| {
                 let follow = format!("follow_history:{}", c.path);
                 let blame = format!("blame:{}", c.path);
+                let editor = format!("open_editor:{}", c.path);
                 d.child(
+                    Button::new("diff-editor")
+                        .icon(icon(IconName::FileCode, 13.))
+                        .ghost()
+                        .compact()
+                        .w(px(24.))
+                        .h(px(24.))
+                        .flex_shrink_0()
+                        .tooltip(tr("Open in Editor"))
+                        .on_click(cx.listener(move |this, _, _, _| {
+                            this.state.action(&editor)
+                        })),
+                )
+                .child(
                     Button::new("diff-follow")
                         .icon(icon(IconName::ScrollText, 13.))
                         .ghost()
@@ -2997,6 +3027,109 @@ fn render_rebase_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette)
                                     this.state.action("rebase_run");
                                 })),
                         ),
+        ),
+        )
+        .into_any_element()
+}
+
+/// IDEA-style dialog offering recently used commit messages (newest first);
+/// picking one refills the commit message textarea.
+fn render_msg_history_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let overlay = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(Hsla { a: 0.56, ..p.bg });
+    let mut rows: Vec<AnyElement> = Vec::new();
+    if app.state.msg_history.is_empty() {
+        rows.push(
+            div()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(tr("No commit messages recorded yet"))
+                .into_any_element(),
+        );
+    }
+    for (idx, msg) in app.state.msg_history.iter().enumerate() {
+        let mut lines = msg.lines();
+        let subject = lines.next().unwrap_or("").trim().to_string();
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .child(
+                    Button::new(format!("msg-history-{idx}"))
+                        .label(if subject.is_empty() { tr("(no subject)") } else { subject })
+                        .ghost()
+                        .w_full()
+                        .h(px(26.))
+                        .px_2()
+                        .text_xs()
+                        .truncate()
+                        .tooltip(tr(msg))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.action(&format!("msg_history_pick:{idx}"));
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        );
+    }
+    overlay
+        .child(
+            div()
+                .w(px(560.))
+                .max_h(px(480.))
+                .rounded_lg()
+                .border_1()
+                .border_color(p.border)
+                .bg(p.raised)
+                .shadow_lg()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("Commit message history")),
+                        )
+                        .child(
+                            Button::new("msg-history-x")
+                                .icon(icon(IconName::X, 14.))
+                                .ghost()
+                                .compact()
+                                .w(px(26.))
+                                .h(px(26.))
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    this.state.action("msg_history_close");
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(tr("Pick a message to reuse it. Newest first.")),
+                )
+                .child(
+                    div()
+                        .id("msg-history-scroll")
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .max_h(px(340.))
+                        .overflow_y_scroll()
+                        .children(rows),
                 ),
         )
         .into_any_element()
