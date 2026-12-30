@@ -121,3 +121,25 @@
 - 工具栏：Refresh（重新读取状态）、Pull（`git lfs pull`）、Fetch（`git lfs fetch`）、Prune（`git lfs prune`）、Track Pattern（输入模式 → `git lfs track`）、Install（`git lfs install`）。
 - 核心接口（core/src/service.rs）：`LfsFile` / `LfsStatus`，`lfs_status`、`lfs_pull`、`lfs_fetch`、`lfs_prune`、`lfs_track`、`lfs_untrack`、`lfs_install`；纯解析函数 `parse_lfs_files` / `parse_lfs_patterns`；单测 `parses_git_lfs_ls_files_output` 与集成测试 `lfs_track_status_untrack_and_pull_flow`。
 - 验证：`cargo +nightly test --workspace --offline` 通过（core unit 67、core integration 21、app 19）。Windows 上用 `.tmp/lfs-probe` 仓库启动真实 GUI：页面显示 `git-lfs/3.7.1`、模式 `*.bin` 与文件 `a.bin`（`c775e7b757 · 10 B · 已下载`）；Track Pattern 对话框提交后 `.gitattributes` 新增模式并刷新列表；Untrack 后该模式被移除。手测中发现并修复版本行重复显示 `git-lfs git-lfs/...` 前缀的问题；中文输入法下输入 `*.psd` 会变成全角 `*。psd`，属输入法行为，已在测试仓库清理。
+
+## 14. 进展（2026-12-30）：分支栈（Stacked branches）与 AI 拆提交
+
+### 分支栈
+- 分支页新增折叠的 `STACK` 区块（`app/src/app_view.rs`）：从当前分支沿 `branch.<name>.gitloomParent` 向上回溯并 root-first 展示整条链（`StackBranch { name, parent, subject, is_current }`，最多 32 层、防环）；每行显示签出（非当前行）、重建栈、解除关联按钮；分支工具栏新增 `New Stack Branch`。
+- 核心接口（`core/src/service.rs`）：`stack_parent`（读 `git config branch.<n>.gitloomParent` 且仅在该父分支本地存在时可见）、`stack`、`stack_create_branch`（`git switch -c <name>` + 把原分支记为父）、`stack_restack`（`git rebase <parent> <branch>`，只重建该分支）、`stack_unlink`（`git config --unset`，容忍退出码 5）、`local_branch_exists`。
+- 交互：新建堆叠分支走 prompt；重建栈/解除关联弹出确认框（说明 rebase 或保留分支及提交）；完成后忽略操作并刷新状态（`stack` 事件）。
+- i18n：新增 24 条堆叠分支/拆分提交文案（9 语言），并修正确认文案为 `Restack {name} onto its parent branch?`。
+
+### AI 拆提交（Split Commit）
+- 提交右键菜单新增 `Split Commit (AI)…`（`COMMAND_SPLIT = "history_split"`，仅 HEAD 可拆分）；在 `app/src/state.rs` 中 `start_split_plan(hash)` 校验 HEAD 一致、最低 2 个文件后读取 commit 文件列表与 `git show --format= --no-color --first-parent <hash>` diff，调用 `generate_split_plan(&diff, &files, llm)`。
+- AI 规划（`core/src/ai_commit.rs`）：`SplitGroup` / `SplitPlan { groups, engine, fallback_reason }`、`parse_split_plan`、`generate_split_plan_llm`、`split_plan_local`、`split_bucket`（docs / tests / build config / code 模块分桶）、`generate_split_plan` 在无 LLM 或调用失败时回退本地规则并给出 `fallback_reason`。
+- 确认对话框显示每个分组的提交信息、文件列表与“编辑”按钮（`split_msg:N` prompt 改写组消息）；`confirm_split` 调用 `split_commit(repo, &groups)` 把最新提交改写为多个提交（逐组 `git add -A -- <files>` + commit，最后清理工作区），并提示 `Commit split into {count} commits`。
+- 核心测试新增：`core/tests/repo.rs` 的 `branch_stack_records_parents_and_restacks`、`split_commit_rewrites_head_into_several_commits`，以及 `ai_commit` 的拆分规划解析单测。
+
+### 验证
+- `cargo +nightly check --workspace --offline` 通过；`cargo +nightly test --workspace --offline` 通过（app 19、core 69、core integration 23）。
+- Windows 调试版真实 GUI（`.tmp/stack-demo`，main → feat/login → feat/login-ui → feat/login-check，中文界面）手测：
+  - 分支页显示 STACK 区块（4 项）；点击“新建堆叠分支”输入 `feat/login-check` 后 `branch.feat/login-check.gitloomParent=feat/login-ui`、当前分支切换成功。
+  - 给 main 推进一个 commit 后点击 feat/login 的“重建栈”，确认对话框出现（修复文案后为中文）→ 确认后 `git log feat/login` 显示 `1815da5 feat: login form` 基于 `1367b9f chore: main moves`。
+  - 点击“解除关联”→ 确认后 `branch.feat/login.gitloomParent` 被移除，分支与提交保持不变。
+  - 右键 HEAD（含 `src/login.rs`、`docs/login.md`、`tests/login_test.rs` 的提交）→“拆分提交（AI）…”→ 对话框展示 3 个本地规则分组并可编辑消息；点击“拆分”后 `git log` 变为 `test: update tests`、`docs: update documentation`、`feat(code): update code module` 三个提交，右下角提示“提交已拆分为 3 个提交”。

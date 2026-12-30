@@ -947,3 +947,106 @@ fn lfs_status_reports_patterns_and_file_download_state() {
     let st = svc.lfs_status(&repo).unwrap();
     assert!(st.patterns.is_empty(), "{:?}", st.patterns);
 }
+
+#[test]
+fn branch_stack_records_parents_and_restacks() {
+    let dir = temp_repo("stack");
+    let svc = GitCliService::new("git");
+    let repo = open(&dir);
+
+    // main -> feature/login -> feature/ui
+    let out = svc.stack_create_branch(&repo, "feature/login").unwrap();
+    assert!(out.cmd.contains("switch -c"), "{}", out.cmd);
+    fs::write(dir.join("src/b.txt"), "login\n").unwrap();
+    must(&dir, &["add", "-A"]);
+    commit(&dir, "add login", 1_700_000_010);
+
+    let out = svc.stack_create_branch(&repo, "feature/ui").unwrap();
+    assert!(out.cmd.contains("switch -c"), "{}", out.cmd);
+    fs::write(dir.join("src/c.txt"), "ui\n").unwrap();
+    must(&dir, &["add", "-A"]);
+    commit(&dir, "add ui", 1_700_000_020);
+
+    let stack = svc.stack(&repo).unwrap();
+    let names: Vec<&str> = stack.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, vec!["main", "feature/login", "feature/ui"]);
+    assert!(stack[2].is_current);
+    assert_eq!(stack[2].parent.as_deref(), Some("feature/login"));
+    assert_eq!(stack[1].parent.as_deref(), Some("main"));
+    assert_eq!(stack[0].parent, None);
+    assert!(stack[2].subject.contains("add ui"), "{:?}", stack[2]);
+
+    // Move the parent branch forward, then restack the child on top of it.
+    must(&dir, &["switch", "feature/login"]);
+    fs::write(dir.join("src/d.txt"), "more\n").unwrap();
+    must(&dir, &["add", "-A"]);
+    commit(&dir, "extend login", 1_700_000_030);
+    let parent_tip = String::from_utf8_lossy(&git(&dir, &["rev-parse", "feature/login"]).stdout)
+        .trim()
+        .to_string();
+
+    must(&dir, &["switch", "feature/ui"]);
+    let out = svc.stack_restack(&repo, "feature/ui").unwrap();
+    assert!(out.cmd.contains("rebase"), "{}", out.cmd);
+    let base = String::from_utf8_lossy(&git(&dir, &["merge-base", "feature/login", "feature/ui"]).stdout)
+        .trim()
+        .to_string();
+    assert_eq!(base, parent_tip);
+    let log_out = git(&dir, &["log", "--format=%s", "feature/login..feature/ui"]);
+    let log = String::from_utf8_lossy(&log_out.stdout);
+    assert!(log.contains("add ui"), "{log}");
+
+    // Unlinking keeps the branch but removes the stack parent.
+    let out = svc.stack_unlink(&repo, "feature/ui").unwrap();
+    assert!(out.cmd.contains("config --unset"), "{}", out.cmd);
+    assert!(svc.stack_parent(&repo, "feature/ui").is_none());
+    let stack = svc.stack(&repo).unwrap();
+    assert_eq!(stack.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), vec!["feature/ui"]);
+    assert!(svc.stack_restack(&repo, "feature/ui").is_err());
+}
+
+#[test]
+fn split_commit_rewrites_head_into_several_commits() {
+    let dir = temp_repo("split");
+    let svc = GitCliService::new("git");
+    let repo = open(&dir);
+    let parent = String::from_utf8_lossy(&git(&dir, &["rev-parse", "HEAD"]).stdout).trim().to_string();
+
+    fs::write(dir.join("README.md"), "docs\n").unwrap();
+    fs::write(dir.join("src/b.txt"), "code\n").unwrap();
+    must(&dir, &["add", "-A"]);
+    commit(&dir, "mixed change", 1_700_000_050);
+    let mixed = String::from_utf8_lossy(&git(&dir, &["rev-parse", "HEAD"]).stdout).trim().to_string();
+
+    // A dirty working tree must be rejected before anything is moved.
+    fs::write(dir.join("scratch.txt"), "x\n").unwrap();
+    let err = svc.split_commit(&repo, &[("docs".to_string(), vec!["README.md".to_string()])]).unwrap_err();
+    assert!(err.to_string().contains("Commit or stash"), "{err}");
+    let _ = fs::remove_file(dir.join("scratch.txt"));
+    let head = String::from_utf8_lossy(&git(&dir, &["rev-parse", "HEAD"]).stdout).trim().to_string();
+    assert_eq!(head, mixed);
+
+    let groups = vec![
+        ("docs: add readme".to_string(), vec!["README.md".to_string()]),
+        ("feat: add b".to_string(), vec!["src/b.txt".to_string()]),
+    ];
+    let hashes = svc.split_commit(&repo, &groups).unwrap();
+    assert_eq!(hashes.len(), 2);
+    assert_ne!(hashes[0], mixed);
+
+    let subjects_out = git(&dir, &["log", "--format=%s", "HEAD~2..HEAD"]);
+    let subjects = String::from_utf8_lossy(&subjects_out.stdout);
+    assert!(subjects.contains("docs: add readme"), "{subjects}");
+    assert!(subjects.contains("feat: add b"), "{subjects}");
+    let first: Vec<String> = String::from_utf8_lossy(&git(&dir, &["show", "--stat", "--format=", "HEAD~1"]).stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert!(first.iter().any(|l| l.contains("README.md")), "{first:?}");
+    assert!(!first.iter().any(|l| l.contains("src/b.txt")), "{first:?}");
+    let base = String::from_utf8_lossy(&git(&dir, &["rev-parse", "HEAD~2"]).stdout).trim().to_string();
+    assert_eq!(base, parent);
+    let status_out = git(&dir, &["status", "--porcelain"]);
+    let status = String::from_utf8_lossy(&status_out.stdout);
+    assert!(status.trim().is_empty(), "{status}");
+}

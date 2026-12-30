@@ -360,6 +360,18 @@ pub fn parse_submodules(text: &str) -> Vec<Submodule> {
         .collect()
 }
 
+/// One branch in a stack. The parent comes from the `branch.<name>.gitloomParent`
+/// config key, which GitLoom writes when a stacked branch is created.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StackBranch {
+    pub name: String,
+    pub parent: Option<String>,
+    /// Subject line of the branch tip, used as the row subtitle.
+    pub subject: String,
+    /// True for the checked-out branch (always the last entry of a stack).
+    pub is_current: bool,
+}
+
 /// One file registered with Git LFS, as reported by `git lfs ls-files --long --size`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LfsFile {
@@ -890,6 +902,39 @@ impl GitCliService {
         Ok(result)
     }
 
+    /// Splits the HEAD commit into one commit per `(message, files)` group.
+    ///
+    /// The commit is unwound with `reset --soft <parent>`, the index is reset to the
+    /// parent so every changed file shows up as a pending addition, and then each
+    /// group's files are staged and committed in order. Requires a clean working
+    /// tree: otherwise user changes could not be told apart from the commit's.
+    pub fn split_commit(&self, repo: &Repo, groups: &[(String, Vec<String>)]) -> Result<Vec<String>> {
+        if groups.is_empty() {
+            return Err(Error::Invalid("A split needs at least one commit".to_string()));
+        }
+        let parent = self.run_in(&repo.root, &args!["rev-parse", "--verify", "--quiet", "HEAD~1"])?;
+        if parent.code != 0 {
+            return Err(Error::Invalid("Cannot split a root commit".to_string()));
+        }
+        let parent = parent.stdout.trim().to_string();
+        let status = self.out(&repo.root, &args!["status", "--porcelain"])?;
+        if !status.trim().is_empty() {
+            return Err(Error::Invalid("Commit or stash your changes before splitting a commit".to_string()));
+        }
+        self.ok(&repo.root, &args!["reset", "--soft", &parent])?;
+        self.ok(&repo.root, &args!["reset"])?;
+        let mut hashes = Vec::new();
+        for (message, files) in groups {
+            let mut add = args!["add", "-A", "--"];
+            add.extend(files.iter().cloned());
+            self.ok(&repo.root, &add)?;
+            self.ok(&repo.root, &args!["commit", "--no-verify", "-m", message])?;
+            let hash = self.out(&repo.root, &args!["rev-parse", "HEAD"])?.trim().to_string();
+            hashes.push(hash);
+        }
+        Ok(hashes)
+    }
+
     /// Discards local changes. Unversioned files are deleted, tracked files restored from HEAD.
     pub fn rollback(
         &self,
@@ -1231,6 +1276,87 @@ impl GitCliService {
 
     pub fn rename_branch(&self, repo: &Repo, old: &str, new: &str) -> Result<CommandOutput> {
         self.ok(&repo.root, &args!["branch", "-m", old, new])
+    }
+
+    /// Reads the recorded stack parent of `branch`.
+    pub fn stack_parent(&self, repo: &Repo, branch: &str) -> Option<String> {
+        let key = format!("branch.{branch}.gitloomParent");
+        let out = self.run_in(&repo.root, &args!["config", "--get", &key]).ok()?;
+        if out.code != 0 {
+            return None;
+        }
+        let value = out.stdout.trim().to_string();
+        (!value.is_empty()).then_some(value)
+    }
+
+    fn local_branch_exists(&self, repo: &Repo, name: &str) -> bool {
+        let r = self.run_in(
+            &repo.root,
+            &args!["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")],
+        );
+        matches!(r, Ok(o) if o.code == 0)
+    }
+
+    /// The stack containing the checked-out branch: root first, current branch last.
+    ///
+    /// Parent links are read from config; links to branches that no longer exist
+    /// stop the walk, and a visited set guards against hand-edited cycles.
+    pub fn stack(&self, repo: &Repo) -> Result<Vec<StackBranch>> {
+        let cur = self.out(&repo.root, &args!["branch", "--show-current"])?.trim().to_string();
+        if cur.is_empty() {
+            return Err(Error::Invalid("Check out a branch to see its stack".to_string()));
+        }
+        let mut entries: Vec<StackBranch> = Vec::new();
+        let mut next = Some(cur);
+        while let Some(name) = next.take() {
+            if entries.iter().any(|b| b.name == name) || entries.len() >= 32 {
+                break;
+            }
+            let subject = self
+                .out(&repo.root, &args!["log", "-1", "--format=%s", &name])
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let parent = self.stack_parent(repo, &name).filter(|p| self.local_branch_exists(repo, p));
+            let is_current = entries.is_empty();
+            entries.push(StackBranch { name: name.clone(), parent: parent.clone(), subject, is_current });
+            next = parent;
+        }
+        entries.reverse();
+        Ok(entries)
+    }
+
+    /// Creates a branch at HEAD and records the current branch as its stack parent.
+    pub fn stack_create_branch(&self, repo: &Repo, name: &str) -> Result<CommandOutput> {
+        let cur = self.out(&repo.root, &args!["branch", "--show-current"])?.trim().to_string();
+        let created = self.ok(&repo.root, &args!["switch", "-c", name])?;
+        if !cur.is_empty() {
+            let key = format!("branch.{name}.gitloomParent");
+            self.ok(&repo.root, &args!["config", &key, &cur])?;
+        }
+        Ok(created)
+    }
+
+    /// Replays `branch` on top of its recorded parent; only that branch is rebased.
+    pub fn stack_restack(&self, repo: &Repo, branch: &str) -> Result<CommandOutput> {
+        let Some(parent) = self.stack_parent(repo, branch) else {
+            return Err(Error::Invalid(format!("{branch} is not part of a branch stack")));
+        };
+        self.ok(&repo.root, &args!["rebase", &parent, branch])
+    }
+
+    /// Removes the stack link for `branch` without touching the branch itself.
+    pub fn stack_unlink(&self, repo: &Repo, branch: &str) -> Result<CommandOutput> {
+        let key = format!("branch.{branch}.gitloomParent");
+        let out = self.run_in(&repo.root, &args!["config", "--unset", &key])?;
+        if out.code != 0 && out.code != 5 {
+            return Err(Error::Git {
+                args: out.cmd,
+                code: out.code,
+                stderr: out.stderr,
+            });
+        }
+        Ok(out)
     }
 
     pub fn merge(&self, repo: &Repo, branch: &str) -> Result<CommandOutput> {

@@ -229,13 +229,9 @@ fn build_user_prompt(diff_text: &str, changed_files: &[String], branch: Option<&
     prompt
 }
 
-/// Generate a commit message with an OpenAI-compatible LLM via `curl`.
-pub fn generate_llm(
-    config: &LlmConfig,
-    diff_text: &str,
-    changed_files: &[String],
-    branch: Option<&str>,
-) -> Result<String, String> {
+/// One page of an OpenAI-compatible chat call: the HTTP request lives here so both
+/// the commit-message generator and the commit-split planner share it.
+fn chat_completion(config: &LlmConfig, system: &str, user: &str) -> Result<String, String> {
     if config.endpoint.trim().is_empty() {
         return Err("LLM endpoint is not configured".to_string());
     }
@@ -247,8 +243,8 @@ pub fn generate_llm(
     let payload = serde_json::json!({
         "model": config.model.trim(),
         "messages": [
-            { "role": "system", "content": SYSTEM_PROMPT },
-            { "role": "user", "content": build_user_prompt(diff_text, changed_files, branch) }
+            { "role": "system", "content": system },
+            { "role": "user", "content": user }
         ],
         "temperature": 0.2
     })
@@ -312,6 +308,194 @@ pub fn generate_llm(
 
     parse_llm_response(&String::from_utf8_lossy(&output.stdout))
         .map_err(|e| if stderr.trim().is_empty() { e } else { format!("{e} [stderr: {}]", snippet(&stderr, 160)) })
+}
+
+/// Generate a commit message with an OpenAI-compatible LLM via `curl`.
+pub fn generate_llm(
+    config: &LlmConfig,
+    diff_text: &str,
+    changed_files: &[String],
+    branch: Option<&str>,
+) -> Result<String, String> {
+    let user = build_user_prompt(diff_text, changed_files, branch);
+    chat_completion(config, SYSTEM_PROMPT, &user)
+}
+
+// ---------------------------------------------------------------------------
+// Commit splitting: suggest how one commit can become several
+// ---------------------------------------------------------------------------
+
+/// One group of files that should become its own commit when splitting HEAD.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitGroup {
+    pub message: String,
+    pub files: Vec<String>,
+}
+
+/// Result of planning a commit split, describing which engine produced it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitPlan {
+    pub groups: Vec<SplitGroup>,
+    /// `"llm"` when produced by the remote model, `"local"` when produced by offline rules.
+    pub engine: &'static str,
+    pub fallback_reason: Option<String>,
+}
+
+const SPLIT_SYSTEM_PROMPT: &str = "You split one Git commit into several focused commits. Respond with ONLY a JSON \
+array of objects, each shaped like {\"message\": \"Conventional Commits subject\", \"files\": [\"path\"]}. Use only \
+paths from the provided changed-file list, and put every file in exactly one group. Order the groups so each commit \
+stands on its own (dependencies before their users). Do not wrap the response in markdown fences and do not add \
+explanations or commentary.";
+
+fn build_split_prompt(diff_text: &str, files: &[String]) -> String {
+    let mut prompt = String::from("Split this single commit into several focused commits.\n\nChanged files:\n");
+    for f in files.iter().take(200) {
+        prompt.push_str(&format!("- {f}\n"));
+    }
+    prompt.push_str("\nDiff:\n");
+    prompt.push_str(&truncate_diff(diff_text, MAX_DIFF_CHARS));
+    prompt
+}
+
+/// Parse the JSON array an LLM returns for a split plan. Tolerates markdown fences
+/// and prose around the array by taking the outermost brackets.
+pub fn parse_split_plan(text: &str) -> Option<Vec<SplitGroup>> {
+    let start = text.find('[')?;
+    let end = text.rfind(']')?;
+    if end <= start {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(&text[start..=end]).ok()?;
+    let mut groups = Vec::new();
+    for item in value.as_array()? {
+        let message = item.get("message")?.as_str()?.trim().to_string();
+        let files: Vec<String> = item
+            .get("files")?
+            .as_array()?
+            .iter()
+            .filter_map(|f| f.as_str().map(str::to_string))
+            .collect();
+        if !message.is_empty() && !files.is_empty() {
+            groups.push(SplitGroup { message, files });
+        }
+    }
+    (!groups.is_empty()).then_some(groups)
+}
+
+/// Ask the LLM for a split plan and clean it up against the real changed-file list.
+pub fn generate_split_plan_llm(
+    config: &LlmConfig,
+    diff_text: &str,
+    files: &[String],
+) -> Result<Vec<SplitGroup>, String> {
+    let reply = chat_completion(config, SPLIT_SYSTEM_PROMPT, &build_split_prompt(diff_text, files))?;
+    let mut groups =
+        parse_split_plan(&reply).ok_or_else(|| "LLM did not return a valid JSON split plan".to_string())?;
+    let known: std::collections::HashSet<&str> = files.iter().map(|s| s.as_str()).collect();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for g in &mut groups {
+        g.files.retain(|f| known.contains(f.as_str()) && seen.insert(f.clone()));
+        g.message = g.message.lines().next().unwrap_or("").trim().to_string();
+    }
+    groups.retain(|g| !g.files.is_empty() && !g.message.is_empty());
+    let leftovers: Vec<String> = files.iter().filter(|f| !seen.contains(*f)).cloned().collect();
+    if !leftovers.is_empty() {
+        groups.push(SplitGroup { message: "chore: remaining changes".to_string(), files: leftovers });
+    }
+    if groups.is_empty() {
+        Err("LLM did not return a valid JSON split plan".to_string())
+    } else {
+        Ok(groups)
+    }
+}
+
+/// Deterministic offline split plan: docs, tests, build/config, and one group per module dir.
+pub fn split_plan_local(files: &[String]) -> Vec<SplitGroup> {
+    let mut groups: Vec<(u8, String, SplitGroup)> = Vec::new();
+    for raw in files {
+        let path = normalize_path(raw);
+        if path.is_empty() {
+            continue;
+        }
+        let (prio, key, message) = split_bucket(&path);
+        if let Some(existing) = groups.iter_mut().find(|(_, k, _)| *k == key) {
+            if !existing.2.files.contains(&path) {
+                existing.2.files.push(path);
+            }
+            continue;
+        }
+        groups.push((prio, key, SplitGroup { message, files: vec![path] }));
+    }
+    groups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    groups.into_iter().map(|(_, _, g)| g).collect()
+}
+
+fn split_bucket(path: &str) -> (u8, String, String) {
+    let lower = path.to_ascii_lowercase();
+    let name = file_name_of(&lower);
+    let ext = name.rsplit('.').next().unwrap_or("");
+    let segs = path_segments(&lower);
+    if ext == "md"
+        || ext == "mdx"
+        || ext == "txt"
+        || lower.starts_with("docs/")
+        || lower.contains("/docs/")
+        || name.starts_with("readme")
+        || name.starts_with("license")
+    {
+        return (3, "docs".to_string(), "docs: update documentation".to_string());
+    }
+    let is_test = segs.iter().any(|s| *s == "tests" || *s == "test" || *s == "__tests__")
+        || name.contains(".test.")
+        || name.ends_with("test.rs")
+        || name.ends_with("_test.go")
+        || name.starts_with("test_");
+    if is_test {
+        return (4, "tests".to_string(), "test: update tests".to_string());
+    }
+    if matches!(ext, "toml" | "yaml" | "yml" | "json" | "ini" | "cfg" | "lock")
+        || name == ".gitignore"
+        || name == ".gitattributes"
+        || name.starts_with(".env")
+    {
+        return (2, "build".to_string(), "build: update project configuration".to_string());
+    }
+    let meaningful: Vec<&str> = segs
+        .iter()
+        .take(segs.len().saturating_sub(1))
+        .copied()
+        .filter(|s| !matches!(*s, "src" | "lib" | "tests" | "test"))
+        .collect();
+    let dir = meaningful.last().copied().unwrap_or("code").to_string();
+    (1, format!("module:{dir}"), format!("feat({dir}): update {dir} module"))
+}
+
+/// Plan a split, preferring the LLM when configured and falling back to offline rules.
+pub fn generate_split_plan(diff_text: &str, files: &[String], llm: Option<&LlmConfig>) -> SplitPlan {
+    if let Some(cfg) = llm {
+        if !cfg.endpoint.trim().is_empty() {
+            match generate_split_plan_llm(cfg, diff_text, files) {
+                Ok(groups) if !groups.is_empty() => {
+                    return SplitPlan { groups, engine: "llm", fallback_reason: None };
+                }
+                Ok(_) => {
+                    return SplitPlan {
+                        groups: split_plan_local(files),
+                        engine: "local",
+                        fallback_reason: Some("LLM returned an empty split plan".to_string()),
+                    };
+                }
+                Err(reason) => {
+                    return SplitPlan {
+                        groups: split_plan_local(files),
+                        engine: "local",
+                        fallback_reason: Some(reason),
+                    };
+                }
+            }
+        }
+    }
+    SplitPlan { groups: split_plan_local(files), engine: "local", fallback_reason: None }
 }
 
 /// Generate a commit message, preferring the LLM when configured and falling back to local rules.
@@ -1663,5 +1847,47 @@ diff --git a/src/parser.rs b/src/parser.rs
         let msg2 = generate_commit_message(diff, &files, None, Some(&cfg)).unwrap();
         assert_eq!(msg2.engine, "local");
         assert!(msg2.fallback_reason.is_none());
+    }
+
+    #[test]
+    fn parse_split_plan_reads_json_array_and_ignores_prose() {
+        let reply = "Here you go:\n```json\n[{\"message\":\"docs: add guide\",\"files\":[\"docs/a.md\"]},{\"message\":\"feat: add core\",\"files\":[\"core/src/x.rs\",\"core/src/y.rs\"]}]\n```\n";
+        let groups = parse_split_plan(reply).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].message, "docs: add guide");
+        assert_eq!(groups[1].files, vec!["core/src/x.rs", "core/src/y.rs"]);
+        assert!(parse_split_plan("no json here").is_none());
+        assert!(parse_split_plan("[]").is_none());
+    }
+
+    #[test]
+    fn local_split_plan_groups_docs_tests_build_and_modules() {
+        let files = strings(&[
+            "docs/guide.md",
+            "app/src/view.rs",
+            "app/src/state.rs",
+            "core/src/service.rs",
+            "tests/e2e.rs",
+            "Cargo.toml",
+        ]);
+        let plan = split_plan_local(&files);
+        let messages: Vec<&str> = plan.iter().map(|g| g.message.as_str()).collect();
+        assert!(messages.contains(&"docs: update documentation"), "{messages:?}");
+        assert!(messages.contains(&"test: update tests"), "{messages:?}");
+        assert!(messages.contains(&"build: update project configuration"), "{messages:?}");
+        // Two app files land in one directory group, and every file appears exactly once.
+        let app = plan.iter().find(|g| g.files.contains(&"app/src/view.rs".to_string())).unwrap();
+        assert_eq!(app.files.len(), 2, "{:?}", app.files);
+        let mut all: Vec<String> = plan.iter().flat_map(|g| g.files.clone()).collect();
+        all.sort();
+        let mut expected = files.clone();
+        expected.sort();
+        assert_eq!(all, expected);
+
+        // Without an endpoint the planner must stay offline.
+        let p = generate_split_plan("", &files, None);
+        assert_eq!(p.engine, "local");
+        assert!(p.fallback_reason.is_none());
+        assert_eq!(p.groups, plan);
     }
 }

@@ -343,6 +343,7 @@ pub(crate) fn render_shell(
         .when(app.state.push_dialog, |d| d.child(render_push_dialog(app, cx, &p)))
         .when(app.state.pull_dialog, |d| d.child(render_pull_dialog(app, cx, &p)))
         .when(app.state.merge_dialog.is_some(), |d| d.child(render_merge_dialog(app, cx, &p)))
+        .when(app.state.split_loading || app.state.split_plan.is_some(), |d| d.child(render_split_dialog(app, cx, &p)))
         .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, window.viewport_size())))
         .when(app.state.change_menu.is_some(), |d| d.child(crate::review_ui::render_change_menu(app, cx, &p)))
         .when(app.state.branch_menu.is_some(), |d| d.child(crate::review_ui::render_branch_menu(app, cx, &p)))
@@ -386,6 +387,10 @@ impl GitLoomApp {
             return;
         }
         if self.state.push_dialog || self.state.pull_dialog || self.state.merge_dialog.is_some() {
+            cx.stop_propagation();
+            return;
+        }
+        if self.state.split_loading || self.state.split_plan.is_some() {
             cx.stop_propagation();
             return;
         }
@@ -438,9 +443,14 @@ fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window
         app.state.pull_dialog = false;
         app.state.merge_dialog = None;
         app.state.confirm = None;
+        let had_prompt = app.state.prompt.is_some();
         if app.state.rebase_plan.is_empty() && !app.state.conflict_resolver_open {
             app.state.prompt = None;
             app.state.menu = None;
+        }
+        if !had_prompt && app.state.split_plan.is_some() {
+            app.state.split_plan = None;
+            app.state.split_hash.clear();
         }
         app.state.close_context_menu();
         cx.notify();
@@ -1470,6 +1480,7 @@ fn render_workspace(
         }
         Tab::Branches => {
             tools.push(action_btn("tab-new-branch", "New Branch", "prompt:new_branch", cx).into_any_element());
+            tools.push(action_btn("tab-stack-branch", "New Stack Branch", "stack_new_branch", cx).into_any_element());
             tools.push(action_btn("tab-ff", "Fast-forward", "fast_forward", cx).into_any_element());
         }
         Tab::Tags => {
@@ -3526,6 +3537,108 @@ fn render_merge_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) 
     )
 }
 
+fn render_split_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let mut content: Vec<AnyElement> = Vec::new();
+    if app.state.split_loading {
+        content.push(
+            div()
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(tr("Analyzing the commit and grouping its files…"))
+                .into_any_element(),
+        );
+    } else if let Some(plan) = &app.state.split_plan {
+        let short: String = app.state.split_hash.chars().take(9).collect();
+        content.push(
+            div()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(trf(
+                    "Commit {short} will be rewritten as {count} commits:",
+                    &[("short", &short), ("count", &plan.groups.len().to_string())],
+                ))
+                .into_any_element(),
+        );
+        if let Some(reason) = &plan.fallback_reason {
+            content.push(
+                div()
+                    .text_size(px(11.))
+                    .text_color(p.warning)
+                    .child(trf("LLM unavailable: {reason}", &[("reason", reason)]))
+                    .into_any_element(),
+            );
+        }
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (i, group) in plan.groups.iter().enumerate() {
+            let idx = i;
+            rows.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .bg(p.bg)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_size(px(11.)).text_color(p.muted).child(format!("{}.", i + 1)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(group.message.clone()),
+                            )
+                            .child(
+                                Button::new(format!("split-edit-{i}"))
+                                    .label(tr("Edit"))
+                                    .ghost()
+                                    .h(px(22.))
+                                    .px_2()
+                                    .text_xs()
+                                    .on_click(cx.listener(move |this, _, _, _| {
+                                        this.state.action(&format!("split_msg:{idx}"));
+                                    })),
+                            ),
+                    )
+                    .child(div().text_xs().text_color(p.muted).child(group.files.join(", ")))
+                    .into_any_element(),
+            );
+        }
+        content.push(
+            div()
+                .id("split-plan-list")
+                .flex()
+                .flex_col()
+                .gap_1()
+                .max_h(px(380.))
+                .overflow_y_scroll()
+                .children(rows)
+                .into_any_element(),
+        );
+        content.push(
+            div()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(tr("Splitting rewrites the latest commit. Commit or stash your changes first."))
+                .into_any_element(),
+        );
+    }
+    options_dialog_frame(
+        "split-commit",
+        tr("Split Commit (AI)").to_string(),
+        content,
+        "split_cancel",
+        "Split",
+        "split_confirm",
+        p,
+        cx,
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Diff view
 // ---------------------------------------------------------------------------
@@ -4724,6 +4837,65 @@ fn render_sidebar_group_page(
     let mut rows: Vec<AnyElement> = Vec::new();
     match group {
         "branches" => {
+            // Stacked branches: the current branch plus the parents it was
+            // created from, listed root-first.
+            if !app.state.stack.is_empty() {
+                let count = app.state.stack.len();
+                rows.push(
+                    Button::new("stack-toggle")
+                        .label(format!(
+                            "{} {} ({count})",
+                            if app.state.stack_open { "▾" } else { "▸" },
+                            tr("STACK")
+                        ))
+                        .ghost()
+                        .h(px(25.))
+                        .px_2()
+                        .text_xs()
+                        .on_click(cx.listener(|this, _, _, _| this.state.action("stack_toggle")))
+                        .into_any_element(),
+                );
+                if app.state.stack_open {
+                    for (i, sb) in app.state.stack.iter().enumerate() {
+                        let name = sb.name.clone();
+                        let cur = sb.is_current;
+                        let mut actions: Vec<AnyElement> = Vec::new();
+                        if !cur {
+                            actions.push(dynamic_btn(
+                                format!("stack-co-{name}"),
+                                "Checkout",
+                                format!("stack_checkout:{name}"),
+                                cx,
+                            ));
+                        }
+                        actions.push(dynamic_btn(
+                            format!("stack-restack-{name}"),
+                            "Restack",
+                            format!("stack_restack:{name}"),
+                            cx,
+                        ));
+                        actions.push(dynamic_btn(
+                            format!("stack-unlink-{name}"),
+                            "Unlink",
+                            format!("stack_unlink:{name}"),
+                            cx,
+                        ));
+                        let parent = sb.parent.clone().unwrap_or_default();
+                        let secondary = if parent.is_empty() {
+                            sb.subject.clone()
+                        } else {
+                            format!("{}  ·  on {}", sb.subject, parent)
+                        };
+                        rows.push(row_shell(
+                            format!("{} {name}", if cur { "●" } else { "└" }),
+                            Some(secondary),
+                            cur,
+                            actions,
+                            p,
+                        ));
+                    }
+                }
+            }
             let favs = app.state.settings.favorite_branches.clone();
             let mut bs: Vec<_> = app.state.branches.iter().collect();
             bs.sort_by_key(|b| (!favs.contains(&b.name), b.name.clone()));
