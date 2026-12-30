@@ -344,6 +344,11 @@ pub struct GitLoomState {
     pub pr_new_body: String,
     pub pr_base: String,
     pub pr_comment_new: String,
+    /// Latest CI checks text fetched for the selected pull request.
+    pub pr_checks_text: String,
+    pub pr_checks_loading: bool,
+    /// Merge method cycled by the PR page: merge, squash or rebase.
+    pub pr_merge_method: String,
     pub commit_menu: Vec<gitloom_core::commit_menu::CommitCommand>,
     /// Local capability bits (HEAD-reachable, exclusive to first-parent
     /// lineage, linear to HEAD) for the selected commit.
@@ -508,6 +513,9 @@ impl GitLoomState {
             pr_new_body: String::new(),
             pr_base: "main".to_string(),
             pr_comment_new: String::new(),
+            pr_checks_text: String::new(),
+            pr_checks_loading: false,
+            pr_merge_method: "merge".to_string(),
             commit_menu: Vec::new(),
             commit_eligibility: None,
             eligibility_seq: 0,
@@ -1797,6 +1805,46 @@ impl GitLoomState {
                             Ok(out) if out.code == 0 => {
                                 self.notice = Some(tr("Comment posted"));
                                 self.pr_comment_new.clear();
+                                if let Some(n) = self.pr_selected { self.pr_select(n); }
+                            }
+                            Ok(out) => self.error = Some(if out.stderr.trim().is_empty() { out.stdout.clone() } else { out.stderr.trim().to_string() }),
+                            Err(e) => self.error = Some(e.to_string()),
+                        }
+                    }
+                }
+                "pr_checks" => {
+                    self.pr_checks_loading = false;
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<String>>() {
+                        match *v {
+                            Ok(text) => {
+                                self.pr_checks_text = text;
+                                self.error = None;
+                            }
+                            Err(e) => self.error = Some(e.to_string()),
+                        }
+                    }
+                }
+                "pr_review" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<CommandOutput>>() {
+                        match *v {
+                            Ok(out) if out.code == 0 => {
+                                self.notice = Some(tr("Review submitted"));
+                                self.error = None;
+                                self.pr_comment_new.clear();
+                                if let Some(n) = self.pr_selected { self.pr_select(n); }
+                            }
+                            Ok(out) => self.error = Some(if out.stderr.trim().is_empty() { out.stdout.clone() } else { out.stderr.trim().to_string() }),
+                            Err(e) => self.error = Some(e.to_string()),
+                        }
+                    }
+                }
+                "pr_merge" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<CommandOutput>>() {
+                        match *v {
+                            Ok(out) if out.code == 0 => {
+                                self.notice = Some(tr("Pull request merged"));
+                                self.error = None;
+                                self.action("pr_refresh");
                                 if let Some(n) = self.pr_selected { self.pr_select(n); }
                             }
                             Ok(out) => self.error = Some(if out.stderr.trim().is_empty() { out.stdout.clone() } else { out.stderr.trim().to_string() }),
@@ -3341,6 +3389,43 @@ impl GitLoomState {
             }
             return;
         }
+        if key == "pr_checks" {
+            if let Some(n) = self.pr_selected {
+                self.pr_checks_loading = true;
+                self.spawn("pr_checks", move |s, r| s.pr_checks(r, &n.to_string()));
+            }
+            return;
+        }
+        if key == "pr_approve" || key == "pr_request_changes" {
+            if let Some(n) = self.pr_selected {
+                let review_action = if key == "pr_approve" { "approve" } else { "request_changes" };
+                let body = self.pr_comment_new.trim().to_string();
+                if review_action == "request_changes" && body.is_empty() {
+                    self.error = Some(tr("Please write a comment explaining the requested changes"));
+                    return;
+                }
+                self.spawn("pr_review", move |s, r| {
+                    s.pr_review(r, &n.to_string(), review_action, &body)
+                });
+            }
+            return;
+        }
+        if key == "pr_merge_selected" {
+            if let Some(n) = self.pr_selected {
+                let method = self.pr_merge_method.clone();
+                self.spawn("pr_merge", move |s, r| s.pr_merge(r, &n.to_string(), &method));
+            }
+            return;
+        }
+        if key == "pr_cycle_merge_method" {
+            self.pr_merge_method = match self.pr_merge_method.as_str() {
+                "merge" => "squash",
+                "squash" => "rebase",
+                _ => "merge",
+            }
+            .to_string();
+            return;
+        }
         if let Some(n) = key.strip_prefix("pr_select:").and_then(|v| v.parse::<u64>().ok()) {
             self.pr_select(n);
             return;
@@ -4099,6 +4184,8 @@ impl GitLoomState {
         self.pr_selected = Some(number);
         self.pr_detail.clear();
         self.pr_comments_text.clear();
+        self.pr_checks_text.clear();
+        self.pr_checks_loading = false;
         self.pr_detail_loading = true;
         self.spawn("pr_detail", move |s, r| {
             let num = number.to_string();

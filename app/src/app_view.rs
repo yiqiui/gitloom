@@ -5049,6 +5049,11 @@ fn render_prs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                 .child(div().font_family(mono.clone()).text_size(px(11.)).text_color(p.muted).child(app.state.pr_comments_text.clone()));
         }
         let comment_val = if app.state.pr_comment_new.trim().is_empty() { tr("Write a comment…") } else { app.state.pr_comment_new.clone() };
+        let merge_method_label = tr(match app.state.pr_merge_method.as_str() {
+            "squash" => "Squash",
+            "rebase" => "Rebase",
+            _ => "Merge",
+        });
         let right_body = div()
             .flex()
             .flex_col()
@@ -5065,6 +5070,48 @@ fn render_prs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                     .child(action_btn("pr-open-web", "Open in Browser", "pr_open_web", cx)),
             )
             .child(detail_col)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(action_btn("pr-checks", "CI Checks", "pr_checks", cx))
+                    .child(action_btn("pr-approve", "Approve", "pr_approve", cx))
+                    .child(action_btn("pr-request-changes", "Request Changes", "pr_request_changes", cx))
+                    .child(
+                        Button::new("pr-merge-method")
+                            .label(trf("Merge method: {method}", &[("method", &merge_method_label)]))
+                            .ghost()
+                            .h(px(26.))
+                            .px_2()
+                            .text_xs()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.action("pr_cycle_merge_method");
+                                cx.notify();
+                            })),
+                    )
+                    .child(action_btn("pr-merge", "Merge PR", "pr_merge_selected", cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .when(app.state.pr_checks_loading, |d| {
+                        d.child(div().text_size(px(11.)).text_color(p.muted).child(tr("Loading checks…")))
+                    })
+                    .when(!app.state.pr_checks_text.trim().is_empty(), |d| {
+                        d.child(div().text_size(px(11.)).text_color(p.muted).child(tr("CHECKS")))
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_size(px(11.))
+                                    .text_color(p.fg)
+                                    .child(app.state.pr_checks_text.clone()),
+                            )
+                    }),
+            )
             .child(
                 div()
                     .flex()

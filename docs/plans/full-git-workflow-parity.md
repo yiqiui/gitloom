@@ -95,3 +95,14 @@
 - 核心接口：core/src/service.rs 新增 PushOptions / PullOptions、push_args / pull_args、push_with_options / pull_with；单测 `builds_push_and_pull_args_with_options`。
 - 修复：选项开关必须走 `toggle:` 前缀的动作（option_toggle 统一拼接）。
 - 验证：`cargo +nightly test --workspace --offline` 通过（core 65、core 集成 20、app 19）；Windows 调试版 .tmp/blame-demo 手测：Git 菜单出现拉取选项… / 推送选项…；拉取对话框显示三个开关，Rebase 与 ff-only 互斥；推送对话框显示分支与远端（未配置）及四个开关，勾选后显示 ✓；Esc 关闭对话框。
+
+## 11. 进展（2026-12-30）：GitHub/GitLab PR 深化与本地化修复
+
+- PR 详情工具栏新增 CI Checks、Approve、Request Changes、合并方式选择（Merge / Squash / Rebase）与 Merge PR。
+- CI 状态：`gh pr checks <n>` 或 `glab api projects/:id/merge_requests/<n>/pipelines`；`gh pr checks` 的失败/待定退出码（1/8）仍保留表格输出，不误报为 CLI 错误。
+- 评审提交：`gh pr review --approve/--request-changes/--comment`；GitLab 用 `glab mr approve` 与 `glab mr note`，Request Changes 在 GitLab 给出明确不支持提示。请求更改必须填写说明评论。
+- 合并 PR：`gh pr merge --merge/--squash/--rebase` 或 `glab mr merge --yes [--squash|--rebase]`，成功后刷新 PR 列表和详情。
+- 修复 `glab mr comment` 为 `glab mr note`（带 `--message` 的有效子命令）。
+- 修复 `core/src/i18n_clean.rs` 中 17 条被机器翻译脚本破坏的繁体/日/韩/法/德/俄/西/葡文案（含 `.gitignore`、空白符、快捷键等高频词条），新增 11 条 PR 新文案的完整 9 语言翻译。
+- 核心接口与单测：`core/src/service.rs` 新增 `pr_checks_cli` / `pr_review_cli` / `pr_merge_cli` / `pr_checks` / `pr_review` / `pr_merge`，单测 `builds_pull_request_review_merge_and_checks_args` 覆盖 GitHub/GitLab 参数分支。
+- 验证：`cargo +nightly check --workspace --offline` 与 `cargo +nightly test --workspace --offline` 通过（core 19、core 集成 66、app 20）。外部 GitHub/GitLab 服务在当前环境不可用，CLI 参数与事件链路已由单测和类型检查覆盖。

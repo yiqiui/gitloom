@@ -103,6 +103,9 @@
 | PR review 评论 | F | 查看/发表评论 |
 | GitLab MR | F | `glab mr` 分支 |
 | PR diff review（行内评论） | F | `gh api` review inline comment + PR 详情对话框 |
+| CI Checks / 状态 | F | `gh pr checks` / `glab api .../pipelines`；失败/待定状态保留表格输出 |
+| PR 评审提交（Approve / Request Changes / Comment） | F | `gh pr review`；GitLab 用 `glab mr approve` + `glab mr note`，请求更改在 GitLab 给出明确提示 |
+| 合并 PR（Merge / Squash / Rebase） | F | 详情工具栏可循环选择合并方式，`gh pr merge --merge/--squash/--rebase` 或 `glab mr merge --yes` |
 
 ## 13. Settings
 | 功能 | 状态 | 说明 |

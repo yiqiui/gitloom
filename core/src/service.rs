@@ -1696,7 +1696,7 @@ impl GitCliService {
     /// Posts a comment to a pull request via `gh pr comment`.
     pub fn pr_comment(&self, repo: &Repo, number: &str, body: &str) -> Result<CommandOutput> {
         let out = if self.uses_glab(repo) {
-            self.cli_run(repo, "glab", &["mr", "comment", number, "--message", body])?
+            self.cli_run(repo, "glab", &["mr", "note", number, "--message", body])?
         } else {
             self.cli_run(repo, "gh", &["pr", "comment", number, "--body", body])?
         };
@@ -1717,6 +1717,189 @@ impl GitCliService {
         };
         Ok(CommandOutput {
             cmd: format!("gh pr checkout {number}"),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: out.status.code().unwrap_or(-1),
+        })
+    }
+
+    /// CLI arguments for the CI status of a pull request: `(program, args)`.
+    fn pr_checks_cli(glab: bool, number: &str) -> (String, Vec<String>) {
+        if glab {
+            // GitLab has no `glab mr checks`; ask the API for the MR's pipelines.
+            (
+                "glab".to_string(),
+                vec![
+                    "api".to_string(),
+                    format!("projects/:id/merge_requests/{number}/pipelines"),
+                    "--jq".to_string(),
+                    r".[] | [.id, .status, (.sha[0:8]), .web_url] | @tsv".to_string(),
+                ],
+            )
+        } else {
+            (
+                "gh".to_string(),
+                vec![
+                    "pr".to_string(),
+                    "checks".to_string(),
+                    number.to_string(),
+                ],
+            )
+        }
+    }
+
+    /// CLI arguments for submitting a pull request review: `(program, args)`.
+    /// `None` means the GitLab CLI has no equivalent for the requested action.
+    fn pr_review_cli(
+        glab: bool,
+        number: &str,
+        action: &str,
+        body: &str,
+    ) -> Option<(String, Vec<String>)> {
+        if glab {
+            match action {
+                "approve" => Some((
+                    "glab".to_string(),
+                    vec!["mr".into(), "approve".into(), number.to_string()],
+                )),
+                "comment" => Some((
+                    "glab".to_string(),
+                    vec![
+                        "mr".into(),
+                        "note".into(),
+                        number.to_string(),
+                        "--message".into(),
+                        body.to_string(),
+                    ],
+                )),
+                _ => None,
+            }
+        } else {
+            let mut args: Vec<String> = vec!["pr".into(), "review".into(), number.to_string()];
+            match action {
+                "approve" => args.push("--approve".into()),
+                "request_changes" => args.push("--request-changes".into()),
+                _ => args.push("--comment".into()),
+            }
+            if !body.trim().is_empty() {
+                args.push("--body".into());
+                args.push(body.to_string());
+            }
+            Some(("gh".to_string(), args))
+        }
+    }
+
+    /// CLI arguments for merging a pull request: `(program, args)`.
+    fn pr_merge_cli(glab: bool, number: &str, method: &str) -> (String, Vec<String>) {
+        if glab {
+            let mut args: Vec<String> = vec![
+                "mr".into(),
+                "merge".into(),
+                number.to_string(),
+                "--yes".into(),
+            ];
+            match method {
+                "squash" => args.push("--squash".into()),
+                "rebase" => args.push("--rebase".into()),
+                _ => {}
+            }
+            ("glab".to_string(), args)
+        } else {
+            let mut args: Vec<String> =
+                vec!["pr".into(), "merge".into(), number.to_string()];
+            match method {
+                "squash" => args.push("--squash".into()),
+                "rebase" => args.push("--rebase".into()),
+                _ => args.push("--merge".into()),
+            }
+            ("gh".to_string(), args)
+        }
+    }
+
+    /// Returns the CI checks for a pull request. GitHub prints a table even
+    /// when checks fail or are pending (non-zero exit), so that output is
+    /// returned as-is instead of being treated as an error.
+    pub fn pr_checks(&self, repo: &Repo, number: &str) -> Result<String> {
+        let (tool, args) = Self::pr_checks_cli(self.uses_glab(repo), number);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = self.cli_run(repo, &tool, &refs)?;
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let table = match (stdout.is_empty(), stderr.is_empty()) {
+            (true, true) => String::new(),
+            (true, false) => stderr,
+            (false, true) => stdout,
+            (false, false) => format!("{stdout}\n{stderr}"),
+        };
+        if out.status.success() {
+            return Ok(if table.is_empty() {
+                String::from("No CI checks reported.")
+            } else {
+                table
+            });
+        }
+        if out.status.code() == Some(1) || out.status.code() == Some(8) {
+            // gh pr checks: 1 = failing, 8 = pending; the table says what.
+            if !table.is_empty() {
+                return Ok(table);
+            }
+        }
+        Err(Error::Invalid(if table.is_empty() {
+            format!("{tool} exited with {}", out.status)
+        } else {
+            table
+        }))
+    }
+
+    /// Submits a pull request review. `action` is `approve`,
+    /// `request_changes` or `comment`. On GitLab, `glab mr approve` has no
+    /// body flag, so a non-empty body is posted as a separate note.
+    pub fn pr_review(
+        &self,
+        repo: &Repo,
+        number: &str,
+        action: &str,
+        body: &str,
+    ) -> Result<CommandOutput> {
+        let glab = self.uses_glab(repo);
+        let (tool, args) = Self::pr_review_cli(glab, number, action, body).ok_or_else(|| {
+            Error::Invalid(
+                "Request changes is not supported by the GitLab CLI; post a comment instead."
+                    .to_string(),
+            )
+        })?;
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = self.cli_run(repo, &tool, &refs)?;
+        let mut stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let mut stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let mut code = out.status.code().unwrap_or(-1);
+        if glab && action == "approve" && code == 0 && !body.trim().is_empty() {
+            if let Some((t2, a2)) = Self::pr_review_cli(true, number, "comment", body) {
+                let r2: Vec<&str> = a2.iter().map(String::as_str).collect();
+                if let Ok(o2) = self.cli_run(repo, &t2, &r2) {
+                    stdout.push_str(&String::from_utf8_lossy(&o2.stdout));
+                    stderr.push_str(&String::from_utf8_lossy(&o2.stderr));
+                    if !o2.status.success() {
+                        code = o2.status.code().unwrap_or(-1);
+                    }
+                }
+            }
+        }
+        Ok(CommandOutput {
+            cmd: format!("{tool} {}", args.join(" ")),
+            stdout,
+            stderr,
+            code,
+        })
+    }
+
+    /// Merges a pull request with `method` (`merge`, `squash` or `rebase`).
+    pub fn pr_merge(&self, repo: &Repo, number: &str, method: &str) -> Result<CommandOutput> {
+        let (tool, args) = Self::pr_merge_cli(self.uses_glab(repo), number, method);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = self.cli_run(repo, &tool, &refs)?;
+        Ok(CommandOutput {
+            cmd: format!("{tool} {}", args.join(" ")),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             code: out.status.code().unwrap_or(-1),
@@ -2883,5 +3066,37 @@ mod tests {
             "'/Users/me/Library/Application Support/gitloom-editor/noop.sh'"
         );
         assert_eq!(quote_posix_shell("/tmp/it's here"), "'/tmp/it'\\''s here'");
+    }
+
+    #[test]
+    fn builds_pull_request_review_merge_and_checks_args() {
+        let (tool, args) = GitCliService::pr_checks_cli(false, "12");
+        assert_eq!(tool, "gh");
+        assert_eq!(args, ["pr", "checks", "12"]);
+        let (tool, args) = GitCliService::pr_checks_cli(true, "12");
+        assert_eq!(tool, "glab");
+        assert_eq!(args[0], "api");
+        assert_eq!(args[1], "projects/:id/merge_requests/12/pipelines");
+
+        let (_, args) = GitCliService::pr_review_cli(false, "7", "approve", "").unwrap();
+        assert_eq!(args, ["pr", "review", "7", "--approve"]);
+        let (_, args) =
+            GitCliService::pr_review_cli(false, "7", "request_changes", "needs tests").unwrap();
+        assert_eq!(
+            args,
+            ["pr", "review", "7", "--request-changes", "--body", "needs tests"]
+        );
+        let (_, args) = GitCliService::pr_review_cli(false, "7", "comment", "hi").unwrap();
+        assert_eq!(args, ["pr", "review", "7", "--comment", "--body", "hi"]);
+        let (_, args) = GitCliService::pr_review_cli(true, "7", "comment", "hi").unwrap();
+        assert_eq!(args, ["mr", "note", "7", "--message", "hi"]);
+        assert!(GitCliService::pr_review_cli(true, "7", "request_changes", "no").is_none());
+
+        let (_, args) = GitCliService::pr_merge_cli(false, "7", "merge");
+        assert_eq!(args, ["pr", "merge", "7", "--merge"]);
+        let (_, args) = GitCliService::pr_merge_cli(false, "7", "squash");
+        assert_eq!(args, ["pr", "merge", "7", "--squash"]);
+        let (_, args) = GitCliService::pr_merge_cli(true, "7", "rebase");
+        assert_eq!(args, ["mr", "merge", "7", "--yes", "--rebase"]);
     }
 }
