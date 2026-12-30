@@ -154,6 +154,30 @@ pub struct MergeOptions {
     pub strategy_option: Option<String>,
 }
 
+/// Options of the Push dialog. The default (all false, no remote) is the
+/// plain `git push` that pushes the current branch to its upstream.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PushOptions {
+    /// Push to this remote. `None` uses the branch's configured upstream.
+    pub remote: Option<String>,
+    pub set_upstream: bool,
+    pub force_with_lease: bool,
+    /// Show what would be pushed without changing anything (`--dry-run`).
+    pub dry_run: bool,
+    /// Push every local tag (`--tags`).
+    pub tags: bool,
+}
+
+/// Options of the Pull dialog.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullOptions {
+    pub rebase: bool,
+    /// Stash local changes and restore them after the pull (`--autostash`).
+    pub autostash: bool,
+    /// Refuse to create a merge commit (`--ff-only`).
+    pub ff_only: bool,
+}
+
 /// One line of an interactive rebase todo list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RebaseAction {
@@ -232,6 +256,45 @@ pub fn blame_args(path: &str, rev: Option<&str>, options: &BlameOptions) -> Vec<
     }
     a.push("--".into());
     a.push(path.to_string());
+    a
+}
+
+/// The exact `git push` invocation for the Push dialog's option set. A remote
+/// is paired with the branch name so that an upstream can be set; without a
+/// remote the current branch pushes to whatever upstream Git has configured.
+pub fn push_args(branch: &str, o: &PushOptions) -> Vec<String> {
+    let mut a = vec!["push".to_string()];
+    if o.force_with_lease {
+        a.push("--force-with-lease".into());
+    }
+    if o.set_upstream {
+        a.push("--set-upstream".into());
+    }
+    if o.dry_run {
+        a.push("--dry-run".into());
+    }
+    if o.tags {
+        a.push("--tags".into());
+    }
+    if let Some(remote) = o.remote.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        a.push(remote.to_string());
+        if !branch.trim().is_empty() {
+            a.push(branch.trim().to_string());
+        }
+    }
+    a
+}
+
+/// The exact `git pull` invocation for the Pull dialog's option set.
+pub fn pull_args(o: &PullOptions) -> Vec<String> {
+    let mut a = vec!["pull".to_string()];
+    a.push(if o.rebase { "--rebase" } else { "--no-rebase" }.into());
+    if o.autostash {
+        a.push("--autostash".into());
+    }
+    if o.ff_only {
+        a.push("--ff-only".into());
+    }
     a
 }
 
@@ -1186,6 +1249,22 @@ impl GitCliService {
             a.push("--force-with-lease".into());
         }
         self.ok(&repo.root, &a)
+    }
+
+    /// Push from the Push dialog: explicit remote/upstream, safe force, dry
+    /// run and tags are all opt-in.
+    pub fn push_with_options(
+        &self,
+        repo: &Repo,
+        branch: &str,
+        o: &PushOptions,
+    ) -> Result<CommandOutput> {
+        self.ok(&repo.root, &push_args(branch, o))
+    }
+
+    /// Pull with the dialog's options (rebase or merge, autostash, ff-only).
+    pub fn pull_with(&self, repo: &Repo, o: &PullOptions) -> Result<CommandOutput> {
+        self.ok(&repo.root, &pull_args(o))
     }
 
     pub fn push_tag(&self, repo: &Repo, name: &str, remote: &str) -> Result<CommandOutput> {
@@ -2754,6 +2833,39 @@ mod tests {
             }
             other => panic!("expected a conflict, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn builds_push_and_pull_args_with_options() {
+        assert_eq!(push_args("main", &PushOptions::default()), ["push"]);
+        let o = PushOptions {
+            remote: Some(" origin ".into()),
+            set_upstream: true,
+            force_with_lease: true,
+            dry_run: true,
+            tags: true,
+        };
+        assert_eq!(
+            push_args("main", &o),
+            [
+                "push",
+                "--force-with-lease",
+                "--set-upstream",
+                "--dry-run",
+                "--tags",
+                "origin",
+                "main"
+            ]
+        );
+        // A remote without a branch (detached or empty) never emits a bare
+        // extra argument.
+        let o = PushOptions { remote: Some("origin".into()), ..PushOptions::default() };
+        assert_eq!(push_args("", &o), ["push", "origin"]);
+        assert_eq!(pull_args(&PullOptions::default()), ["pull", "--no-rebase"]);
+        let o = PullOptions { rebase: true, autostash: true, ff_only: false };
+        assert_eq!(pull_args(&o), ["pull", "--rebase", "--autostash"]);
+        let o = PullOptions { rebase: false, autostash: false, ff_only: true };
+        assert_eq!(pull_args(&o), ["pull", "--no-rebase", "--ff-only"]);
     }
 
     #[test]

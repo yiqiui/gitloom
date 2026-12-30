@@ -296,6 +296,7 @@ pub(crate) fn render_branch_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>,
         commands.push((format!("push_branch:{}", branch.name), "Push Branch…", !busy, false));
         if !branch.current {
             commands.push((format!("merge_branch:{}", branch.name), "Merge", !busy, false));
+            commands.push((format!("merge_options:{}", branch.name), "Merge Options…", !busy, false));
             commands.push((format!("merge_no_commit:{}", branch.name), "Merge (no commit)", !busy, false));
             commands.push((format!("rebase_onto:{}", branch.name), "Rebase", !busy, false));
             commands.push((format!("delete_branch:{}", branch.name), "Delete", !busy, true));

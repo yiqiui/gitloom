@@ -85,3 +85,13 @@
   - Reflog 对话框显示 3 条；对 HEAD@{1} 重置后 main 到 65c908e、新增 reset reflog 条目、历史变 2 条。
   - 重置后在 Reflog 中选择已不可达的 90f5fe9（Real change），右侧显示其详情与 diff，而历史列表只有 2 条。
   - Git 菜单 Undo Last Commit 确认后 main 到 05d23ee first，历史 1 条，已暂存修改保留（git status `MM a.txt`）。
+
+## 10. 进展（2026-12-30）：push / pull / merge 选项与 keep reset
+
+- Push Options…（Git 菜单）：选择远端（当前分支 upstream 所属远端 → origin → 第一个），Set Upstream（-u）、Force with lease（--force-with-lease）、Dry run（--dry-run）、Push tags（--tags）；推送对象为当前分支。
+- Pull Options…（Git 菜单）：Rebase（--rebase）、Autostash（--autostash）、Fast-forward only（--ff-only）；rebase 与 ff-only 互斥。
+- Merge Options…（分支菜单）：Fast-forward only、No fast-forward（--no-ff）、Squash（--squash）、No commit（--no-commit）；ff-only 与 no-ff 互斥。
+- 提交右键菜单 Reset 新增 Keep 模式（`git reset --keep <commit>`，快捷键 Ctrl+Alt+Shift+K）；确认框说明保留不冲突的未提交修改，冲突时拒绝覆盖。
+- 核心接口：core/src/service.rs 新增 PushOptions / PullOptions、push_args / pull_args、push_with_options / pull_with；单测 `builds_push_and_pull_args_with_options`。
+- 修复：选项开关必须走 `toggle:` 前缀的动作（option_toggle 统一拼接）。
+- 验证：`cargo +nightly test --workspace --offline` 通过（core 65、core 集成 20、app 19）；Windows 调试版 .tmp/blame-demo 手测：Git 菜单出现拉取选项… / 推送选项…；拉取对话框显示三个开关，Rebase 与 ff-only 互斥；推送对话框显示分支与远端（未配置）及四个开关，勾选后显示 ✓；Esc 关闭对话框。

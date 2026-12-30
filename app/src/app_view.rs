@@ -339,6 +339,9 @@ pub(crate) fn render_shell(
         .when(!app.state.rebase_plan.is_empty(), |d| d.child(render_rebase_dialog(app, cx, &p)))
         .when(app.state.msg_history_open, |d| d.child(render_msg_history_dialog(app, cx, &p)))
         .when(app.state.reflog_open, |d| d.child(render_reflog_dialog(app, cx, &p)))
+        .when(app.state.push_dialog, |d| d.child(render_push_dialog(app, cx, &p)))
+        .when(app.state.pull_dialog, |d| d.child(render_pull_dialog(app, cx, &p)))
+        .when(app.state.merge_dialog.is_some(), |d| d.child(render_merge_dialog(app, cx, &p)))
         .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, window.viewport_size())))
         .when(app.state.change_menu.is_some(), |d| d.child(crate::review_ui::render_change_menu(app, cx, &p)))
         .when(app.state.branch_menu.is_some(), |d| d.child(crate::review_ui::render_branch_menu(app, cx, &p)))
@@ -378,6 +381,10 @@ impl GitLoomApp {
             return;
         }
         if self.state.reflog_open {
+            cx.stop_propagation();
+            return;
+        }
+        if self.state.push_dialog || self.state.pull_dialog || self.state.merge_dialog.is_some() {
             cx.stop_propagation();
             return;
         }
@@ -426,6 +433,9 @@ fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window
         }
         app.state.msg_history_open = false;
         app.state.reflog_open = false;
+        app.state.push_dialog = false;
+        app.state.pull_dialog = false;
+        app.state.merge_dialog = None;
         app.state.confirm = None;
         if app.state.rebase_plan.is_empty() && !app.state.conflict_resolver_open {
             app.state.prompt = None;
@@ -710,9 +720,11 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
             (tr("Update Project"), "update"),
             (tr("Pull"), "pull"),
             (tr("Pull (Rebase)"), "pull_rebase"),
+            (tr("Pull Options…"), "pull_options"),
             (tr("Fetch"), "fetch"),
             (tr("Push"), "push"),
             (tr("Force Push"), "push_force"),
+            (tr("Push Options…"), "push_options"),
             (tr("Sync"), "sync"),
             (tr("Fast-forward"), "fast_forward"),
             ("---".into(), "---"),
@@ -830,6 +842,7 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
 }
 
 fn commit_hard(key: &str) -> bool { key.starts_with("history_reset_hard:") }
+fn commit_keep(key: &str) -> bool { key.starts_with("history_reset_keep:") }
 fn commit_mixed(key: &str) -> bool { key.starts_with("history_reset_mixed:") }
 fn render_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let overlay = div().absolute().inset_0().flex().items_center().justify_center().bg(Hsla { a: 0.56, ..p.bg }).occlude();
@@ -851,7 +864,7 @@ fn render_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(info))
                 .when(impact.conflict > 0, |d| d.child(div().text_xs().text_color(p.warning).child(format!("{} {}", tr("Conflicted files"), impact.conflict))))
                 .when(impact.partial || app.state.status.in_progress.is_some(), |d| d.child(div().text_xs().text_color(p.warning).child(tr("Read-only files are included. Check the Index and Working Tree precisely with git status."))))
-                .child(div().text_xs().text_color(p.muted).child(if commit_hard(key) { tr("Hard reset discards staged and tracked working-tree changes. Untracked files are kept.") } else if commit_mixed(key) { tr("Mixed reset clears staged changes and keeps your working-tree edits. Untracked files are kept.") } else { tr("Soft reset moves HEAD only. Staged and working-tree changes are kept.") })));
+                .child(div().text_xs().text_color(p.muted).child(if commit_hard(key) { tr("Hard reset discards staged and tracked working-tree changes. Untracked files are kept.") } else if commit_keep(key) { tr("Keep reset moves HEAD only when uncommitted changes do not overlap. It refuses instead of overwriting them.") } else if commit_mixed(key) { tr("Mixed reset clears staged changes and keeps your working-tree edits. Untracked files are kept.") } else { tr("Soft reset moves HEAD only. Staged and working-tree changes are kept.") })));
         }
         if stale {
             rows = rows.child(div().text_sm().text_color(p.warning).child(tr("This action is no longer available. Refresh or right-click the commit again.")));
@@ -3277,6 +3290,227 @@ fn render_reflog_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette)
                 ),
         )
         .into_any_element()
+}
+
+// ---------------------------------------------------------------------------
+// Push / Pull / Merge options dialogs
+// ---------------------------------------------------------------------------
+
+fn option_toggle(
+    id: String,
+    label: &'static str,
+    checked: bool,
+    action: &'static str,
+    cx: &Context<GitLoomApp>,
+) -> AnyElement {
+    Button::new(id)
+        .label(format!("{} {}", if checked { "✓" } else { "○" }, tr(label)))
+        .ghost()
+        .h(px(26.))
+        .px_2()
+        .text_xs()
+        .on_click(cx.listener(move |this, _, _, _| this.state.action(&format!("toggle:{action}"))))
+        .into_any_element()
+}
+
+fn options_dialog_frame(
+    id: &'static str,
+    title: String,
+    content: Vec<AnyElement>,
+    cancel_action: &'static str,
+    ok_label: &'static str,
+    ok_action: &'static str,
+    p: &Palette,
+    cx: &Context<GitLoomApp>,
+) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(Hsla { a: 0.56, ..p.bg })
+        .occlude()
+        .child(
+            div()
+                .w(px(440.))
+                .rounded_lg()
+                .border_1()
+                .border_color(p.border)
+                .bg(p.raised)
+                .shadow_lg()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                .children(content)
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .pt_2()
+                        .child(
+                            Button::new(format!("{id}-cancel"))
+                                .label(tr("Cancel"))
+                                .ghost()
+                                .h(px(28.))
+                                .px_3()
+                                .text_xs()
+                                .on_click(cx.listener(move |this, _, _, _| this.state.action(cancel_action))),
+                        )
+                        .child(
+                            Button::new(format!("{id}-ok"))
+                                .label(tr(ok_label))
+                                .primary()
+                                .h(px(28.))
+                                .px_4()
+                                .text_xs()
+                                .on_click(cx.listener(move |this, _, _, _| this.state.action(ok_action))),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_push_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let mut content: Vec<AnyElement> = Vec::new();
+    content.push(
+        div()
+            .text_size(px(11.))
+            .text_color(p.muted)
+            .child(format!(
+                "{}: {}",
+                tr("Branch"),
+                app.state.status.branch.clone().unwrap_or_default()
+            ))
+            .into_any_element(),
+    );
+    let mut remote_row = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1()
+        .child(div().text_size(px(11.)).text_color(p.muted).child(tr("Remote")));
+    if app.state.remotes.is_empty() {
+        remote_row = remote_row.child(
+            div()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(tr("No remotes configured")),
+        );
+    }
+    for remote in &app.state.remotes {
+        let name = remote.name.clone();
+        remote_row = remote_row.child(
+            Button::new(format!("push-remote-{name}"))
+                .label(name.clone())
+                .ghost()
+                .when(app.state.push_remote == name, |b| b.primary())
+                .h(px(26.))
+                .px_2()
+                .text_xs()
+                .on_click(cx.listener(move |this, _, _, _| {
+                    this.state.action(&format!("push_remote_pick:{name}"));
+                })),
+        );
+    }
+    content.push(remote_row.into_any_element());
+    for (id, label, action, checked) in [
+        ("push-set-upstream", "Set Upstream", "push_set_upstream", app.state.push_set_upstream),
+        ("push-force-lease", "Force with lease (--force-with-lease)", "push_force_lease", app.state.push_force_lease),
+        ("push-dry-run", "Dry run (--dry-run)", "push_dry_run", app.state.push_dry_run),
+        ("push-tags", "Push tags (--tags)", "push_tags", app.state.push_tags),
+    ] {
+        content.push(option_toggle(id.to_string(), label, checked, action, cx));
+    }
+    content.push(
+        div()
+            .text_size(px(11.))
+            .text_color(p.muted)
+            .child(tr(
+                "The current branch is pushed to the selected remote. Dry run only reports what would happen.",
+            ))
+            .into_any_element(),
+    );
+    options_dialog_frame(
+        "push-options",
+        tr("Push Options…").to_string(),
+        content,
+        "push_options_cancel",
+        "Push",
+        "push_options_confirm",
+        p,
+        cx,
+    )
+}
+
+fn render_pull_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let mut content: Vec<AnyElement> = Vec::new();
+    for (id, label, action, checked) in [
+        ("pull-rebase-opt", "Rebase (--rebase)", "pull_rebase_opt", app.state.pull_rebase_opt),
+        ("pull-autostash", "Autostash (--autostash)", "pull_autostash", app.state.pull_autostash),
+        ("pull-ff-only", "Fast-forward only (--ff-only)", "pull_ff_only", app.state.pull_ff_only),
+    ] {
+        content.push(option_toggle(id.to_string(), label, checked, action, cx));
+    }
+    content.push(
+        div()
+            .text_size(px(11.))
+            .text_color(p.muted)
+            .child(tr("Pull integrates the upstream branch into the current branch."))
+            .into_any_element(),
+    );
+    options_dialog_frame(
+        "pull-options",
+        tr("Pull Options…").to_string(),
+        content,
+        "pull_options_cancel",
+        "Pull",
+        "pull_options_confirm",
+        p,
+        cx,
+    )
+}
+
+fn render_merge_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let Some(branch) = app.state.merge_dialog.clone() else {
+        return div().into_any_element();
+    };
+    let mut content: Vec<AnyElement> = Vec::new();
+    content.push(
+        div()
+            .text_size(px(11.))
+            .text_color(p.muted)
+            .child(format!("{} → {}", branch, app.state.status.branch.clone().unwrap_or_default()))
+            .into_any_element(),
+    );
+    for (id, label, action, checked) in [
+        ("merge-ff-only", "Fast-forward only (--ff-only)", "merge_ff_only", app.state.merge_ff_only),
+        ("merge-no-ff", "No fast-forward (--no-ff)", "merge_no_ff", app.state.merge_no_ff),
+        ("merge-squash", "Squash (--squash)", "merge_squash", app.state.merge_squash),
+        ("merge-no-commit-opt", "No commit (--no-commit)", "merge_no_commit_opt", app.state.merge_no_commit_opt),
+    ] {
+        content.push(option_toggle(id.to_string(), label, checked, action, cx));
+    }
+    content.push(
+        div()
+            .text_size(px(11.))
+            .text_color(p.muted)
+            .child(tr("Merge the chosen branch into the current branch."))
+            .into_any_element(),
+    );
+    options_dialog_frame(
+        "merge-options",
+        format!("{} — {}", tr("Merge Options"), branch),
+        content,
+        "merge_options_cancel",
+        "Merge",
+        "merge_options_confirm",
+        p,
+        cx,
+    )
 }
 
 // ---------------------------------------------------------------------------

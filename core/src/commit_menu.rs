@@ -24,6 +24,7 @@ pub const COMMAND_DROP: &str = "history_drop";
 pub const COMMAND_RESET_SOFT: &str = "history_reset_soft";
 pub const COMMAND_RESET_MIXED: &str = "history_reset_mixed";
 pub const COMMAND_RESET_HARD: &str = "history_reset_hard";
+pub const COMMAND_RESET_KEEP: &str = "history_reset_keep";
 pub const COMMAND_CHECKOUT: &str = "history_checkout";
 pub const COMMAND_BRANCH: &str = "history_new_branch";
 pub const COMMAND_TAG: &str = "history_new_tag";
@@ -61,6 +62,7 @@ pub fn commit_commands(
     push(COMMAND_RESET_SOFT, "Reset (Soft)…", soft, false);
     push(COMMAND_RESET_MIXED, "Reset (Mixed)…", soft, false);
     push(COMMAND_RESET_HARD, "Reset (Hard)…", local_reset, true);
+    push(COMMAND_RESET_KEEP, "Reset (Keep)…", local_reset, false);
     push(COMMAND_CHECKOUT, "Checkout Revision (detached)…", true, true);
     push(COMMAND_BRANCH, "New Branch Here…", true, false);
     push(COMMAND_TAG, "New Tag Here…", true, false);
@@ -98,6 +100,7 @@ pub fn default_shortcut(command: &str) -> Option<&'static str> {
         COMMAND_RESET_SOFT => Some("Ctrl+Alt+S"),
         COMMAND_RESET_MIXED => Some("Ctrl+Alt+M"),
         COMMAND_RESET_HARD => Some("Ctrl+Alt+H"),
+        COMMAND_RESET_KEEP => Some("Ctrl+Alt+Shift+K"),
         COMMAND_CHECKOUT => Some("Ctrl+Alt+O"),
         COMMAND_REBASE_PLAN => Some("Ctrl+Alt+R"),
         COMMAND_COPY_HASH => Some("Ctrl+Alt+C"),
@@ -159,6 +162,7 @@ mod tests {
             COMMAND_RESET_SOFT,
             COMMAND_RESET_MIXED,
             COMMAND_RESET_HARD,
+            COMMAND_RESET_KEEP,
             COMMAND_CHECKOUT,
             COMMAND_BRANCH,
             COMMAND_TAG,

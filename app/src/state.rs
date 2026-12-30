@@ -18,7 +18,8 @@ use gitloom_core::model::{
 };
 use gitloom_core::service::{
     BlameOptions, ChangeAction, CommitOptions, GitCliService, LogQuery, MergeOptions, Progress,
-    RebaseAction, RebaseStep, ReflogEntry, RepoService, Submodule, ThreeWay, EMPTY_TREE,
+    PullOptions, PushOptions, RebaseAction, RebaseStep, ReflogEntry, RepoService, Submodule,
+    ThreeWay, EMPTY_TREE,
 };
 use gitloom_core::settings::{Settings, UpdatePolicy};
 use gitloom_core::commit_menu::{commit_commands, default_shortcut};
@@ -285,6 +286,24 @@ pub struct GitLoomState {
     /// Commit picked from the reflog: keep its details visible even when it is
     /// not reachable from the refreshed history list.
     pinned_commit: Option<String>,
+    /// Push options dialog: chosen remote and opt-in switches.
+    pub push_dialog: bool,
+    pub push_remote: String,
+    pub push_set_upstream: bool,
+    pub push_force_lease: bool,
+    pub push_dry_run: bool,
+    pub push_tags: bool,
+    /// Pull options dialog.
+    pub pull_dialog: bool,
+    pub pull_rebase_opt: bool,
+    pub pull_autostash: bool,
+    pub pull_ff_only: bool,
+    /// Branch whose merge-options dialog is open, plus its switches.
+    pub merge_dialog: Option<String>,
+    pub merge_ff_only: bool,
+    pub merge_no_ff: bool,
+    pub merge_squash: bool,
+    pub merge_no_commit_opt: bool,
     pub menu: Option<String>,
     /// Commit and its window-space position while the log context menu is open.
     pub context_menu: Option<(Commit, gpui_kit::gpui::Point<gpui_kit::gpui::Pixels>)>,
@@ -446,6 +465,21 @@ impl GitLoomState {
             reflog: Vec::new(),
             reflog_loading: false,
             pinned_commit: None,
+            push_dialog: false,
+            push_remote: String::new(),
+            push_set_upstream: false,
+            push_force_lease: false,
+            push_dry_run: false,
+            push_tags: false,
+            pull_dialog: false,
+            pull_rebase_opt: false,
+            pull_autostash: false,
+            pull_ff_only: false,
+            merge_dialog: None,
+            merge_ff_only: false,
+            merge_no_ff: false,
+            merge_squash: false,
+            merge_no_commit_opt: false,
             menu: std::env::var("GITLOOM_MENU").ok(),
             context_menu: None,
             change_menu: None,
@@ -1054,7 +1088,7 @@ impl GitLoomState {
                 cmd.enabled = false;
             }
             if matches!(cmd.action.split_once(':').map(|(id, _)| id).unwrap_or_default(),
-                gitloom_core::commit_menu::COMMAND_RESET_SOFT | gitloom_core::commit_menu::COMMAND_RESET_MIXED | gitloom_core::commit_menu::COMMAND_RESET_HARD
+                gitloom_core::commit_menu::COMMAND_RESET_SOFT | gitloom_core::commit_menu::COMMAND_RESET_MIXED | gitloom_core::commit_menu::COMMAND_RESET_HARD | gitloom_core::commit_menu::COMMAND_RESET_KEEP
                 if ready.is_none()) {
                 cmd.enabled = false;
             }
@@ -2772,6 +2806,42 @@ impl GitLoomState {
             self.run_op(move |s, r| s.merge(r, &b));
             return;
         }
+        if let Some(branch) = key.strip_prefix("merge_options:") {
+            self.merge_dialog = Some(branch.to_string());
+            self.merge_ff_only = false;
+            self.merge_no_ff = false;
+            self.merge_squash = false;
+            self.merge_no_commit_opt = false;
+            return;
+        }
+        if key == "merge_options_cancel" {
+            self.merge_dialog = None;
+            return;
+        }
+        if key == "merge_options_confirm" {
+            let Some(branch) = self.merge_dialog.take() else { return; };
+            let opts = MergeOptions {
+                ff_only: self.merge_ff_only,
+                no_ff: self.merge_no_ff,
+                squash: self.merge_squash,
+                no_commit: self.merge_no_commit_opt,
+                ..MergeOptions::default()
+            };
+            self.run_op(move |s, r| s.merge_with(r, &branch, &opts));
+            return;
+        }
+        if key == "push_options_cancel" {
+            self.push_dialog = false;
+            return;
+        }
+        if key == "pull_options_cancel" {
+            self.pull_dialog = false;
+            return;
+        }
+        if let Some(name) = key.strip_prefix("push_remote_pick:") {
+            self.push_remote = name.to_string();
+            return;
+        }
         if let Some(branch) = key.strip_prefix("rebase_onto:") {
             let b = branch.to_string();
             self.run_op(move |s, r| s.rebase(r, Some(&b)));
@@ -3109,6 +3179,37 @@ impl GitLoomState {
                 "amend" => {
                     self.amend = !self.amend;
                 }
+                "push_set_upstream" => self.push_set_upstream = !self.push_set_upstream,
+                "push_force_lease" => self.push_force_lease = !self.push_force_lease,
+                "push_dry_run" => self.push_dry_run = !self.push_dry_run,
+                "push_tags" => self.push_tags = !self.push_tags,
+                "pull_rebase_opt" => {
+                    self.pull_rebase_opt = !self.pull_rebase_opt;
+                    if self.pull_rebase_opt {
+                        self.pull_ff_only = false;
+                    }
+                }
+                "pull_autostash" => self.pull_autostash = !self.pull_autostash,
+                "pull_ff_only" => {
+                    self.pull_ff_only = !self.pull_ff_only;
+                    if self.pull_ff_only {
+                        self.pull_rebase_opt = false;
+                    }
+                }
+                "merge_ff_only" => {
+                    self.merge_ff_only = !self.merge_ff_only;
+                    if self.merge_ff_only {
+                        self.merge_no_ff = false;
+                    }
+                }
+                "merge_no_ff" => {
+                    self.merge_no_ff = !self.merge_no_ff;
+                    if self.merge_no_ff {
+                        self.merge_ff_only = false;
+                    }
+                }
+                "merge_squash" => self.merge_squash = !self.merge_squash,
+                "merge_no_commit_opt" => self.merge_no_commit_opt = !self.merge_no_commit_opt,
                 "auto_check_updates" => {
                     self.settings.auto_check_updates = !self.settings.auto_check_updates;
                     self.save_settings();
@@ -3276,6 +3377,57 @@ impl GitLoomState {
             "pull_rebase" => self.run_op(|s, r| s.pull(r, true)),
             "push" => self.run_op(|s, r| s.push_upstream(r, false)),
             "push_force" => self.run_op(|s, r| s.push_upstream(r, true)),
+            "push_options" => {
+                self.push_remote = self
+                    .remotes
+                    .iter()
+                    .find(|r| {
+                        self.status
+                            .upstream
+                            .as_deref()
+                            .is_some_and(|u| u.starts_with(&format!("{}/", r.name)))
+                    })
+                    .or_else(|| self.remotes.iter().find(|r| r.name == "origin"))
+                    .or_else(|| self.remotes.first())
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default();
+                self.push_set_upstream = false;
+                self.push_force_lease = false;
+                self.push_dry_run = false;
+                self.push_tags = false;
+                self.push_dialog = true;
+            }
+            "push_options_confirm" => {
+                let Some(branch) = self.status.branch.clone().filter(|b| !b.is_empty()) else {
+                    self.error = Some(tr("Check out a branch before pushing"));
+                    return;
+                };
+                let opts = PushOptions {
+                    remote: (!self.push_remote.trim().is_empty())
+                        .then(|| self.push_remote.trim().to_string()),
+                    set_upstream: self.push_set_upstream,
+                    force_with_lease: self.push_force_lease,
+                    dry_run: self.push_dry_run,
+                    tags: self.push_tags,
+                };
+                self.push_dialog = false;
+                self.run_op(move |s, r| s.push_with_options(r, &branch, &opts));
+            }
+            "pull_options" => {
+                self.pull_rebase_opt = false;
+                self.pull_autostash = false;
+                self.pull_ff_only = false;
+                self.pull_dialog = true;
+            }
+            "pull_options_confirm" => {
+                let opts = PullOptions {
+                    rebase: self.pull_rebase_opt,
+                    autostash: self.pull_autostash,
+                    ff_only: self.pull_ff_only,
+                };
+                self.pull_dialog = false;
+                self.run_op(move |s, r| s.pull_with(r, &opts));
+            }
             "fetch" => self.run_op(|s, r| s.fetch(r, true, true)),
             "sync" => {
                 let rebase = self.settings.update_policy == UpdatePolicy::Rebase;
@@ -3363,7 +3515,7 @@ impl GitLoomState {
                 None => return,
             };
             if !self.history_still_available(key) { self.error = Some(tr("Unsupported action")); return; }
-            self.launch_history("reset", move |s, r| s.reset(r, &target, match mode.as_str() { "soft" => 0, "mixed" => 1, _ => 2 }));
+            self.launch_history("reset", move |s, r| s.reset(r, &target, match mode.as_str() { "soft" => 0, "mixed" => 1, "keep" => 3, _ => 2 }));
         } else if key.starts_with("history_checkout:") {
             let target = key["history_checkout:".len()..].to_string();
             if !self.history_still_available(key) { self.error = Some(tr("Unsupported action")); return; }
@@ -4007,9 +4159,13 @@ impl GitLoomState {
                 ),
                 format!("history_drop:{hash}"),
             )),
-            "history_reset_soft" | "history_reset_mixed" | "history_reset_hard" => {
-                let mode = match command { "history_reset_soft" => "soft", "history_reset_mixed" => "mixed", _ => "hard" };
+            "history_reset_soft" | "history_reset_mixed" | "history_reset_hard" | "history_reset_keep" => {
+                let mode = match command { "history_reset_soft" => "soft", "history_reset_mixed" => "mixed", "history_reset_keep" => "keep", _ => "hard" };
                 let text = match mode {
+                    "keep" => trf(
+                        "Reset to {short} in keep mode? Uncommitted changes are kept; the reset refuses to overwrite them.",
+                        &[("short", &short)],
+                    ),
                     "hard" => trf(
                         "Reset to {short} in hard mode? This will discard all uncommitted changes.",
                         &[("short", &short)],
@@ -4026,7 +4182,7 @@ impl GitLoomState {
                 self.reset_seq = self.reset_seq.wrapping_add(1);
                 self.reset_preview = None;
                 self.launch_private("reset_preview", self.reset_seq, |s, r| s.status(r));
-                self.confirm = Some((tr(match mode { "hard" => "Reset (Hard)…", "mixed" => "Reset (Mixed)…", _ => "Reset (Soft)…" }), text, format!("history_reset_{mode}:{hash}")));
+                self.confirm = Some((tr(match mode { "hard" => "Reset (Hard)…", "mixed" => "Reset (Mixed)…", "keep" => "Reset (Keep)…", _ => "Reset (Soft)…" }), text, format!("history_reset_{mode}:{hash}")));
             }
             "history_checkout" => self.confirm = Some((
                 tr("Checkout Revision (detached)…"),

@@ -41,7 +41,7 @@
 ## 4. Merge / Rebase
 | 功能 | 状态 | 说明 |
 | --- | --- | --- |
-| Merge Options（no-ff/ff-only/squash/no-commit/消息） | F | `Dialog::MergeOptions` 已接线 |
+| Merge Options（no-ff/ff-only/squash/no-commit） | F | 分支菜单 Merge Options… 对话框；ff-only 与 no-ff 互斥 |
 | Rebase onto / 交互式 todo / abort-continue-skip | F | 完整 |
 | Autosquash | F | `--autosquash` + todo 动作 |
 | Merge strategy（-s/-X） | F | Merge Options 对话框中的策略/策略选项字段 |
@@ -74,6 +74,8 @@
 | --- | --- | --- |
 | 增删/重命名/改 URL（fetch+push） | F | 完整 |
 | Fetch/Pull/Push/force-with-lease/Push All/Push tags | F | 完整 |
+| Push Options（-u/--force-with-lease/--dry-run/--tags） | F | Git 菜单 Push Options… 对话框，可选远端 |
+| Pull Options（--rebase/--autostash/--ff-only） | F | Git 菜单 Pull Options… 对话框；rebase 与 ff-only 互斥 |
 | 自定义 refspec | F | `remote.<name>.fetch/push` + Refspecs 对话框 |
 
 ## 9. Worktrees
@@ -124,6 +126,7 @@
 | Init/Clone/Rollback/Undo/Ignore/Diff/External Diff/Console | F | 完整 |
 | Reflog 查看 / 跳转 / 重置 | F | Log 工具栏与 Git 菜单 Show Reflog…；点条目打开提交（含不可达提交），Reset… 确认后 mixed reset |
 | 撤消上次提交（Undo Last Commit） | F | Git 菜单；确认后 soft reset，改动保留在暂存区；根提交用 `update-ref -d HEAD` |
+| Reset Keep 模式 | F | 提交菜单 Reset (Keep)…：`git reset --keep`，保留不冲突的未提交修改，冲突时拒绝 |
 | GitHub/GitLab 认证、SSH/GPG 密钥 UI | F | 依赖 `gh` 登录；SSH key 与 GPG signing key 有 UI 配置 |
 
 ## 仍缺项
