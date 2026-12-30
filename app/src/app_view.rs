@@ -227,6 +227,7 @@ fn tab_title(tab: Tab) -> String {
         Tab::Remotes => tr("Remotes"),
         Tab::Submodules => tr("Submodules"),
         Tab::PullRequests => tr("Pull requests"),
+        Tab::Lfs => tr("Git LFS"),
         Tab::Console => tr("Console"),
         Tab::Settings => tr("Settings"),
     }
@@ -559,7 +560,7 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
 
 fn render_rail(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     use crate::icon_art::Glyph;
-    let top: [(Tab, Glyph); 10] = [
+    let top: [(Tab, Glyph); 11] = [
         (Tab::Commit, Glyph::Commit),
         (Tab::Log, Glyph::History),
         (Tab::Branches, Glyph::Branches),
@@ -569,6 +570,7 @@ fn render_rail(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
         (Tab::Remotes, Glyph::Remotes),
         (Tab::Submodules, Glyph::Submodules),
         (Tab::PullRequests, Glyph::PullRequests),
+        (Tab::Lfs, Glyph::Lfs),
         (Tab::Console, Glyph::Console),
     ];
     let mut items: Vec<AnyElement> = Vec::new();
@@ -1490,6 +1492,15 @@ fn render_workspace(
         Tab::Submodules => {
             tools.push(action_btn("tab-add-sm", "Add Submodule", "submodule_add", cx).into_any_element());
         }
+        Tab::Lfs => {
+            let refresh = action_btn("tab-lfs-refresh", "Refresh", "lfs_refresh", cx).into_any_element();
+            tools.push(refresh);
+            tools.push(action_btn("tab-lfs-pull", "Pull", "lfs_pull", cx).into_any_element());
+            tools.push(action_btn("tab-lfs-fetch", "Fetch", "lfs_fetch", cx).into_any_element());
+            tools.push(action_btn("tab-lfs-prune", "Prune", "lfs_prune", cx).into_any_element());
+            tools.push(action_btn("tab-lfs-track", "Track Pattern", "lfs_track", cx).into_any_element());
+            tools.push(action_btn("tab-lfs-install", "Install", "lfs_install", cx).into_any_element());
+        }
         _ => {}
     }
     let subtitle = match tab {
@@ -1497,6 +1508,7 @@ fn render_workspace(
         Tab::Log => trf("{} commits", &[("{}", &app.state.commits.len().to_string())]),
         Tab::Blame => trf("{} lines", &[("{}", &app.state.blame.len().to_string())]),
         Tab::Branches => trf("{} branches", &[("{}", &app.state.branches.len().to_string())]),
+        Tab::Lfs => trf("{} LFS files", &[("{}", &app.state.lfs.as_ref().map(|s| s.files.len()).unwrap_or(0).to_string())]),
         Tab::Stashes | Tab::Tags | Tab::Remotes | Tab::Worktree | Tab::Submodules => String::new(),
         _ => String::new(),
     };
@@ -1526,6 +1538,7 @@ fn render_workspace(
         Tab::Remotes => render_list_page(app, cx, "remotes", p),
         Tab::Submodules => render_list_page(app, cx, "submodules", p),
         Tab::PullRequests => render_prs_page(app, cx, p),
+        Tab::Lfs => render_lfs_page(app, cx, p),
         Tab::Console => render_console_page(app, cx, p),
         Tab::Settings => crate::settings_ui::render_settings(app, cx, p),
     };
@@ -4936,6 +4949,125 @@ fn render_list_page(
 // ---------------------------------------------------------------------------
 // Pull requests and console
 // ---------------------------------------------------------------------------
+
+fn render_lfs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let section = |title: &str| -> AnyElement {
+        div()
+            .px_3()
+            .pt_4()
+            .pb_1()
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.muted)
+            .child(title.to_string())
+            .into_any_element()
+    };
+    let mut body: Vec<AnyElement> = Vec::new();
+    match app.state.lfs.as_ref() {
+        None => {
+            body.push(
+                div()
+                    .p_4()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child(tr("Loading Git LFS status…"))
+                    .into_any_element(),
+            );
+        }
+        Some(st) => {
+            if let Some(version) = st.version.as_deref() {
+                body.push(
+                    div()
+                        .px_3()
+                        .pt_3()
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(version.to_string())
+                        .into_any_element(),
+                );
+                body.push(section(&tr("LFS PATTERNS")));
+                if st.patterns.is_empty() {
+                    body.push(
+                        div()
+                            .px_3()
+                            .py_1()
+                            .text_size(px(12.))
+                            .text_color(p.muted)
+                            .child(tr("No LFS patterns configured. Use Track Pattern in the toolbar to add one (for example *.zip)."))
+                            .into_any_element(),
+                    );
+                } else {
+                    for pattern in &st.patterns {
+                        body.push(row_shell(
+                            pattern.clone(),
+                            Some(".gitattributes".to_string()),
+                            false,
+                            vec![dynamic_btn(
+                                format!("lfs-untrack-{pattern}"),
+                                "Untrack",
+                                format!("lfs_untrack:{pattern}"),
+                                cx,
+                            )],
+                            p,
+                        ));
+                    }
+                }
+                body.push(div().h(px(1.)).my_2().mx_3().bg(p.border_soft).into_any_element());
+                body.push(section(&tr("LFS FILES")));
+                if st.files.is_empty() {
+                    body.push(
+                        div()
+                            .px_3()
+                            .py_1()
+                            .text_size(px(12.))
+                            .text_color(p.muted)
+                            .child(tr("No LFS files tracked yet."))
+                            .into_any_element(),
+                    );
+                } else {
+                    for f in &st.files {
+                        let oid: String = f.oid.chars().take(10).collect();
+                        let state_label = if f.downloaded { tr("downloaded") } else { tr("not downloaded") };
+                        let secondary = format!("{oid}  ·  {}  ·  {state_label}", f.size);
+                        body.push(row_shell(f.path.clone(), Some(secondary), false, Vec::new(), p));
+                    }
+                }
+            } else {
+                body.push(
+                    div()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(p.fg)
+                                .child(tr("Git LFS is not installed")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.muted)
+                                .child(tr("Install the git-lfs extension to track large files with Git, then use Install to enable it for this repository.")),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+    }
+    div()
+        .id("lfs-page-scroll")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .overflow_y_scroll()
+        .pb_4()
+        .child(div().flex().flex_col().gap(px(1.)).children(body))
+        .into_any_element()
+}
 
 fn render_prs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     let mono = Theme::global(cx).mono_font_family.clone();

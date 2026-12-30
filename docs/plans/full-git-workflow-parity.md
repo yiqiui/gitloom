@@ -112,3 +112,12 @@
 - Settings → Commit signing 新增 Signing format（gpg/ssh，`gpg.format=`）与 Signing key（GPG key id 或 SSH 公钥路径，`-S<key>`）两行配置；留空密钥即使用 git 的 user.signingkey 默认值。
 - `CommitOptions.signing_key / signing_format` 现在从设置（`signing_format` / `signing_key`）传入，此前服务层支持但 UI 从未接线。
 - 验证：`cargo +nightly check` 与 `cargo +nightly test --workspace --offline` 通过（core 19、core 集成 66、app 20）。SSH/GPG 实际签名依赖本机密钥，未在沙箱内实测签名结果。
+
+## 13. 进展（2026-12-30）：Git LFS
+
+- 新侧栏页 `Git LFS`（`Tab::Lfs` / `Glyph::Lfs`），标题显示 `N LFS 文件`；顶部显示 `git lfs version`，未安装时给出提示。
+- LFS 模式（`git lfs track` 写入的模式）：列表展示 pattern 与 `.gitattributes`，每行有 Untrack 按钮（`git lfs untrack` + 刷新）。
+- LFS 文件：列表展示路径、短 oid、大小与是否已下载（`git lfs ls-files --long --size`）。
+- 工具栏：Refresh（重新读取状态）、Pull（`git lfs pull`）、Fetch（`git lfs fetch`）、Prune（`git lfs prune`）、Track Pattern（输入模式 → `git lfs track`）、Install（`git lfs install`）。
+- 核心接口（core/src/service.rs）：`LfsFile` / `LfsStatus`，`lfs_status`、`lfs_pull`、`lfs_fetch`、`lfs_prune`、`lfs_track`、`lfs_untrack`、`lfs_install`；纯解析函数 `parse_lfs_files` / `parse_lfs_patterns`；单测 `parses_git_lfs_ls_files_output` 与集成测试 `lfs_track_status_untrack_and_pull_flow`。
+- 验证：`cargo +nightly test --workspace --offline` 通过（core unit 67、core integration 21、app 19）。Windows 上用 `.tmp/lfs-probe` 仓库启动真实 GUI：页面显示 `git-lfs/3.7.1`、模式 `*.bin` 与文件 `a.bin`（`c775e7b757 · 10 B · 已下载`）；Track Pattern 对话框提交后 `.gitattributes` 新增模式并刷新列表；Untrack 后该模式被移除。手测中发现并修复版本行重复显示 `git-lfs git-lfs/...` 前缀的问题；中文输入法下输入 `*.psd` 会变成全角 `*。psd`，属输入法行为，已在测试仓库清理。

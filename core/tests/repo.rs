@@ -914,3 +914,36 @@ fn reflog_lists_head_movements_newest_first() {
     assert_eq!(limited.len(), 1);
     assert_eq!(limited[0].hash, head);
 }
+
+#[test]
+fn lfs_status_reports_patterns_and_file_download_state() {
+    let dir = temp_repo("lfs-status");
+    let svc = GitCliService::new("git");
+    let repo = open(&dir);
+    if svc.lfs_version().is_none() {
+        eprintln!("skipping LFS test: git-lfs is not installed");
+        return;
+    }
+    must(&dir, &["lfs", "install", "--local"]);
+    fs::write(dir.join("data.bin"), [7u8; 2048]).unwrap();
+    let out = svc.lfs_track(&repo, "*.bin").unwrap();
+    assert!(out.cmd.contains("lfs track"), "{}", out.cmd);
+    must(&dir, &["add", "-A"]);
+    commit(&dir, "add binary", 1_700_000_200);
+
+    let st = svc.lfs_status(&repo).unwrap();
+    assert!(st.version.is_some());
+    assert!(st.patterns.contains(&"*.bin".to_string()), "{:?}", st.patterns);
+    assert_eq!(st.files.len(), 1, "{:?}", st.files);
+    assert_eq!(st.files[0].path, "data.bin");
+    assert!(st.files[0].downloaded, "{:?}", st.files[0]);
+    assert_eq!(st.files[0].oid.len(), 64);
+    assert!(!st.files[0].size.is_empty(), "{:?}", st.files[0]);
+
+    let untracked = svc.lfs_untrack(&repo, "*.bin").unwrap();
+    assert!(untracked.cmd.contains("lfs untrack"), "{}", untracked.cmd);
+    let attrs = fs::read_to_string(dir.join(".gitattributes")).unwrap();
+    assert!(!attrs.contains("filter=lfs"), "{attrs}");
+    let st = svc.lfs_status(&repo).unwrap();
+    assert!(st.patterns.is_empty(), "{:?}", st.patterns);
+}

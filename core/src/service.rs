@@ -360,6 +360,83 @@ pub fn parse_submodules(text: &str) -> Vec<Submodule> {
         .collect()
 }
 
+/// One file registered with Git LFS, as reported by `git lfs ls-files --long --size`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LfsFile {
+    pub path: String,
+    pub oid: String,
+    /// True when the working tree holds the real content instead of the pointer.
+    pub downloaded: bool,
+    /// Human-readable size as reported by git-lfs (e.g. "10 B").
+    pub size: String,
+}
+
+/// A snapshot of the repository's Git LFS state for the LFS page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LfsStatus {
+    /// Version line of the installed git-lfs; `None` when the lfs subcommand is missing.
+    pub version: Option<String>,
+    /// Patterns that set `filter=lfs` in tracked `.gitattributes` files.
+    pub patterns: Vec<String>,
+    pub files: Vec<LfsFile>,
+}
+
+/// Parses `git lfs ls-files --long --size` lines: `<oid> <*|-> <path> (<size>)`.
+pub fn parse_lfs_files(text: &str) -> Vec<LfsFile> {
+    text.lines()
+        .filter_map(|raw| {
+            let line = raw.trim_end();
+            if line.is_empty() {
+                return None;
+            }
+            let (head, size) = match line.rfind(" (") {
+                Some(i) if line.ends_with(')') => (&line[..i], line[i + 2..line.len() - 1].to_string()),
+                _ => (line, String::new()),
+            };
+            let mut parts = head.splitn(3, ' ');
+            let oid = parts.next().unwrap_or("").to_string();
+            let mark = parts.next().unwrap_or("");
+            let path = parts.next().unwrap_or("").to_string();
+            if oid.is_empty() || path.is_empty() {
+                return None;
+            }
+            Some(LfsFile {
+                path,
+                oid,
+                downloaded: mark == "*",
+                size,
+            })
+        })
+        .collect()
+}
+
+/// Extracts patterns that set `filter=lfs` from a `.gitattributes` file.
+pub fn parse_lfs_patterns(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        // A pattern may be quoted when it contains spaces: "my file.bin" filter=lfs.
+        let (pattern, rest) = if let Some(after) = line.strip_prefix('"') {
+            match after.find('"') {
+                Some(end) => (after[..end].to_string(), &after[end + 1..]),
+                None => continue,
+            }
+        } else {
+            match line.split_once(char::is_whitespace) {
+                Some((p, rest)) => (p.to_string(), rest),
+                None => continue,
+            }
+        };
+        if rest.split_whitespace().any(|a| a == "filter=lfs") {
+            out.push(pattern);
+        }
+    }
+    out
+}
+
 /// The three index stages of a conflicted file.
 #[derive(Clone, Debug)]
 pub struct ThreeWay {
@@ -2944,6 +3021,95 @@ impl GitCliService {
     }
 }
 
+/// Git LFS: inspect and manage large-file pointers through the git-lfs extension.
+impl GitCliService {
+    fn lfs_version_at(&self, dir: &Path) -> Option<String> {
+        let out = self.run_in(dir, &args!["lfs", "version"]).ok()?;
+        if out.code != 0 {
+            return None;
+        }
+        let text = out.stdout.trim().to_string();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Version line of the installed git-lfs, or `None` when the subcommand is missing.
+    pub fn lfs_version(&self) -> Option<String> {
+        self.lfs_version_at(Path::new("."))
+    }
+
+    /// Patterns from tracked `.gitattributes` files plus the files and their fetch state.
+    pub fn lfs_status(&self, repo: &Repo) -> Result<LfsStatus> {
+        let mut status = LfsStatus::default();
+        // Read the patterns from every tracked .gitattributes so they are shown
+        // even before git-lfs is installed.
+        let listed = self.out(&repo.root, &args!["ls-files", "-z"]).unwrap_or_default();
+        for rel in listed
+            .split('\0')
+            .filter(|p| *p == ".gitattributes" || p.ends_with("/.gitattributes"))
+        {
+            let Ok(text) = fs::read_to_string(repo.root.join(rel)) else { continue };
+            let dir = rel.trim_end_matches(".gitattributes").trim_end_matches('/');
+            for pattern in parse_lfs_patterns(&text) {
+                let pattern = if dir.is_empty() || pattern.starts_with('/') {
+                    pattern
+                } else {
+                    format!("{dir}/{pattern}")
+                };
+                if !status.patterns.contains(&pattern) {
+                    status.patterns.push(pattern);
+                }
+            }
+        }
+        status.version = self.lfs_version_at(&repo.root);
+        if status.version.is_some() {
+            let out = self.run_in(&repo.root, &args!["lfs", "ls-files", "--long", "--size"])?;
+            if out.code != 0 {
+                return Err(Error::Git {
+                    args: "lfs ls-files".into(),
+                    code: out.code,
+                    stderr: out.stderr,
+                });
+            }
+            status.files = parse_lfs_files(&out.stdout);
+        }
+        Ok(status)
+    }
+
+    /// Downloads the LFS objects needed by the current checkout.
+    pub fn lfs_pull(&self, repo: &Repo) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["lfs", "pull"])
+    }
+
+    /// Downloads all LFS objects referenced by the current ref without checking out.
+    pub fn lfs_fetch(&self, repo: &Repo) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["lfs", "fetch"])
+    }
+
+    /// Removes cached LFS objects that are not needed by recent commits.
+    pub fn lfs_prune(&self, repo: &Repo) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["lfs", "prune"])
+    }
+
+    /// Adds a pattern to `.gitattributes` so matching files are stored as LFS pointers.
+    pub fn lfs_track(&self, repo: &Repo, pattern: &str) -> Result<CommandOutput> {
+        let pattern = pattern.trim();
+        if pattern.is_empty() {
+            return Err(Error::Invalid("Please enter a file pattern (e.g. *.bin)".into()));
+        }
+        self.ok(&repo.root, &args!["lfs", "track", pattern])
+    }
+
+    /// Removes a pattern from `.gitattributes` and from the LFS tracking list.
+    pub fn lfs_untrack(&self, repo: &Repo, pattern: &str) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["lfs", "untrack", pattern])
+    }
+
+    /// Installs the LFS hooks/filters for this repository only.
+    pub fn lfs_install(&self, repo: &Repo) -> Result<CommandOutput> {
+        self.ok(&repo.root, &args!["lfs", "install", "--local"])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3098,5 +3264,26 @@ mod tests {
         assert_eq!(args, ["pr", "merge", "7", "--squash"]);
         let (_, args) = GitCliService::pr_merge_cli(true, "7", "rebase");
         assert_eq!(args, ["mr", "merge", "7", "--yes", "--rebase"]);
+    }
+
+    #[test]
+    fn parses_lfs_ls_files_and_gitattributes_patterns() {
+        let files = parse_lfs_files(
+            "c775e7b757ede630cd0aa1113bd102661ab38829ca52a6422ab782862f268646 * a.bin (10 B)\n\
+             0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef - dir/my file.bin (1.2 MB)\n",
+        );
+        assert_eq!(files.len(), 2);
+        assert!(files[0].downloaded);
+        assert_eq!(files[0].path, "a.bin");
+        assert_eq!(files[0].size, "10 B");
+        assert!(!files[1].downloaded);
+        assert_eq!(files[1].path, "dir/my file.bin");
+        assert_eq!(files[1].size, "1.2 MB");
+        assert_eq!(files[0].oid.len(), 64);
+
+        let patterns = parse_lfs_patterns(
+            "# comment\n*.bin filter=lfs diff=lfs merge=lfs -text\n\"my file.bin\" filter=lfs -text\n*.txt text\n",
+        );
+        assert_eq!(patterns, ["*.bin", "my file.bin"]);
     }
 }

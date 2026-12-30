@@ -17,9 +17,9 @@ use gitloom_core::model::{
     ResetImpact,
 };
 use gitloom_core::service::{
-    BlameOptions, ChangeAction, CommitOptions, GitCliService, LogQuery, MergeOptions, Progress,
-    PullOptions, PushOptions, RebaseAction, RebaseStep, ReflogEntry, RepoService, Submodule,
-    ThreeWay, EMPTY_TREE,
+    BlameOptions, ChangeAction, CommitOptions, GitCliService, LfsStatus, LogQuery, MergeOptions,
+    Progress, PullOptions, PushOptions, RebaseAction, RebaseStep, ReflogEntry, RepoService,
+    Submodule, ThreeWay, EMPTY_TREE,
 };
 use gitloom_core::settings::{Settings, UpdatePolicy};
 use gitloom_core::commit_menu::{commit_commands, default_shortcut};
@@ -59,6 +59,7 @@ const FIND_ACTIONS: &[(&str, &str)] = &[
     ("compare", "Compare revisions…"),
     ("show_reflog", "Show Reflog…"),
     ("undo_last_commit", "Undo Last Commit"),
+    ("show_lfs", "Git LFS"),
 ];
 
 /// How many commits History fetches per page; "Load more" adds another page.
@@ -76,6 +77,7 @@ pub enum Tab {
     Remotes,
     Submodules,
     PullRequests,
+    Lfs,
     Console,
     Settings,
 }
@@ -93,6 +95,7 @@ impl Tab {
             Tab::Remotes => tr("Remotes"),
             Tab::Submodules => tr("Modules"),
             Tab::PullRequests => "PRs".to_string(),
+            Tab::Lfs => "LFS".to_string(),
             Tab::Console => tr("Console"),
             Tab::Settings => tr("Settings"),
         }
@@ -206,6 +209,7 @@ pub struct GitLoomState {
     pub remotes: Vec<gitloom_core::model::Remote>,
     pub submodules: Vec<Submodule>,
     pub pr_list: String,
+    pub lfs: Option<LfsStatus>,
     pub log_filter: String,
     /// Structured History filter fields; the search prompt accepts
     /// `author:… path:… since:… until:…` tokens next to free text.
@@ -420,6 +424,7 @@ impl GitLoomState {
             remotes: Vec::new(),
             submodules: Vec::new(),
             pr_list: String::new(),
+            lfs: None,
             log_filter: String::new(),
             log_author: String::new(),
             log_path: String::new(),
@@ -569,6 +574,7 @@ impl GitLoomState {
                 "remotes" => Tab::Remotes,
                 "submodules" => Tab::Submodules,
                 "prs" => Tab::PullRequests,
+                "lfs" => Tab::Lfs,
                 "console" => Tab::Console,
                 "settings" => Tab::Settings,
                 _ => Tab::Commit,
@@ -1526,6 +1532,20 @@ impl GitLoomState {
                         if let Ok(text) = *v { self.pr_list = text; }
                     }
                 }
+                "lfs" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<LfsStatus>>() {
+                        match *v {
+                            Ok(status) => {
+                                self.lfs = Some(status);
+                                self.error = None;
+                            }
+                            Err(e) => {
+                                self.lfs = None;
+                                self.error = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
                 "commit_files" => {
                     if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<gitloom_core::model::FileChange>>>() {
                         if let Ok(files) = *v {
@@ -1911,6 +1931,7 @@ impl GitLoomState {
                 self.remotes.clear();
                 self.submodules.clear();
                 self.pr_list.clear();
+                self.lfs = None;
                 self.commit_files.clear();
                 self.compare = None;
                 self.compare_selection.clear();
@@ -2036,6 +2057,9 @@ impl GitLoomState {
             }
             Tab::PullRequests => {
                 self.spawn("pr_list", |s, r| s.pr_list(r));
+            }
+            Tab::Lfs => {
+                self.spawn("lfs", |s, r| s.lfs_status(r));
             }
             Tab::Commit | Tab::Blame | Tab::Console | Tab::Settings => {}
         }
@@ -3105,6 +3129,42 @@ impl GitLoomState {
             self.confirm = Some((tr("Clean"), tr("Remove all untracked files and directories? This cannot be undone."), key.to_string()));
             return;
         }
+        // --- Git LFS ----------------------------------------------------------
+        if key == "show_lfs" {
+            self.set_tab(Tab::Lfs);
+            return;
+        }
+        if key == "lfs_refresh" {
+            if self.repo.is_some() {
+                self.spawn("lfs", |s, r| s.lfs_status(r));
+            }
+            return;
+        }
+        if key == "lfs_pull" {
+            self.run_op(|s, r| s.lfs_pull(r));
+            return;
+        }
+        if key == "lfs_fetch" {
+            self.run_op(|s, r| s.lfs_fetch(r));
+            return;
+        }
+        if key == "lfs_prune" {
+            self.run_op(|s, r| s.lfs_prune(r));
+            return;
+        }
+        if key == "lfs_install" {
+            self.run_op(|s, r| s.lfs_install(r));
+            return;
+        }
+        if key == "lfs_track" {
+            self.open_prompt(tr("Track LFS Pattern"), String::new(), "lfs_track".to_string());
+            return;
+        }
+        if let Some(pattern) = key.strip_prefix("lfs_untrack:") {
+            let p = pattern.to_string();
+            self.run_op(move |s, r| s.lfs_untrack(r, &p));
+            return;
+        }
         // --- IDEA parity: remotes / worktrees / submodules / bisect -----------
         if let Some(name) = key.strip_prefix("remote_edit:") {
             let url = self
@@ -3780,6 +3840,12 @@ impl GitLoomState {
                     self.run_op(move |s, r| s.submodule_add(r, &u, &p));
                 } else {
                     self.error = Some(tr("Use the format: URL path"));
+                }
+            }
+            "lfs_track" => {
+                let pattern = value.trim().to_string();
+                if !pattern.is_empty() {
+                    self.run_op(move |s, r| s.lfs_track(r, &pattern));
                 }
             }
             "remote_add" => {
