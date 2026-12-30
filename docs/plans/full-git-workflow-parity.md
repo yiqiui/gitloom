@@ -65,3 +65,10 @@
 - cargo +nightly test --workspace --offline：core 63、core 集成 17、app 16 全部通过。
 - 手测：HEAD~1 → HEAD 对比显示 2 个改动文件和 alpha/beta 的 diff，切换 beta.txt 显示 old beta → new beta；Close comparison 回到选中提交详情；Ctrl-click 旧提交后 Compare selected 正确显示 832f8ed… → HEAD。
 - 自动获取手测：compare-demo 以 bare 仓库为 origin，另一 clone 推送 8ce1ec6 Peer change on main 后，等待约 65 秒，日志出现 origin/main 新提交与 main ↓1，origin/main 前进而本地 HEAD/main 保持 2ede115，证明只 fetch 不合并。
+
+## 8. 进展（2026-12-30）
+
+- blame 选项：Blame 页新增 Ignore whitespace 开关（`git blame -w`）、Ignore revisions file…（`--ignore-revs-file`）、Blame revision…（任意 revision）、Working tree / Previous revision 导航；选项变更重查当前文件，切换文件保留设置。Git 参数集中在 `core/src/service.rs::BlameOptions`，并有集成测试（空白行、忽略列表）。
+- 外部编辑器 / 终端：diff 工具栏按钮与 Git 菜单入口；Windows 终端用 `cmd /c start` 包装以保留控制台；可配置命令和参数（`external_editor` / `external_terminal`），失败显示原因。手测 Notepad 打开文件成功、PowerShell 12 秒后仍存活。
+- 提交信息历史：提交页「↺」打开对话框，先显示设置里提交过的信息，再由后台 `git log HEAD` 补齐并去重（截 60 条）；点击一条回填提交信息。异步加载，对话框 `.occlude()`，Esc 关闭并拦截底层快捷键。
+- 验证：`cargo +nightly test --workspace --offline` 通过（core 64、core 集成 18、app 19）；Windows 调试版 .tmp/blame-demo 手测 blame 忽略空白/忽略 revision 文件、修订导航、提交信息历史回填。

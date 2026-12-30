@@ -372,6 +372,10 @@ impl GitLoomApp {
             }
             return;
         }
+        if self.state.msg_history_open {
+            cx.stop_propagation();
+            return;
+        }
         if matches!(lower_key.as_str(), "control" | "shift" | "alt" | "meta" | "super" | "fn") {
             return;
         }
@@ -415,6 +419,7 @@ fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window
         if !app.state.rebase_plan.is_empty() {
             app.state.action("rebase_cancel");
         }
+        app.state.msg_history_open = false;
         app.state.confirm = None;
         if app.state.rebase_plan.is_empty() && !app.state.conflict_resolver_open {
             app.state.prompt = None;
@@ -3041,7 +3046,8 @@ fn render_msg_history_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Pal
         .flex()
         .items_center()
         .justify_center()
-        .bg(Hsla { a: 0.56, ..p.bg });
+        .bg(Hsla { a: 0.56, ..p.bg })
+        .occlude();
     let mut rows: Vec<AnyElement> = Vec::new();
     if app.state.msg_history.is_empty() {
         rows.push(

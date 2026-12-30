@@ -1298,6 +1298,22 @@ impl GitLoomState {
                         }
                     }
                 }
+                "msg_history" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<Commit>>>() {
+                        if let Ok(commits) = *v {
+                            let mut msgs = self.settings.commit_history.clone();
+                            for c in commits {
+                                let msg = c.message().trim_end().to_string();
+                                if msg.trim().is_empty() || msgs.iter().any(|m| m == &msg) {
+                                    continue;
+                                }
+                                msgs.push(msg);
+                            }
+                            msgs.truncate(60);
+                            self.msg_history = msgs;
+                        }
+                    }
+                }
                 key if key.starts_with("private:") => {
                     if let Some(seq) = key.strip_prefix("private:commit_eligibility:").and_then(|s| s.parse::<u64>().ok()).filter(|seq| *seq == self.eligibility_seq) {
                         self.commit_eligibility = None;
@@ -2343,22 +2359,16 @@ impl GitLoomState {
         }
         if key == "commit_show_history" {
             // Settings history (what the user actually typed) first, then git
-            // log HEAD, deduplicated, newest first, capped.
+            // log HEAD loaded off the UI thread, deduplicated, newest first,
+            // capped. Show the dialog immediately and fill in the log commits
+            // when the background query returns.
             let mut msgs: Vec<String> = self.settings.commit_history.clone();
-            if let Some(repo) = self.repo.as_ref() {
-                if let Ok(commits) = self.service.log(repo, &LogQuery::new(&["HEAD"], 40)) {
-                    for c in commits {
-                        let msg = c.message().trim_end().to_string();
-                        if msg.trim().is_empty() || msgs.iter().any(|m| m == &msg) {
-                            continue;
-                        }
-                        msgs.push(msg);
-                    }
-                }
-            }
             msgs.truncate(60);
             self.msg_history = msgs;
             self.msg_history_open = true;
+            self.spawn("msg_history", |s, r| {
+                s.log(r, &LogQuery::new(&["HEAD"], 40))
+            });
             return;
         }
         if key == "msg_history_close" {
