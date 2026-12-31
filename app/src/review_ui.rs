@@ -36,21 +36,6 @@ fn action(
     row_action(label, id, on, primary, enabled, cx)
 }
 
-fn close(app: &mut GitLoomApp, cx: &mut Context<GitLoomApp>) {
-    app.state.close_context_menu();
-    app.state.prompt = None;
-    app.state.confirm = None;
-    app.state.menu = None;
-    cx.notify();
-}
-
-pub(crate) fn modal_open(app: &GitLoomApp) -> bool {
-    app.state.conflict_resolver_open || app.state.context_menu.is_some()
-        || app.state.branch_menu.is_some()
-        || app.state.prompt.is_some() || app.state.confirm.is_some()
-        || !app.state.rebase_plan.is_empty()
-}
-
 /// Keep a hunk edit in the shared input across unrelated frame invalidations.
 /// Explicit selection does not overwrite a custom result; only hunk polling and
 /// explicit reset/re-open may refresh the file from Git.
@@ -176,7 +161,7 @@ pub(crate) fn render_resolver(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p:
     modal(app, cx, p, title, heading, 1040., div().flex().flex_col().flex_1().min_h_0().child(body).child(footer).into_any_element())
 }
 
-fn modal(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, title: impl Into<SharedString>, heading: impl Into<SharedString>, width: f32, body: AnyElement) -> AnyElement {
+fn modal(_app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, title: impl Into<SharedString>, heading: impl Into<SharedString>, width: f32, body: AnyElement) -> AnyElement {
     div().id("review-modal").absolute().inset_0().flex().items_center().justify_center().bg(gpui_kit::gpui::hsla(0., 0., 0., 0.52))
         .child(div().w(px(width)).max_w_full().max_h_full().flex().flex_col().rounded_lg().bg(p.raised).border_1().border_color(p.border).shadow_lg()
             .child(div().flex().items_center().gap_2().px_4().py_3().border_b_1().border_color(p.border_soft)

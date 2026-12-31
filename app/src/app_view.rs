@@ -50,7 +50,6 @@ pub(crate) struct Palette {
     pub faint: Hsla,
     pub accent: Hsla,
     pub accent_soft: Hsla,
-    pub hover: Hsla,
     pub selection: Hsla,
     pub add_bg: Hsla,
     pub del_bg: Hsla,
@@ -87,7 +86,6 @@ pub(crate) fn palette(t: &Theme) -> Palette {
         faint: mix(bg, fg, 0.42),
         accent,
         accent_soft: mix(panel, accent, if dark { 0.22 } else { 0.16 }),
-        hover: mix(panel, fg, if dark { 0.08 } else { 0.06 }),
         selection: mix(panel, accent, if dark { 0.26 } else { 0.20 }),
         add_bg: mix(bg, add_fg, if dark { 0.15 } else { 0.14 }),
         del_bg: mix(bg, del_fg, if dark { 0.15 } else { 0.13 }),
@@ -1324,7 +1322,7 @@ fn render_welcome(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> An
                 .h(px(38.))
                 .justify_start()
                 .px_2()
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, _, _cx| {
                     this.state.open_repo(std::path::PathBuf::from(&path_for_click))
                 }))
                 .child(
@@ -2626,7 +2624,7 @@ fn render_log_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                         .px_2()
                         .justify_start()
                         .when(is_selected, |b| b.bg(p.selection))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, _, _cx| {
                             this.state.select_commit_file(
                                 hash.clone(),
                                 path_for_click.clone(),
@@ -3004,7 +3002,7 @@ fn render_rebase_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette)
                         .px_2()
                         .text_xs()
                         .text_color(color)
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, _, _cx| {
                             this.state.action(&format!("rebase_cycle:{idx}"));
                         })),
                 )
@@ -3844,13 +3842,6 @@ fn render_local_history_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &P
         else if n < 1024 * 1024 { format!("{:.1} KB", n as f64 / 1024.) }
         else { format!("{:.1} MB", n as f64 / (1024. * 1024.)) }
     }
-    let name = app
-        .state
-        .local_history_path
-        .rsplit('/')
-        .next()
-        .unwrap_or(&app.state.local_history_path)
-        .to_string();
     // Entry ids are unix-nanosecond timestamps from the local history store.
     let entry_time = |id: &str| id.parse::<i64>().map(|n| n / 1_000_000_000).unwrap_or(0);
     let mut entries: Vec<AnyElement> = Vec::new();
@@ -5702,7 +5693,7 @@ fn render_sidebar_group_page(
                         .into_any_element(),
                 );
                 if app.state.stack_open {
-                    for (i, sb) in app.state.stack.iter().enumerate() {
+                    for (_i, sb) in app.state.stack.iter().enumerate() {
                         let name = sb.name.clone();
                         let cur = sb.is_current;
                         let mut actions: Vec<AnyElement> = Vec::new();

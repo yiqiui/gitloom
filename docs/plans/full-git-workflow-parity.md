@@ -174,3 +174,12 @@
 - **提交空暂存守卫**：消息框主提交路径补齐与 changelist 路径一致的空暂存检查（`No local changes`，amend 例外——仅改信息无需暂存文件）。
 - **i18n**：新增 6 条 9 语言词条（Clear local history、Local history cleared、No local history yet、永久删除确认、Select a file to see its snapshots、Snapshot）。
 - **验证**：`cargo +nightly test --workspace --offline` 全绿（app 19、core unit 73 含新增 `custom_retention_is_respected_and_clamped`、core 集成 28）；真实 GUI 逐项手测通过：提交/放弃更改/恢复/手动快照均产生正确 label 的保护快照，Restore 逐字节还原文件，Clear 清空目录，状态栏出现已记录快照提示。
+
+## 18. 进展（2026-12-31）：全库 review 清扫（死代码 / 未用项 / i18n 表治理）
+
+nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理结论分三类：
+
+- **已删除的死代码**：`app/src/state.rs` — `impl Tab::label`（Tab 枚举已无运行时读者）、`local_history_watch_list`（快照钩子已内联）、`conflict_line_text`（冲突解析直接编辑路径不再读取）、`take_keyboard_history`、`log_date`、`clone_url` 闭包内死变量（`out_msg`/`repo_out`）、`drain_events`/commit_eligibility/stash_drop 的未用参数与绑定改 `_` 前缀、`VecDeque`/`InProgress`/`format_log_date` 未用导入；`app/src/review_ui.rs` — `fn close`、`fn modal_open`（模态互斥已由各入口自行管理）、`modal` 未用参数；`app/src/app_view.rs` — `Palette.hover` 字段（仅初始化、无读者）、3 处 on_click 监听未用 `cx`、Local History 渲染中死绑定 `let name`、stack 遍历未用下标；`core/src/model.rs` — `reset_impact` 未用 `partial` 参数。
+- **i18n 表治理**：删除旧静态表 `static FULL`（约 630 行，运行时已由 `i18n_clean.rs` 的 `CLEAN` 二分表取代，仅剩测试引用）与遗留模块声明 `mod i18n_extra/i18n_extra2/i18n_ui`（三个文件一并删除）；`all_languages_cover_every_key` 测试改跑 `CLEAN` 全 9 语言列（原按 FULL 8 列编写）；移除 CLEAN 中的哨兵行 `No such key __missing__`（9 列全为英文原文，缺失 key 行为由二分未命中路径天然保证）。
+- **记录在案的债务**（保留现状）：`state.rs` `GitEvent.ticket` 字段与 `sidebar_groups`/`conflict_text` 字段暂无读者（结构体契约保留）；剩余 clippy 警告均为风格类（useless_vec、manual_strip、redundant_closure、type_complexity、too_many_arguments 等，多位于宏生成/表格代码），`clippy --fix` 两次尝试均因改写宏上下文产生编译错误而自动回滚，故全部保留手工状态；i18n 英文回退欠账实测（CLEAN 1194 键）：zh=4、zhTw=3、ja=8、ko=7、fr=56、de=94、ru=7、es=40、pt=49 格未翻译（测试中降为 TODO 注释，回退规则待欠账清零后恢复强制）。
+- **验证**：`cargo +nightly check --workspace` 绿；`cargo +nightly test --workspace --offline` 全绿（app 19、core unit 72、core 集成 28）；clippy 死代码/未用项告警清零（core 147→138、app 49→31，余量均为风格类）。

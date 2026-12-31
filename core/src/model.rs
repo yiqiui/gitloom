@@ -540,7 +540,7 @@ pub struct ResetImpact {
 
 /// Reset does not inspect untracked files. Never present this as an exhaustive
 /// desktop cleanup count (or claim untracked files are always kept).
-pub fn reset_impact(status: &RepoStatus, partial: bool) -> ResetImpact {
+pub fn reset_impact(status: &RepoStatus, _partial: bool) -> ResetImpact {
     let mut out = ResetImpact::default();
     for f in &status.files {
         if f.conflicted() { out.conflict += 1; }

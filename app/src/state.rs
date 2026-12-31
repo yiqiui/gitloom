@@ -1,7 +1,7 @@
 //! GPUI application state and background Git service bridge.
 //! Reuses `gitloom-core` services and executor without duplicating any Git logic.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,8 +13,8 @@ use gitloom_core::executor::Executor;
 use gitloom_core::i18n::{tr, trf};
 use gitloom_core::local_history::LocalHistoryEntry;
 use gitloom_core::model::{
-    change_entries, format_log_date, reset_impact, BlameLine, Branch, BranchInfo, ChangeEntry,
-    Commit, CommandOutput, DiffRequest, DiffSpec, InProgress, MergeSegment, Repo, RepoStatus,
+    change_entries, reset_impact, BlameLine, Branch, BranchInfo, ChangeEntry, Commit,
+    CommandOutput, DiffRequest, DiffSpec, MergeSegment, Repo, RepoStatus,
     ResetImpact,
 };
 use gitloom_core::service::{
@@ -83,27 +83,6 @@ pub enum Tab {
     LocalHistory,
     Console,
     Settings,
-}
-
-impl Tab {
-    pub fn label(self) -> String {
-        match self {
-            Tab::Commit => tr("Commit"),
-            Tab::Log => tr("Git"),
-            Tab::Blame => tr("Blame"),
-            Tab::Branches => tr("Branches"),
-            Tab::Worktree => tr("Worktree"),
-            Tab::Stashes => tr("Stash"),
-            Tab::Tags => tr("Tags"),
-            Tab::Remotes => tr("Remotes"),
-            Tab::Submodules => tr("Modules"),
-            Tab::PullRequests => "PRs".to_string(),
-            Tab::Lfs => "LFS".to_string(),
-            Tab::LocalHistory => tr("Local History"),
-            Tab::Console => tr("Console"),
-            Tab::Settings => tr("Settings"),
-        }
-    }
 }
 
 pub struct GitEvent {
@@ -1244,15 +1223,6 @@ impl GitLoomState {
         });
     }
 
-    /// Working-tree files that an operation is about to overwrite or delete,
-    /// used to record local-history snapshots just before it runs.
-    fn local_history_watch_list(&self) -> Vec<String> {
-        self.changes
-            .iter()
-            .filter(|c| !c.conflicted && !c.deleted)
-            .map(|c| c.path.clone())
-            .collect()
-    }
     pub fn set_clipboard(&mut self, text: String, cx: &mut Context<GitLoomApp>) {
         cx.write_to_clipboard(gpui_kit::gpui::ClipboardItem::new_string(text));
         self.clipboard_hash = None;
@@ -1395,16 +1365,6 @@ impl GitLoomState {
         self.spawn(format!("op:resolve:{ticket}"), move |svc, repo| svc.resolve_with(repo, &path, &bytes));
     }
 
-    pub fn conflict_line_text(&self, index: usize, side: gitloom_core::model::Side) -> Option<String> {
-        let file = self.conflict_file.as_ref()?;
-        match file.segments.get(index)? {
-            MergeSegment::Conflict { ours, theirs, resolved, .. } if resolved.is_none() => Some(
-                if side == gitloom_core::model::Side::Ours { ours } else { theirs }.to_string()
-            ),
-            _ => None,
-        }
-    }
-
     pub fn conflict_edit_line(&mut self, index: usize, text: String) {
         let Some(file) = self.conflict_file.as_mut() else { return; };
         if self.conflict_status.get(&file.path) == Some(&"applied") { return; }
@@ -1433,7 +1393,7 @@ impl GitLoomState {
         }
     }
 
-    fn drain_events(&mut self, cx: &mut Context<GitLoomApp>) {
+    fn drain_events(&mut self, _cx: &mut Context<GitLoomApp>) {
         let items: Vec<GitEvent> = self
             .events
             .lock()
@@ -1606,7 +1566,7 @@ impl GitLoomState {
                     }
                 }
                 key if key.starts_with("private:") => {
-                    if let Some(seq) = key.strip_prefix("private:commit_eligibility:").and_then(|s| s.parse::<u64>().ok()).filter(|seq| *seq == self.eligibility_seq) {
+                    if let Some(_seq) = key.strip_prefix("private:commit_eligibility:").and_then(|s| s.parse::<u64>().ok()).filter(|seq| *seq == self.eligibility_seq) {
                         self.commit_eligibility = None;
                         if let Ok(v) = ev.value.downcast::<gitloom_core::Result<(String, u8)>>() {
                             if let Ok((hash, bits)) = *v { self.commit_eligibility = Some((hash.clone(), bits)); }
@@ -2649,13 +2609,6 @@ impl GitLoomState {
         let events = self.events.clone();
         self.executor.spawn(0, move || {
             let res = svc.clone_repo(&url, &parent);
-            let mut out_msg = None;
-            let mut repo_out = None;
-            match &res {
-                Ok(repo) => { out_msg = Some(tr("Done")); repo_out = Some(repo.clone()); }
-                Err(e) => out_msg = Some(e.to_string()),
-            }
-            let _ = out_msg;
             if let Ok(mut q) = events.lock() {
                 q.push(GitEvent { ticket: 0, key: "cloned".into(), value: Box::new(res), epoch });
             }
@@ -3438,7 +3391,7 @@ impl GitLoomState {
             self.run_op(move |s, r| s.stash_apply(r, i, true));
             return;
         }
-        if let Some(idx) = key.strip_prefix("stash_drop:") {
+        if let Some(_idx) = key.strip_prefix("stash_drop:") {
             self.confirm = Some((tr("Drop Stash"), tr("Drop this stash? This cannot be undone."), key.to_string()));
             return;
         }
@@ -4261,14 +4214,6 @@ impl GitLoomState {
     }
 
     pub fn defer_keyboard_history(&mut self, key: String) { self.deferred_history = Some((self.epoch, key)); }
-    pub fn take_keyboard_history(&mut self) -> Option<(String, String)> {
-        if self.pending_operations() { return None; }
-        let (epoch, key) = self.deferred_history.clone()?;
-        self.deferred_history = None;
-        if epoch != self.epoch { return None; }
-        let (action, hash) = key.split_once(':')?;
-        Some((action.to_string(), hash.to_string()))
-    }
     fn start_rebase_plan(&mut self, hash: String) {
         // Build the plan from the complete Git range, not the filtered log.
         self.rebase_plan.clear();
@@ -4842,10 +4787,6 @@ impl GitLoomState {
             .unwrap_or_else(|| tr("detached"));
         let n = self.changes.len();
         format!("{branch}  ·  {}", trf("{n} changes", &[("n", &n.to_string())]))
-    }
-
-    pub fn log_date(&self, commit: &Commit) -> String {
-        format_log_date(commit.author_time)
     }
 
     pub fn default_remote(&self) -> String {
