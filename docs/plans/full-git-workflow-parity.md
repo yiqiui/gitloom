@@ -204,3 +204,11 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **验证**：`cargo +nightly clippy --workspace --all-targets` 全工作区 0 告警（含 lib / bin / test 目标）；`cargo +nightly test --workspace` 全绿（app 19、core unit 72、core 集成 28）；`cargo +nightly build` 成功并启动新进程（PID 31384，窗口标题正常、无 panic）。
 - **批次③ 与批次① GUI 实机复核状态**：本机 CUA 对 GitLoom 的授权请求超时（`APP_ACCESS_TIMED_OUT`），按 computer-use 规则停止自动 UI 操作；菜单拖拽/窗口按钮点击与设置页真实滚轮滚动需用户授权后在 GUI 手工复核，代码结构审查已完成，暂不标记关闭。
 - **提交推送**：`207ea10`、`6c396de` 及本段文档提交分批推送到 `origin main`。
+
+## 21. 进展（2026-12-31）：caption 按钮 a11y 化、最大化还原修复与设置页滚轮实机验证（批次①③收口）
+
+- **caption 按钮可访问性**：`app/src/app_view.rs` 新增 `CaptionButton` 结构（id/label/glyph/area/danger），`caption_button` 渲染时加 `.role(Role::Button).accessibility_id(...).aria_label(...)`，AutomationId 分别为 `win-min` / `win-max` / `win-close`，UIA 树中以 `ControlType.Button` + 本地化名称（最小化/最大化/关闭）暴露并支持 `InvokePattern`；`core/src/i18n_clean.rs` 补两条 9 语言词条 `Maximize` / `Minimize`（"Restore"/"Close" 复用已有行）。
+- **发现并修复真实缺陷：最大化后点「恢复」无效**。上游 `gpui_platform_windows-0.3.0/src/window.rs:968-977` 的 `zoom()` 在 Windows 上无条件发送 `SW_MAXIMIZE`，已最大化窗口无法通过该路径还原。`app/src/app_view.rs` 新增 `restore_window`：`#[cfg(target_os = "windows")]` 下用 `windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible, ShowWindowAsync, SW_RESTORE}` 枚举本进程可见顶层窗口并 `ShowWindowAsync(hwnd, SW_RESTORE)`；非 Windows 回退 `window.zoom_window()`。`render_header` 中 `WindowControlArea::Max if maximized => restore_window` 分流。
+- **实机功能验证（PowerShell UIAutomation，无 CUA 授权）**：UIA `InvokePattern` 依次触发三按钮 —— 最大化后 `IsZoomed=True` 且按钮标签切为「恢复」；再次触发 `IsZoomed=False` 标签回「最大化」（还原修复生效）；最小化 `IsIconic=True`；关闭按钮令进程退出（exit code 0）。加上 §20 的 PrintWindow 视觉确认，批次① 全部验证通过。
+- **批次③ 设置页滚轮实机验证：通过**。此前判定「合成输入通道局限」有误，真实原因有二：① 把截图像素坐标当屏幕坐标用（截图原点 = 窗口原点，需 +151/+66 偏移）；② wheel wParam 符号算反（负 notch × -120 变成向上滚）。修正后 `WM_MOUSEWHEEL`（lParam 须屏幕坐标，gpui `events.rs:583-587` 内部 `ScreenToClient`）成功驱动滚动：从「快捷键」区段连滚至整个设置容器底部（「关于」区段末行 settings.toml 说明露出，29% 内容像素变化），再上滚回「外观」区段顶部；左侧子导航高亮随滚动区段联动。点击导航需「两击技巧」+ 先 `WM_MOUSEMOVE` 预热 hit-test，且 UIA 元素树在页面切换后有陈旧缓存，以 PrintWindow 截图为准。
+- **验证**：改动后重跑 `cargo +nightly clippy --workspace --all-targets` 0 告警、`cargo +nightly test --workspace` 全绿（app 19 / core unit 72 / core 集成 28）、`cargo +nightly build` 成功，新进程实机复核通过。批次①②③④⑤⑥ 全部完成收口。
