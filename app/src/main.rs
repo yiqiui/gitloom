@@ -48,6 +48,9 @@ pub(crate) struct GitLoomApp {
     pub(crate) default_mono_font_family: SharedString,
     pub(crate) font_family_picker_open: bool,
     pub(crate) font_size_picker_open: bool,
+    /// Window-space x of the last menu-bar interaction; the dropdown anchors
+    /// under it, so the panel follows the trigger even across label widths.
+    pub(crate) menu_anchor: f32,
 }
 
 /// Convert a `#rrggbb` setting value into a GPUI color.
@@ -369,6 +372,7 @@ fn main() {
                         default_mono_font_family: theme.mono_font_family.clone(),
                         font_family_picker_open: false,
                         font_size_picker_open: false,
+                        menu_anchor: 82.0,
                         }
                     });
                     cx.spawn({

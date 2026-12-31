@@ -349,7 +349,7 @@ pub(crate) fn render_shell(
         .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, window.viewport_size())))
         .when(app.state.change_menu.is_some(), |d| d.child(crate::review_ui::render_change_menu(app, cx, &p)))
         .when(app.state.branch_menu.is_some(), |d| d.child(crate::review_ui::render_branch_menu(app, cx, &p)))
-        .when(app.state.menu.is_some(), |d| d.child(render_menu(app, cx, &p, viewport_height)));
+        .when(app.state.menu.is_some(), |d| d.child(render_menu(app, cx, &p, viewport_width, viewport_height)));
     root.capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.handle_keyboard(event, window, cx))).into_any_element()
 }
 
@@ -514,13 +514,33 @@ fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window
 fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette, maximized: bool) -> AnyElement {
     let repo_name = app.state.repo.as_ref().map(|r| r.name()).unwrap_or_default();
     let branch = app.state.status.branch.clone();
-    let menu = |id: &'static str, label: &'static str, key: &'static str| {
+    // `half_w` approximates half the trigger's rendered width so a click can
+    // anchor the dropdown at the trigger's left edge, like IDEA does.
+    let menu = |id: &'static str, label: &'static str, key: &'static str, open: bool, half_w: f32| {
+        let kind = key.strip_prefix("menu:").unwrap_or(key).to_string();
+        let kind_hover = kind.clone();
         // Stop mouse-downs from bubbling to the header, whose listener closes
         // the open dropdown. The trigger's own click handler already toggles
         // (same menu) or switches (another menu) while a dropdown is open.
+        // The open menu's trigger gets the accent wash on the wrapper: the
+        // Button's own style pipeline is off-limits for bg/hover (it installs
+        // its own hover style and a duplicate panics at render).
         div()
+            .when(open, |d| d.bg(p.accent_soft).rounded_md())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            // IDEA's menu bar switches the open dropdown when the pointer
+            // moves onto another trigger; the panel re-anchors under it.
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                if this.state.menu.is_some() && this.state.menu.as_deref() != Some(kind_hover.as_str()) {
+                    // The pointer has just entered this trigger's hitbox, so
+                    // its position is (approximately) the trigger's left edge
+                    // — exactly what the panel should align to.
+                    this.menu_anchor = f32::from(event.position.x);
+                    this.state.menu = Some(kind_hover.clone());
+                    cx.notify();
+                }
+            }))
             .child(
                 Button::new(id)
                     .label(tr(label))
@@ -528,8 +548,16 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette, maximi
                     .h(px(26.))
                     .px_2()
                     .text_size(px(12.))
-                    .text_color(p.muted)
-                    .on_click(cx.listener(move |this, _, _, cx| this.menu_action(key.as_ref(), cx))),
+                    // The open menu's trigger stays highlighted, like IDEA.
+                    .text_color(if open { p.fg } else { p.muted })
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        // The dropdown anchors at the clicked trigger's left
+                        // edge; keyboard-triggered opens keep the last anchor.
+                        if let ClickEvent::Mouse(click) = event {
+                            this.menu_anchor = f32::from(click.up.position.x) - half_w;
+                        }
+                        this.menu_action(key, cx);
+                    })),
             )
     };
 
@@ -621,9 +649,9 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette, maximi
         }))
         .child(div().w(px(1.)).h(px(15.)).mx_1().bg(p.border_soft))
         .child(crate::icon_art::Glyph::Git.coloured(16., p.fg))
-        .child(menu("menu-git", "Git", "menu:git"))
-        .child(menu("menu-view", "View", "menu:view"))
-        .child(menu("menu-help", "Help", "menu:help"))
+        .child(menu("menu-git", "Git", "menu:git", app.state.menu.as_deref() == Some("git"), 17.))
+        .child(menu("menu-view", "View", "menu:view", app.state.menu.as_deref() == Some("view"), 22.))
+        .child(menu("menu-help", "Help", "menu:help", app.state.menu.as_deref() == Some("help"), 22.))
         // Empty space between the menus and the right-hand icons drags the
         // window. Keep interactive children OUT of this container: the platform
         // hit test also sees ancestor hitboxes, so a button inside a drag area
@@ -887,7 +915,7 @@ fn render_status(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
     .into_any_element()
 }
 
-fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, viewport_height: f32) -> AnyElement {
+fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, viewport_width: f32, viewport_height: f32) -> AnyElement {
     let kind = app.state.menu.clone().unwrap_or_default();
     let in_progress = app.state.status.in_progress.is_some();
     let items: Vec<(String, &'static str)> = match kind.as_str() {
@@ -949,7 +977,7 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
         ],
     };
     let mut rows: Vec<AnyElement> = Vec::new();
-    for (label, action) in items {
+    for (idx, (label, action)) in items.into_iter().enumerate() {
         let action = action.to_string();
         if action == "---" {
             rows.push(div().h(px(1.)).my_1().bg(p.border_soft).into_any_element());
@@ -957,15 +985,47 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
         }
         let disabled = action == "none"
             || matches!(action.as_str(), "continue" | "skip" | "abort") && !in_progress;
+        let shortcut = if disabled { String::new() } else { app.state.menu_shortcut(&action) };
+        // IDEA marks toggleable entries with a leading check; `checked`
+        // mirrors the live setting so the menu reflects the current state.
+        let toggleable = matches!(action.as_str(), "toggle:side_by_side" | "toggle:syntax_highlight" | "toggle:inline_blame");
+        let checked = match action.as_str() {
+            "toggle:side_by_side" => app.state.settings.side_by_side,
+            "toggle:syntax_highlight" => app.state.settings.syntax_highlight,
+            "toggle:inline_blame" => app.state.settings.inline_blame,
+            _ => false,
+        };
         rows.push(
-            Button::new(format!("menu-item-{}-{label}", kind))
+            Button::new(format!("menu-item-{kind}-{idx}"))
                 .ghost()
                 .justify_start()
                 .w_full()
                 .h(px(26.))
-                .px_3()
+                .px_2()
+                .rounded_md()
                 .when(disabled, |b| b.text_color(p.faint))
-                .child(div().text_size(px(12.)).text_color(if disabled { p.faint } else { p.fg }).child(label.clone()))
+                // NOTE: no custom `.hover()` here — gpui-kit's Button already
+                // installs one and a second hover style panics at render.
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(16.))
+                                .flex_shrink_0()
+                                .text_size(px(12.))
+                                .text_color(p.accent)
+                                .child(if toggleable && checked { "✓".to_string() } else { String::new() }),
+                        )
+                        .child(div().min_w_0().truncate().text_size(px(12.)).text_color(if disabled { p.faint } else { p.fg }).child(label.clone()))
+                        .child(div().flex_1())
+                        .when(!shortcut.is_empty(), |d| {
+                            d.child(div().flex_shrink_0().text_size(px(11.)).text_color(p.faint).child(shortcut))
+                        }),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.menu = None;
                     if !disabled {
@@ -1003,8 +1063,10 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
         .max_h(px((viewport_height - 44.).max(120.)))
         .absolute()
         .top(px(32.))
-        .left(if kind == "git" { px(82.) } else if kind == "view" { px(123.) } else { px(165.) })
-        .w(px(255.))
+        // Anchor at the trigger's left edge (IDEA): the trigger stores its
+        // own left-edge estimate, clamped so the panel stays inside view.
+        .left(px(app.menu_anchor.clamp(4., (viewport_width - 292.).max(4.))))
+        .w(px(280.))
         .rounded_lg()
         .border_1()
         .border_color(p.border)

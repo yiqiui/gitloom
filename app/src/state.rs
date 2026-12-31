@@ -2438,6 +2438,18 @@ impl GitLoomState {
             .or_else(|| default_shortcut(command).map(str::to_string))
     }
 
+    /// Resolved shortcut for a menu-bar action: the user's keymap wins, the
+    /// built-in defaults fill the rest. Empty when the action is unbound —
+    /// the dropdown leaves the shortcut column blank in that case.
+    pub fn menu_shortcut(&self, action: &str) -> String {
+        self.settings.keymap.iter()
+            .find(|(id, _)| id.as_str() == action)
+            .map(|(_, binding)| binding.clone())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| gitloom_core::settings::default_keymap().get(action).cloned())
+            .unwrap_or_default()
+    }
+
     pub fn select_commit(&mut self, c: Commit) {
         self.compare = None;
         self.compare_selection.clear();
