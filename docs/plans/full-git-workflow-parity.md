@@ -212,3 +212,12 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **实机功能验证（PowerShell UIAutomation，无 CUA 授权）**：UIA `InvokePattern` 依次触发三按钮 —— 最大化后 `IsZoomed=True` 且按钮标签切为「恢复」；再次触发 `IsZoomed=False` 标签回「最大化」（还原修复生效）；最小化 `IsIconic=True`；关闭按钮令进程退出（exit code 0）。加上 §20 的 PrintWindow 视觉确认，批次① 全部验证通过。
 - **批次③ 设置页滚轮实机验证：通过**。此前判定「合成输入通道局限」有误，真实原因有二：① 把截图像素坐标当屏幕坐标用（截图原点 = 窗口原点，需 +151/+66 偏移）；② wheel wParam 符号算反（负 notch × -120 变成向上滚）。修正后 `WM_MOUSEWHEEL`（lParam 须屏幕坐标，gpui `events.rs:583-587` 内部 `ScreenToClient`）成功驱动滚动：从「快捷键」区段连滚至整个设置容器底部（「关于」区段末行 settings.toml 说明露出，29% 内容像素变化），再上滚回「外观」区段顶部；左侧子导航高亮随滚动区段联动。点击导航需「两击技巧」+ 先 `WM_MOUSEMOVE` 预热 hit-test，且 UIA 元素树在页面切换后有陈旧缓存，以 PrintWindow 截图为准。
 - **验证**：改动后重跑 `cargo +nightly clippy --workspace --all-targets` 0 告警、`cargo +nightly test --workspace` 全绿（app 19 / core unit 72 / core 集成 28）、`cargo +nightly build` 成功，新进程实机复核通过。批次①②③④⑤⑥ 全部完成收口。
+
+## 22. 进展（2027-01-01）：菜单点外关闭与快捷键冲突 ❌/✅ 指示（用户反馈两项）
+
+- **用户反馈**（附标注截图）：① 菜单下拉打开后点菜单外任意位置无法关闭，只能再点触发器本身；② 快捷键页「冲突的快捷键会被拒绝」提示体验差，要求冲突显示 ❌、无冲突显示 ✅。
+- **菜单点外关闭**（`b4bf019`）：`app/src/state.rs` 新增全屏透明捕获层 `menu_overlay`（menu 打开时插在 root 最上层、菜单面板之下），命中即置空 `state.menu`；菜单面板与触发器 `stop_propagation` 不受影响；触发器 toggle 行为保留。实机验证：打开 Git 菜单后点外 (400,300) 关闭（帧 diff 259385 px），触发器二次点击仍可 toggle，ESC 关闭保留。
+- **快捷键 ❌/✅ 指示**（`b4bf019`）：`app/src/settings_ui.rs::keymap_blocks` 每行动作行渲染 18px 圆形状态图标——`conflicting_action`（同绑定被其他动作占用）命中显示红 ❌（`p.del_bg` 圆底 + `CircleX`，`p.danger`），否则绿 ✅（`p.add_bg` + `CircleCheck`，`p.ok`）；行描述追加「· 与 {动作} 冲突」，页首说明同步改写。实机验证：手工将 `~/.gitloom/settings.toml` 的 `fetch` 改为 `Ctrl+P`（与 pull 冲突）并重启——拉取/获取两行均显示红 ❌ + 「与 fetch 冲突」/「与 pull 冲突」，其余行保持绿 ✅；恢复配置后全部 ✅。冲突拒绝路径此前已验证（编辑框输入 Ctrl+P → 底部红色错误提示 + 键位不变）。
+- **菜单栏 IDEA 化打磨**（`f839c16`）：下拉锚定在触发器左缘（`ClickEvent` 的 `up.position.x - half_w`，键盘打开沿用上次锚点）；指针移到其他触发器时下拉即时切换并重锚定（IDEA 行为）；打开中菜单的触发器加 `accent_soft` 底色 + 前景色高亮；`render_menu` 传入 `viewport_width` 用于右缘钳制。实机验证：悬停切换 ✓、左缘对齐 ✓、高亮 ✓。
+- **环境备忘**：`Start-Process` 拉起 GUI 在本执行器管道下会挂起且子进程不可见，改用后台 pwsh 作业内 `& gitloom.exe` 直接启动；一次强杀后重启出现一次性的 `can't open file for write !` 退出（未复现，后续实例均稳定）。
+- **提交**：`b4bf019`、`f839c16` 及本节文档提交推送 `origin main`。
