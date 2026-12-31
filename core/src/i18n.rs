@@ -919,10 +919,15 @@ mod tests {
                 assert!(!translated.trim().is_empty(), "empty translation for {en} in {lang:?}");
                 assert_eq!(placeholders(en), placeholders(translated),
                     "placeholder mismatch for {en} in {lang:?}");
-                // TODO(i18n): enforce "no verbatim English fallback" again once the
-                // known backlog is translated. Measured 2026-12-31 over CLEAN (1194
-                // keys): zh=4, zhTw=3, ja=8, ko=7, fr=56, de=94, ru=7, es=40, pt=49
-                // cells still equal the English key.
+                // CJK columns must genuinely translate; only these ASCII tech
+                // terms are conventionally kept verbatim.
+                const CJK_IDENTITY_OK: [&str; 6] = ["Git", "Git LFS", "OK", "URL", "URL:", "msg"];
+                if col < 4 && translated == *en {
+                    assert!(
+                        CJK_IDENTITY_OK.contains(en),
+                        "verbatim English fallback in {lang:?} for {en}"
+                    );
+                }
             }
         }
     }
@@ -936,6 +941,25 @@ mod tests {
                 assert!(!trad.contains(c), "traditional character '{c}' in Simplified message for '{en}': {zh}");
             }
         }
+    }
+
+    /// True when a CJK character sits inside a Latin word (3+ letters on each
+    /// side), the signature of the degraded find/replace translations.
+    fn has_word_glue(s: &str) -> bool {
+        let cs: Vec<char> = s.chars().collect();
+        let is_latin = |c: char| c.is_ascii_alphabetic();
+        let is_cjk = |c: char| matches!(c as u32,
+            0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x3040..=0x30FF | 0xAC00..=0xD7AF);
+        for i in 1..cs.len().saturating_sub(1) {
+            if is_cjk(cs[i]) {
+                let before = cs[..i].iter().rev().take_while(|c| is_latin(**c)).count();
+                let after = cs[i + 1..].iter().take_while(|c| is_latin(**c)).count();
+                if before >= 3 && after >= 3 {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     #[test]
@@ -957,6 +981,12 @@ mod tests {
                         "CJK fragment leaked into Latin/Cyrillic col {idx} for {en}: {tr}"
                     );
                 }
+                // Degraded auto-replacements leave CJK glued inside a Latin word
+                // (e.g. "Reposi至ries"). No column may contain that pattern.
+                assert!(
+                    !has_word_glue(tr),
+                    "word-glue fragment in col {idx} for {en}: {tr}"
+                );
             }
         }
     }
