@@ -1472,14 +1472,34 @@ fn keymap_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec
             .get(*action)
             .cloned()
             .unwrap_or_else(|| tr("Not assigned"));
+        let conflict = conflicting_action(&app.state.settings.keymap, action, &binding);
         let mut desc = action.to_string();
-        if let Some(conflict) = conflicting_action(&app.state.settings.keymap, action, &binding) {
-            desc = format!("{desc}  ·  {}", trf("conflicts with {conflict}", &[("conflict", &conflict)]));
+        if let Some(conflict) = &conflict {
+            desc = format!("{desc}  ·  {}", trf("conflicts with {conflict}", &[("conflict", conflict)]));
         }
+        // Status first, then the binding: a green check means the shortcut is
+        // conflict-free, a red cross means it clashes with another action
+        // (named in the description under the row title).
+        let (status_bg, status_glyph, status_fg) = if conflict.is_some() {
+            (p.del_bg, IconName::CircleX, p.danger)
+        } else {
+            (p.add_bg, IconName::CircleCheck, p.ok)
+        };
+        let status = div()
+            .size(px(18.))
+            .flex_shrink_0()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(status_bg)
+            .child(icon(status_glyph, 12.).text_color(status_fg))
+            .into_any_element();
         let control = div()
             .flex()
             .items_center()
             .gap_2()
+            .child(status)
             .child(badge(binding, true, cx, p))
             .child(
                 Button::new(format!("keymap-edit-{action}"))
@@ -1518,7 +1538,7 @@ fn keymap_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec
     vec![
         page_intro(
             "Keymap",
-            "Click Edit and press the key combination you want to assign. Conflicts are rejected.",
+            "Click Edit and press the key combination you want to assign. A green check marks a conflict-free shortcut; a red cross marks a conflict with another action, so the assignment cannot be saved.",
             p,
         ),
         card("Workspace shortcuts", None, rows, p),

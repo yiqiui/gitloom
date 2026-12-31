@@ -515,14 +515,22 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette, maximi
     let repo_name = app.state.repo.as_ref().map(|r| r.name()).unwrap_or_default();
     let branch = app.state.status.branch.clone();
     let menu = |id: &'static str, label: &'static str, key: &'static str| {
-        Button::new(id)
-            .label(tr(label))
-            .ghost()
-            .h(px(26.))
-            .px_2()
-            .text_size(px(12.))
-            .text_color(p.muted)
-            .on_click(cx.listener(move |this, _, _, cx| this.menu_action(key.as_ref(), cx)))
+        // Stop mouse-downs from bubbling to the header, whose listener closes
+        // the open dropdown. The trigger's own click handler already toggles
+        // (same menu) or switches (another menu) while a dropdown is open.
+        div()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(
+                Button::new(id)
+                    .label(tr(label))
+                    .ghost()
+                    .h(px(26.))
+                    .px_2()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .on_click(cx.listener(move |this, _, _, cx| this.menu_action(key.as_ref(), cx))),
+            )
     };
 
     let mut right: Vec<AnyElement> = Vec::new();
@@ -596,6 +604,21 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette, maximi
         .bg(p.panel)
         .border_b_1()
         .border_color(p.border_soft)
+        // Any click on the header that is not caught by a dropdown trigger
+        // (blank header space, caption buttons, toolbar icons) dismisses the
+        // open menu.
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            if this.state.menu.is_some() {
+                this.state.menu = None;
+                cx.notify();
+            }
+        }))
+        .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
+            if this.state.menu.is_some() {
+                this.state.menu = None;
+                cx.notify();
+            }
+        }))
         .child(div().w(px(1.)).h(px(15.)).mx_1().bg(p.border_soft))
         .child(crate::icon_art::Glyph::Git.coloured(16., p.fg))
         .child(menu("menu-git", "Git", "menu:git"))
@@ -608,12 +631,19 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette, maximi
         .child(
             div()
                 .flex_1()
+                // Without this the flex item keeps its min-content width and
+                // the right-hand controls (refresh/settings/window buttons)
+                // are pushed past the window edge on narrow viewports.
+                .min_w_0()
                 .h_full()
                 .flex()
                 .items_center()
                 .justify_end()
                 .pr_2()
-                .window_control_area(WindowControlArea::Drag)
+                // While a dropdown is open the header strip must receive
+                // clicks (to dismiss the menu) instead of starting a window
+                // drag through the native hit test.
+                .when(app.state.menu.is_none(), |d| d.window_control_area(WindowControlArea::Drag))
                 .child(
                     div()
                         .flex()
@@ -966,7 +996,7 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
             );
         }
     }
-    div()
+    let panel = div()
         .id("app-menu-list")
         .occlude()
         .overflow_y_scroll()
@@ -985,6 +1015,32 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
         .gap(px(1.))
         .shadow_lg()
         .children(rows)
+        // Swallow mouse-downs inside the panel so they never reach the
+        // backdrop below; items still receive their mouse-up clicks.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+    // Clicking anywhere outside the dropdown dismisses it — the expected
+    // menu-bar behavior, matching the context menus' backdrops.
+    div()
+        .id("app-menu-backdrop")
+        .absolute()
+        .top(px(34.))
+        .left(px(0.))
+        .right(px(0.))
+        .bottom(px(0.))
+        // Below the header: the menu triggers stay live so re-clicking the
+        // open menu's trigger toggles it closed and another trigger switches.
+        // `occlude` stops the click from also reaching the UI underneath.
+        .occlude()
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            this.state.menu = None;
+            cx.notify();
+        }))
+        .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
+            this.state.menu = None;
+            cx.notify();
+        }))
+        .child(panel)
         .into_any_element()
 }
 

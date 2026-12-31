@@ -85,6 +85,28 @@ pub enum Tab {
     Settings,
 }
 
+/// Resolve a tab slug — the names accepted by `GITLOOM_TAB` and the `tab:`
+/// action keys emitted by generic buttons (header gear, blame History, …).
+fn tab_from_key(name: &str) -> Option<Tab> {
+    Some(match name {
+        "commit" => Tab::Commit,
+        "log" => Tab::Log,
+        "blame" => Tab::Blame,
+        "branches" => Tab::Branches,
+        "worktree" => Tab::Worktree,
+        "stashes" => Tab::Stashes,
+        "tags" => Tab::Tags,
+        "remotes" => Tab::Remotes,
+        "submodules" => Tab::Submodules,
+        "prs" => Tab::PullRequests,
+        "lfs" => Tab::Lfs,
+        "local_history" => Tab::LocalHistory,
+        "console" => Tab::Console,
+        "settings" => Tab::Settings,
+        _ => return None,
+    })
+}
+
 pub struct GitEvent {
     /// Correlation id carried for future cancellation plumbing; not read yet.
     #[allow(dead_code)]
@@ -621,22 +643,9 @@ impl GitLoomState {
             executor,
         };
         if let Ok(t) = std::env::var("GITLOOM_TAB") {
-            state.active_tab = match t.as_str() {
-                "log" => Tab::Log,
-                "blame" => Tab::Blame,
-                "branches" => Tab::Branches,
-                "worktree" => Tab::Worktree,
-                "stashes" => Tab::Stashes,
-                "tags" => Tab::Tags,
-                "remotes" => Tab::Remotes,
-                "submodules" => Tab::Submodules,
-                "prs" => Tab::PullRequests,
-                "lfs" => Tab::Lfs,
-                "local_history" => Tab::LocalHistory,
-                "console" => Tab::Console,
-                "settings" => Tab::Settings,
-                _ => Tab::Commit,
-            };
+            if let Some(tab) = tab_from_key(&t) {
+                state.active_tab = tab;
+            }
         }
         state.changelists = state.settings.file_changelists.clone();
         state.settings_tab = state.settings.settings_tab.clone();
@@ -2723,6 +2732,15 @@ impl GitLoomState {
 
     /// Common Git operations, all executed on the background executor.
     pub fn action(&mut self, key: &str) {
+        // Tab switches requested by generic buttons (the header settings gear,
+        // the blame History button, …) arrive as `tab:<slug>`.
+        if let Some(name) = key.strip_prefix("tab:") {
+            if let Some(tab) = tab_from_key(name) {
+                self.menu = None;
+                self.set_tab(tab);
+            }
+            return;
+        }
         if key == "compare" {
             self.start_compare();
             return;
@@ -5257,6 +5275,30 @@ mod tests {
         assert_eq!(auto_fetch_interval(0), 60);
         assert_eq!(auto_fetch_interval(10), 600);
         assert_eq!(auto_fetch_interval(u32::MAX), 86_400);
+    }
+
+    #[test]
+    fn tab_slugs_cover_every_tab() {
+        use super::{tab_from_key, Tab};
+        for (slug, tab) in [
+            ("commit", Tab::Commit),
+            ("log", Tab::Log),
+            ("blame", Tab::Blame),
+            ("branches", Tab::Branches),
+            ("worktree", Tab::Worktree),
+            ("stashes", Tab::Stashes),
+            ("tags", Tab::Tags),
+            ("remotes", Tab::Remotes),
+            ("submodules", Tab::Submodules),
+            ("prs", Tab::PullRequests),
+            ("lfs", Tab::Lfs),
+            ("local_history", Tab::LocalHistory),
+            ("console", Tab::Console),
+            ("settings", Tab::Settings),
+        ] {
+            assert_eq!(tab_from_key(slug), Some(tab), "slug {slug}");
+        }
+        assert_eq!(tab_from_key("unknown"), None);
     }
 
     #[test]
