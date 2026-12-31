@@ -194,3 +194,13 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **构建环境备忘**：本机 stable rustc 1.98.1 无法编译 `gpui-macros 0.3.0`（`derive_inspector_reflection.rs:169` 使用 stable 未稳定的 `str::trim_prefix`，报 E0658 `trim_prefix_suffix`），全量构建/测试必须走 `cargo +nightly`（nightly 1.103.0-nightly 2026-12-22 已装，无 rust-toolchain.toml，需要时可补一个锁定 nightly）。
 - **设置页滚轮复核（批次③前置结论）**：`app/src/settings_ui.rs:346-351` 内容区本就带 `.id("settings-scroll-{tab}")` + `overflow_y_scroll()`，结构正确；此前 GUI 会话合成滚轮（PostMessage）不动疑为输入通道局限而非页面缺陷，待真实鼠标复核后关闭批次③。
 - **批次② 复核（自定义安装目录）：已支持，无需改动**。Inno 主通道 `packaging/windows/installer.iss:27-32`（`DefaultDirName={localappdata}\Programs\GitLoom`、`DisableDirPage=no`、`AlwaysShowDirOnReadyPage=yes`、`PrivilegesRequired=lowest`，目录页始终可选任意可写目录）；NSIS 备用通道 `packaging/windows/installer.nsi:44,87`（`MUI_PAGE_DIRECTORY` 恒开）；两脚本均打包 `target\release\gitloom.exe`，对新版 gpui 构建同样适用，卸载不动 `%USERPROFILE%\.gitloom` 设置。README:44-45 已有用户可见说明，此前 smoke 安装/卸载实测干净（HKCU 无残留）。发版时按 `scripts/build-windows-installer.ps1`（默认 Inno，`-Engine nsis` 走备用）出包即可。
+
+## 20. 进展（2026-12-31）：双顶栏合并与风格类 clippy 全量清零
+
+- **批次① 双顶栏优化（commit `6c396de`）**：`app/src/main.rs:329-334` 将原生 `TitlebarOptions.appears_transparent` 置为 `true`；`app/src/app_view.rs::render_header` 新增 `maximized` 参数并在菜单栏右侧渲染 Windows 风格三枚 caption 按钮（最小化 / 最大化-还原 / 关闭，各占 44px 宽、`WindowControlArea::{Min,Max,Close}` + `on_click` 兜底），菜单与右侧图标之间为 `WindowControlArea::Drag` 拖拽区（交互按钮刻意置于拖拽容器之外，避免平台命中测试把它们当成标题栏吞掉点击）；仓库名显示在拖拽区内。
+- **批次⑤ 风格类 clippy 手工消化（commit `207ea10` + `6c396de` 内 `app_view.rs` 部分）**：
+  - core：`args!` 宏拆分为数组返回 `args!` 与 growable 站点 `args_v!`（`core/src/service.rs:13-27`），消除 46 处 `useless_vec`；逐条修复 `ai_commit.rs`/`diff.rs`/`model.rs`/`parser.rs`/`service.rs` 的 `manual_strip`、`needless_borrow`、`useless_format`、`unnecessary_to_owned`、`octal_escapes` 等，测试字面量中 `\010` 改写为 `\x0010`（本意是 `\0` 分隔符 + 数字 `10`），消除误报。
+  - app：`state.rs` 用 `strip_prefix` / `sort_by_key(Reverse)` / `std::slice::from_ref` 消除临时克隆与冗余转换（同语句 `from_ref(&p)` + `&[p]` 会触发 E0505，须两处均用 `from_ref`）；`app_view.rs` 抽出 `commit_message_pane`、`pr_detail_pane` 两个 helper 消除两处 `large_stack_arrays`（585 KB / 586 KB > 512 KB 阈值），并把 `pr_detail_pane` 放在 `#[cfg(test)]` 之前以免 `items_after_test_module`；其余状态字段与多参数布局函数加带理由的 `#[allow]`。
+- **验证**：`cargo +nightly clippy --workspace --all-targets` 全工作区 0 告警（含 lib / bin / test 目标）；`cargo +nightly test --workspace` 全绿（app 19、core unit 72、core 集成 28）；`cargo +nightly build` 成功并启动新进程（PID 31384，窗口标题正常、无 panic）。
+- **批次③ 与批次① GUI 实机复核状态**：本机 CUA 对 GitLoom 的授权请求超时（`APP_ACCESS_TIMED_OUT`），按 computer-use 规则停止自动 UI 操作；菜单拖拽/窗口按钮点击与设置页真实滚轮滚动需用户授权后在 GUI 手工复核，代码结构审查已完成，暂不标记关闭。
+- **提交推送**：`207ea10`、`6c396de` 及本段文档提交分批推送到 `origin main`。
