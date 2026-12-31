@@ -19,6 +19,8 @@ pub struct CommitCommand {
 /// the matching entries in `Record Shortcut`'s action list.
 pub const COMMAND_CHERRY: &str = "history_cherry_pick";
 pub const COMMAND_REVERT: &str = "history_revert";
+pub const COMMAND_CHERRY_NO_COMMIT: &str = "history_cherry_no_commit";
+pub const COMMAND_REVERT_NO_COMMIT: &str = "history_revert_no_commit";
 pub const COMMAND_REWORD: &str = "history_reword";
 pub const COMMAND_DROP: &str = "history_drop";
 pub const COMMAND_RESET_SOFT: &str = "history_reset_soft";
@@ -33,6 +35,7 @@ pub const COMMAND_COPY_SUBJECT: &str = "history_copy_subject";
 pub const COMMAND_REBASE_PLAN: &str = "history_rebase_plan";
 pub const COMMAND_COMPARE: &str = "history_compare";
 pub const COMMAND_SPLIT: &str = "history_split";
+pub const COMMAND_PUSH_UPTO: &str = "history_push_upto";
 
 /// Build the actions for one full commit record. Branch-local resets require
 /// the commit to be reachable from HEAD; reword, drop and rebase require a
@@ -57,6 +60,8 @@ pub fn commit_commands(
     // Rewrites and branch moves. Only hard reset discards local changes.
     push(COMMAND_CHERRY, "Cherry-pick", true, false);
     push(COMMAND_REVERT, "Revert", true, false);
+    push(COMMAND_CHERRY_NO_COMMIT, "Cherry-pick (no commit)", true, false);
+    push(COMMAND_REVERT_NO_COMMIT, "Revert (no commit)", true, false);
     let soft = has_parent && local_reset;
     push(COMMAND_REWORD, "Reword…", soft, false);
     push(COMMAND_DROP, "Drop…", soft, true);
@@ -67,6 +72,7 @@ pub fn commit_commands(
     push(COMMAND_CHECKOUT, "Checkout Revision (detached)…", true, true);
     push(COMMAND_BRANCH, "New Branch Here…", true, false);
     push(COMMAND_TAG, "New Tag Here…", true, false);
+    push(COMMAND_PUSH_UPTO, "Push up to Here…", true, false);
     push(COMMAND_REBASE_PLAN, "Interactive Rebase…", soft, false);
     push(COMMAND_COMPARE, "Compare with HEAD", true, false);
     push(COMMAND_SPLIT, "Split Commit (AI)…", true, false);

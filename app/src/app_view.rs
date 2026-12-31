@@ -341,8 +341,10 @@ pub(crate) fn render_shell(
         .when(app.state.msg_history_open, |d| d.child(render_msg_history_dialog(app, cx, &p)))
         .when(app.state.reflog_open, |d| d.child(render_reflog_dialog(app, cx, &p)))
         .when(app.state.push_dialog, |d| d.child(render_push_dialog(app, cx, &p)))
+        .when(app.state.push_commits_dialog, |d| d.child(render_push_commits_dialog(app, cx, &p)))
         .when(app.state.pull_dialog, |d| d.child(render_pull_dialog(app, cx, &p)))
         .when(app.state.merge_dialog.is_some(), |d| d.child(render_merge_dialog(app, cx, &p)))
+        .when(app.state.submodule_update_dialog, |d| d.child(render_submodule_update_dialog(app, cx, &p)))
         .when(app.state.split_loading || app.state.split_plan.is_some(), |d| d.child(render_split_dialog(app, cx, &p)))
         .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, window.viewport_size())))
         .when(app.state.change_menu.is_some(), |d| d.child(crate::review_ui::render_change_menu(app, cx, &p)))
@@ -386,7 +388,12 @@ impl GitLoomApp {
             cx.stop_propagation();
             return;
         }
-        if self.state.push_dialog || self.state.pull_dialog || self.state.merge_dialog.is_some() {
+        if self.state.push_dialog
+            || self.state.pull_dialog
+            || self.state.merge_dialog.is_some()
+            || self.state.push_commits_dialog
+            || self.state.submodule_update_dialog
+        {
             cx.stop_propagation();
             return;
         }
@@ -442,6 +449,10 @@ fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window
         app.state.push_dialog = false;
         app.state.pull_dialog = false;
         app.state.merge_dialog = None;
+        if app.state.push_commits_dialog {
+            app.state.action("push_commits_cancel");
+        }
+        app.state.submodule_update_dialog = false;
         app.state.confirm = None;
         let had_prompt = app.state.prompt.is_some();
         if app.state.rebase_plan.is_empty() && !app.state.conflict_resolver_open {
@@ -3450,6 +3461,16 @@ fn render_push_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -
         content.push(option_toggle(id.to_string(), label, checked, action, cx));
     }
     content.push(
+        Button::new("push-select-commits")
+            .label(tr("Choose Commits…"))
+            .ghost()
+            .h(px(26.))
+            .px_2()
+            .text_xs()
+            .on_click(cx.listener(move |this, _, _, _| this.state.action("push_select_commits")))
+            .into_any_element(),
+    );
+    content.push(
         div()
             .text_size(px(11.))
             .text_color(p.muted)
@@ -3518,6 +3539,39 @@ fn render_merge_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) 
     ] {
         content.push(option_toggle(id.to_string(), label, checked, action, cx));
     }
+    let strategy_label = if app.state.merge_strategy.is_empty() {
+        tr("(default)").to_string()
+    } else {
+        app.state.merge_strategy.clone()
+    };
+    let strategy_option_label = if app.state.merge_strategy_option.is_empty() {
+        tr("(none)").to_string()
+    } else {
+        app.state.merge_strategy_option.clone()
+    };
+    for (id, row_label, value_label, action) in [
+        ("merge-strategy", "Merge strategy (-s)", strategy_label, "merge_cycle_strategy"),
+        ("merge-strategy-option", "Merge strategy option (-X)", strategy_option_label, "merge_cycle_strategy_option"),
+    ] {
+        content.push(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().text_xs().text_color(p.muted).min_w_0().child(tr(row_label)))
+                .child(div().flex_1())
+                .child(
+                    Button::new(id)
+                        .label(value_label)
+                        .ghost()
+                        .h(px(26.))
+                        .px_2()
+                        .text_xs()
+                        .on_click(cx.listener(move |this, _, _, _| this.state.action(action))),
+                )
+                .into_any_element(),
+        );
+    }
     content.push(
         div()
             .text_size(px(11.))
@@ -3532,6 +3586,276 @@ fn render_merge_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) 
         "merge_options_cancel",
         "Merge",
         "merge_options_confirm",
+        p,
+        cx,
+    )
+}
+
+fn render_push_commits_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let branch = app.state.status.branch.clone().unwrap_or_default();
+    let remote = app
+        .state
+        .push_upto
+        .as_ref()
+        .map(|(_, r, _)| r.clone())
+        .unwrap_or_default();
+    let total = app.state.push_commits.len();
+    let take = if total == 0 { 0 } else { app.state.push_commits_take.clamp(1, total) };
+    let pushing = if total == 0 { 0 } else { total - (take - 1) };
+    let mut body: Vec<AnyElement> = Vec::new();
+    body.push(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .min_w_0()
+                    .truncate()
+                    .child(format!("{} → {}/{}", branch, remote, branch)),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .flex_shrink_0()
+                    .child(trf(
+                        "Pushing {count} of {total} commits",
+                        &[("count", &pushing.to_string()), ("total", &total.to_string())],
+                    )),
+            )
+            .into_any_element(),
+    );
+    let mut rows: Vec<AnyElement> = Vec::new();
+    if app.state.push_commits_loading {
+        rows.push(
+            div()
+                .p_4()
+                .text_sm()
+                .text_color(p.muted)
+                .child(tr("Loading unpushed commits…"))
+                .into_any_element(),
+        );
+    } else if total == 0 {
+        rows.push(
+            div()
+                .p_4()
+                .text_sm()
+                .text_color(p.muted)
+                .child(tr("No unpushed commits"))
+                .into_any_element(),
+        );
+    } else {
+        // Newest first: index 0 is HEAD. Commits at/after the marker are
+        // pushed; commits before it (newer than the marker) stay local.
+        for (i, commit) in app.state.push_commits.iter().enumerate() {
+            let n = i + 1;
+            let marker = i + 1 == take;
+            let included = i + 1 >= take;
+            let label = format!(
+                "{} {} {}",
+                if included { "✓" } else { "○" },
+                commit.short_hash(),
+                commit.subject
+            );
+            let hint = if marker {
+                tr("Push up to here").to_string()
+            } else if !included {
+                tr("Kept local").to_string()
+            } else {
+                String::new()
+            };
+            rows.push(
+                div()
+                    .id(format!("push-commit-row-{i}"))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .h(px(28.))
+                    .rounded_md()
+                    .when(marker, |d| d.bg(p.bg))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(12.))
+                            .when(!included, |d| d.text_color(p.faint))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.))
+                            .text_color(if marker { p.accent } else { p.faint })
+                            .child(hint),
+                    )
+                    .on_mouse_down(
+                        gpui_kit::gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.state.action(&format!("push_take:{n}"));
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+            );
+        }
+    }
+    body.push(
+        div()
+            .id("push-commits-list")
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .border_1()
+            .border_color(p.border_soft)
+            .rounded_md()
+            .child(div().flex().flex_col().p_1().children(rows))
+            .into_any_element(),
+    );
+    body.push(
+        div()
+            .text_size(px(11.))
+            .text_color(p.muted)
+            .child(tr(
+                "Click a commit to push everything up to it; newer commits stay local.",
+            ))
+            .into_any_element(),
+    );
+    let ready = !app.state.push_commits_loading && total > 0;
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(Hsla { a: 0.56, ..p.bg })
+        .occlude()
+        .child(
+            div()
+                .w(px(560.))
+                .max_w_full()
+                .max_h_full()
+                .rounded_lg()
+                .border_1()
+                .border_color(p.border)
+                .bg(p.raised)
+                .shadow_lg()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr("Push Commits")),
+                )
+                .children(body)
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .pt_2()
+                        .child(
+                            Button::new("push-commits-all")
+                                .label(tr("All"))
+                                .ghost()
+                                .h(px(28.))
+                                .px_3()
+                                .text_xs()
+                                .on_click(cx.listener(move |this, _, _, _| {
+                                    this.state.action("push_commits_all");
+                                })),
+                        )
+                        .child(
+                            Button::new("push-commits-cancel")
+                                .label(tr("Cancel"))
+                                .ghost()
+                                .h(px(28.))
+                                .px_3()
+                                .text_xs()
+                                .on_click(cx.listener(move |this, _, _, _| {
+                                    this.state.action("push_commits_cancel");
+                                })),
+                        )
+                        .child(if ready {
+                            Button::new("push-commits-ok")
+                                .label(tr("Push"))
+                                .primary()
+                                .h(px(28.))
+                                .px_4()
+                                .text_xs()
+                                .on_click(cx.listener(move |this, _, _, _| {
+                                    this.state.action("push_commits_confirm");
+                                }))
+                                .into_any_element()
+                        } else {
+                            Button::new("push-commits-ok-disabled")
+                                .label(tr("Push"))
+                                .ghost()
+                                .h(px(28.))
+                                .px_4()
+                                .text_xs()
+                                .text_color(p.faint)
+                                .into_any_element()
+                        }),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_submodule_update_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let mut content: Vec<AnyElement> = Vec::new();
+    for (id, label, action, checked) in [
+        ("sub-update-init", "Init (--init)", "sub_update_init", app.state.sub_update_init),
+        ("sub-update-remote", "Remote (--remote)", "sub_update_remote", app.state.sub_update_remote),
+        ("sub-update-recursive", "Recursive (--recursive)", "sub_update_recursive", app.state.sub_update_recursive),
+        ("sub-update-force", "Force (--force)", "sub_update_force", app.state.sub_update_force),
+    ] {
+        content.push(option_toggle(id.to_string(), label, checked, action, cx));
+    }
+    let depth_label = if app.state.sub_update_depth.is_empty() {
+        tr("(no limit)").to_string()
+    } else {
+        app.state.sub_update_depth.clone()
+    };
+    content.push(
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().text_xs().text_color(p.muted).min_w_0().child(tr("Depth (--depth)")))
+            .child(div().flex_1())
+            .child(
+                Button::new("sub-update-depth")
+                    .label(depth_label)
+                    .ghost()
+                    .h(px(26.))
+                    .px_2()
+                    .text_xs()
+                    .on_click(cx.listener(move |this, _, _, _| this.state.action("toggle:sub_update_depth"))),
+            )
+            .into_any_element(),
+    );
+    content.push(
+        div()
+            .text_size(px(11.))
+            .text_color(p.muted)
+            .child(tr("Update submodules with the chosen options."))
+            .into_any_element(),
+    );
+    options_dialog_frame(
+        "submodule-update",
+        tr("Submodule Update Options").to_string(),
+        content,
+        "submodule_update_cancel",
+        "Update",
+        "submodule_update_confirm",
         p,
         cx,
     )

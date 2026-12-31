@@ -9,7 +9,8 @@ use gitloom_core::diff;
 use gitloom_core::graph;
 use gitloom_core::model::*;
 use gitloom_core::service::{
-    ChangeAction, CommitOptions, GitCliService, LogQuery, Progress, RebaseAction, RebaseStep, RepoService,
+    ChangeAction, CommitOptions, GitCliService, LogQuery, Progress, RebaseAction, RebaseStep,
+    RepoService, SubmoduleUpdateOptions, submodule_update_args,
 };
 
 fn git(dir: &Path, args: &[&str]) -> std::process::Output {
@@ -1049,4 +1050,162 @@ fn split_commit_rewrites_head_into_several_commits() {
     let status_out = git(&dir, &["status", "--porcelain"]);
     let status = String::from_utf8_lossy(&status_out.stdout);
     assert!(status.trim().is_empty(), "{status}");
+}
+
+#[test]
+fn unpushed_commits_and_push_up_to_push_only_the_older_part() {
+    let dir = temp_repo("push-upto");
+    let (svc, r) = (GitCliService::new("git"), open(&dir));
+    let bare = dir.parent().unwrap().join(format!("gitloom-it-{}-pu-bare.git", std::process::id()));
+    let _ = fs::remove_dir_all(&bare);
+    must(dir.parent().unwrap(), &["init", "--bare", "-q", bare.to_str().unwrap()]);
+    let bare_url = format!("../{}", bare.file_name().unwrap().to_string_lossy());
+    svc.remote_add(&r, "origin", &bare_url).unwrap();
+    must(&dir, &["push", "-u", "origin", "main"]);
+
+    // Three local commits that the remote does not have yet.
+    for (msg, date) in [("c1", 1_700_000_101u32), ("c2", 1_700_000_102), ("c3", 1_700_000_103)] {
+        fs::write(dir.join(format!("src/{msg}.txt")), "x\n").unwrap();
+        must(&dir, &["add", "."]);
+        commit(&dir, msg, date);
+    }
+
+    // A branch without an upstream reports a dedicated error.
+    must(&dir, &["checkout", "-q", "-b", "no-up"]);
+    let err = svc.unpushed_commits(&r, 40).unwrap_err();
+    assert!(err.to_string().contains("no upstream"), "{err}");
+    must(&dir, &["checkout", "-q", "main"]);
+
+    // Newest first, and the whole unpushed range is listed.
+    let list = svc.unpushed_commits(&r, 40).unwrap();
+    let subjects: Vec<String> = list.iter().map(|c| c.subject.clone()).collect();
+    assert_eq!(subjects, ["c3", "c2", "c1"]);
+    let limited = svc.unpushed_commits(&r, 2).unwrap();
+    assert_eq!(limited.len(), 2);
+
+    // count = 2 pushes HEAD~1..HEAD, i.e. c1 and c2; c3 stays local.
+    svc.push_commits_up_to(&r, "origin", "main", 2).unwrap();
+    let remote_head = String::from_utf8_lossy(&git(&bare, &["rev-parse", "refs/heads/main"]).stdout).trim().to_string();
+    let expected = String::from_utf8_lossy(&git(&dir, &["rev-parse", "HEAD~1"]).stdout).trim().to_string();
+    assert_eq!(remote_head, expected);
+    let rest = svc.unpushed_commits(&r, 40).unwrap();
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].subject, "c3");
+
+    // count = 0 is rejected before touching the remote.
+    let err = svc.push_commits_up_to(&r, "origin", "main", 0).unwrap_err();
+    assert!(err.to_string().contains("Choose at least one commit"), "{err}");
+    // An empty branch name is rejected as well.
+    let err = svc.push_commits_up_to(&r, "origin", "  ", 1).unwrap_err();
+    assert!(err.to_string().contains("branch name"), "{err}");
+
+    let _ = fs::remove_dir_all(&bare);
+}
+
+#[test]
+fn rebase_merges_keeps_the_merge_commits_and_moves_the_base() {
+    let dir = temp_repo("rebase-merges");
+    let (svc, r) = (GitCliService::new("git"), open(&dir));
+    use gitloom_core::service::MergeOptions;
+
+    // feat: one commit, then a real merge of branch "side".
+    svc.new_branch(&r, "feat", None, true).unwrap();
+    fs::write(dir.join("src/fa.txt"), "fa\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "fa", 1_700_000_110);
+    svc.new_branch(&r, "side", None, true).unwrap();
+    fs::write(dir.join("src/sb.txt"), "sb\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "sb", 1_700_000_111);
+    svc.checkout(&r, "feat").unwrap();
+    svc.merge_with(&r, "side", &MergeOptions { no_ff: true, ..Default::default() }).unwrap();
+    let merges = String::from_utf8_lossy(&git(&dir, &["rev-list", "--merges", "--count", "HEAD"]).stdout).trim().to_string();
+    assert_eq!(merges, "1");
+
+    // main advances while feat keeps its merge commit.
+    svc.checkout(&r, "main").unwrap();
+    fs::write(dir.join("src/mm.txt"), "mm\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "mm", 1_700_000_112);
+
+    svc.checkout(&r, "feat").unwrap();
+    svc.rebase_merges(&r, Some("main")).unwrap();
+
+    // The merge topology survived the rebase and main is now an ancestor.
+    let merges = String::from_utf8_lossy(&git(&dir, &["rev-list", "--merges", "--count", "HEAD"]).stdout).trim().to_string();
+    assert_eq!(merges, "1");
+    let out = git(&dir, &["merge-base", "--is-ancestor", "main", "HEAD"]);
+    assert!(out.status.success(), "main is not an ancestor after the rebase");
+    let subjects = String::from_utf8_lossy(&git(&dir, &["log", "--format=%s", "main..HEAD"]).stdout).to_string();
+    assert!(subjects.contains("fa") && subjects.contains("sb"), "{subjects}");
+    let status = String::from_utf8_lossy(&git(&dir, &["status", "--porcelain"]).stdout).to_string();
+    assert!(status.trim().is_empty(), "{status}");
+}
+
+#[test]
+fn rename_remote_branch_moves_the_remote_head_and_prunes_the_old_ref() {
+    let dir = temp_repo("rename-remote");
+    let (svc, r) = (GitCliService::new("git"), open(&dir));
+    let bare = dir.parent().unwrap().join(format!("gitloom-it-{}-rn-bare.git", std::process::id()));
+    let _ = fs::remove_dir_all(&bare);
+    must(dir.parent().unwrap(), &["init", "--bare", "-q", bare.to_str().unwrap()]);
+    let bare_url = format!("../{}", bare.file_name().unwrap().to_string_lossy());
+    svc.remote_add(&r, "origin", &bare_url).unwrap();
+    svc.new_branch(&r, "old-name", None, true).unwrap();
+    fs::write(dir.join("src/old.txt"), "old\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "on remote", 1_700_000_120);
+    must(&dir, &["push", "-u", "origin", "old-name"]);
+    must(&dir, &["fetch", "origin"]);
+
+    // Same name is rejected up front.
+    let err = svc.rename_remote_branch(&r, "origin", "old-name", "old-name").unwrap_err();
+    assert!(err.to_string().contains("matches the old one"), "{err}");
+    let err = svc.rename_remote_branch(&r, "origin", "old-name", "   ").unwrap_err();
+    assert!(err.to_string().contains("branch name"), "{err}");
+
+    svc.rename_remote_branch(&r, "origin", "old-name", "new-name").unwrap();
+    let heads = String::from_utf8_lossy(&git(&bare, &["ls-remote", "--heads", "."]).stdout).to_string();
+    assert!(!heads.contains("old-name"), "{heads}");
+    assert!(heads.contains("refs/heads/new-name"), "{heads}");
+    let heads_dir = String::from_utf8_lossy(&git(&dir, &["ls-remote", "--heads", "origin"]).stdout).to_string();
+    assert!(heads_dir.contains("refs/heads/new-name"), "{heads_dir}");
+    assert!(!heads_dir.contains("refs/heads/old-name"), "{heads_dir}");
+
+    // The stale tracking ref was pruned; the local branch is untouched.
+    let remotes = String::from_utf8_lossy(&git(&dir, &["branch", "-r"]).stdout).to_string();
+    assert!(!remotes.contains("origin/old-name"), "{remotes}");
+    let locals = String::from_utf8_lossy(&git(&dir, &["branch", "--format=%(refname:short)"]).stdout).to_string();
+    assert!(locals.contains("old-name"), "{locals}");
+
+    let _ = fs::remove_dir_all(&bare);
+}
+
+#[test]
+fn submodule_update_args_map_the_dialog_options_onto_git_flags() {
+    let none = SubmoduleUpdateOptions::default();
+    assert_eq!(submodule_update_args(&[], &none), ["submodule", "update"]);
+    assert_eq!(
+        submodule_update_args(
+            &[],
+            &SubmoduleUpdateOptions { init: true, remote: true, recursive: true, force: true, depth: None },
+        ),
+        ["submodule", "update", "--init", "--remote", "--recursive", "--force"]
+    );
+    // A blank depth is dropped, a numeric depth is forwarded as two args,
+    // and paths are guarded behind "--".
+    let depth = SubmoduleUpdateOptions { depth: Some(" 5 ".into()), ..Default::default() };
+    assert_eq!(
+        submodule_update_args(&["sub-a".to_string(), "sub b".to_string()], &depth),
+        ["submodule", "update", "--depth", "5", "--", "sub-a", "sub b"]
+    );
+    let blank = SubmoduleUpdateOptions { depth: Some("  ".into()), ..Default::default() };
+    assert_eq!(submodule_update_args(&[], &blank), ["submodule", "update"]);
+
+    // On a repository without submodules the update and the sync are no-ops
+    // that still succeed.
+    let dir = temp_repo("sub-upd");
+    let (svc, r) = (GitCliService::new("git"), open(&dir));
+    svc.submodule_update_with(&r, &[], &SubmoduleUpdateOptions { init: true, ..Default::default() }).unwrap();
+    svc.submodule_sync_with(&r, &[]).unwrap();
 }

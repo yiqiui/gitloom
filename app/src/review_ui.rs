@@ -290,6 +290,9 @@ pub(crate) fn render_branch_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>,
         let target = branch.upstream.clone().unwrap_or_else(|| branch.name.clone());
         commands.push((format!("fast_forward:{}", target), "Fast-forward", !busy, false));
     }
+    if branch.is_remote {
+        commands.push((format!("prompt:rename_remote_branch:{}", branch.name), "Rename Remote Branch…", !busy, false));
+    }
     if !branch.is_remote {
         commands.push((format!("prompt:rename_branch:{}", branch.name), "Rename Branch", !busy, false));
         commands.push((format!("prompt:set_upstream:{}", branch.name), "Set Upstream", !busy, false));
@@ -299,6 +302,7 @@ pub(crate) fn render_branch_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>,
             commands.push((format!("merge_options:{}", branch.name), "Merge Options…", !busy, false));
             commands.push((format!("merge_no_commit:{}", branch.name), "Merge (no commit)", !busy, false));
             commands.push((format!("rebase_onto:{}", branch.name), "Rebase", !busy, false));
+            commands.push((format!("rebase_merges:{}", branch.name), "Rebase (keep merges)", !busy, false));
             commands.push((format!("delete_branch:{}", branch.name), "Delete", !busy, true));
         }
     }

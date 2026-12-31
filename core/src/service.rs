@@ -313,6 +313,49 @@ pub struct Submodule {
     pub describe: String,
 }
 
+/// Options of the Submodule Update dialog (`git submodule update`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SubmoduleUpdateOptions {
+    /// `--init`: register submodules that are not yet initialized.
+    pub init: bool,
+    /// `--remote`: use the latest commit of the submodule's remote branch
+    /// instead of the commit recorded in the superproject.
+    pub remote: bool,
+    /// `--recursive`: update nested submodules as well.
+    pub recursive: bool,
+    /// `--force`: throw away local changes in the submodule.
+    pub force: bool,
+    /// `--depth N`: shallow fetch depth for the submodule.
+    pub depth: Option<String>,
+}
+
+/// The exact `git submodule update` invocation for the chosen options and
+/// paths. Empty `paths` means every submodule.
+pub fn submodule_update_args(paths: &[String], o: &SubmoduleUpdateOptions) -> Vec<String> {
+    let mut a: Vec<String> = vec!["submodule".into(), "update".into()];
+    if o.init {
+        a.push("--init".into());
+    }
+    if o.remote {
+        a.push("--remote".into());
+    }
+    if o.recursive {
+        a.push("--recursive".into());
+    }
+    if o.force {
+        a.push("--force".into());
+    }
+    if let Some(depth) = o.depth.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        a.push("--depth".into());
+        a.push(depth.to_string());
+    }
+    if !paths.is_empty() {
+        a.push("--".into());
+        a.extend(paths.iter().cloned());
+    }
+    a
+}
+
 /// Parses `git reflog --format=%H%x1f%gd%x1f%ct%x1f%gs`.
 pub fn parse_reflog(text: &str) -> Vec<ReflogEntry> {
     text.lines()
@@ -1278,6 +1321,55 @@ impl GitCliService {
         self.ok(&repo.root, &args!["branch", "-m", old, new])
     }
 
+    /// Renames a branch on the remote: pushes the remote-tracking commit to
+    /// the new name, deletes the old remote branch, then prunes the stale
+    /// tracking ref. Nothing local changes.
+    pub fn rename_remote_branch(
+        &self,
+        repo: &Repo,
+        remote: &str,
+        old: &str,
+        new: &str,
+    ) -> Result<CommandOutput> {
+        let new = new.trim().trim_start_matches("refs/heads/");
+        if new.is_empty() {
+            return Err(Error::Invalid("The branch name cannot be empty".into()));
+        }
+        if new == old {
+            return Err(Error::Invalid(
+                "The new branch name matches the old one".into(),
+            ));
+        }
+        let tracking = format!("refs/remotes/{remote}/{old}");
+        let exists = |r: &str| {
+            self.run_in(
+                &repo.root,
+                &args!["rev-parse", "--verify", &format!("{r}^{{commit}}")],
+            )
+            .map(|o| o.code == 0)
+            .unwrap_or(false)
+        };
+        let source = if exists(&tracking) {
+            tracking
+        } else if exists(&format!("refs/heads/{old}")) {
+            format!("refs/heads/{old}")
+        } else {
+            return Err(Error::Invalid(format!(
+                "Branch \"{old}\" was not found on \"{remote}\""
+            )));
+        };
+        let pushed = self.ok(
+            &repo.root,
+            &args!["push", remote, &format!("{source}:refs/heads/{new}")],
+        )?;
+        self.ok(
+            &repo.root,
+            &args!["push", remote, &format!(":refs/heads/{old}")],
+        )?;
+        let _ = self.run_in(&repo.root, &args!["fetch", remote, "--prune"]);
+        Ok(pushed)
+    }
+
     /// Reads the recorded stack parent of `branch`.
     pub fn stack_parent(&self, repo: &Repo, branch: &str) -> Option<String> {
         let key = format!("branch.{branch}.gitloomParent");
@@ -1369,6 +1461,21 @@ impl GitCliService {
             None => args!["rebase"],
         };
         self.ok(&repo.root, &a)
+    }
+
+    /// Rebases the current branch while preserving merges
+    /// (`git rebase --rebase-merges`). The generated todo list is accepted as
+    /// is, so there is no editor round-trip.
+    pub fn rebase_merges(&self, repo: &Repo, onto: Option<&str>) -> Result<CommandOutput> {
+        let mut a = args!["rebase", "--rebase-merges"];
+        if let Some(o) = onto.map(str::trim).filter(|o| !o.is_empty()) {
+            a.push(o.to_string());
+        }
+        self.ok_with_env(
+            &repo.root,
+            &a,
+            &[("GIT_EDITOR", "true"), ("GIT_SEQUENCE_EDITOR", "true")],
+        )
     }
 
     pub fn cherry_pick(&self, repo: &Repo, hash: &str, no_commit: bool) -> Result<CommandOutput> {
@@ -2984,6 +3091,76 @@ impl GitCliService {
     /// Updates a submodule to the latest commit on its default branch.
     pub fn submodule_update_remote(&self, repo: &Repo, path: &str) -> Result<CommandOutput> {
         self.ok(&repo.root, &args!["submodule", "update", "--init", "--remote", "--", path])
+    }
+
+    /// `git submodule update` with the Submodule Update dialog's options.
+    pub fn submodule_update_with(
+        &self,
+        repo: &Repo,
+        paths: &[String],
+        o: &SubmoduleUpdateOptions,
+    ) -> Result<CommandOutput> {
+        self.ok(&repo.root, &submodule_update_args(paths, o))
+    }
+
+    /// `git submodule sync` restricted to the selected paths (all when empty).
+    pub fn submodule_sync_with(&self, repo: &Repo, paths: &[String]) -> Result<CommandOutput> {
+        let mut a = args!["submodule", "sync"];
+        if !paths.is_empty() {
+            a.push("--".into());
+            a.extend(paths.iter().cloned());
+        }
+        self.ok(&repo.root, &a)
+    }
+
+    /// Commits on HEAD that the current branch's upstream does not have yet,
+    /// newest first. Errors when the branch has no upstream.
+    pub fn unpushed_commits(&self, repo: &Repo, limit: usize) -> Result<Vec<Commit>> {
+        let up = self.run_in(
+            &repo.root,
+            &args!["rev-parse", "--abbrev-ref", "--quiet", "@{upstream}"],
+        )?;
+        if up.code != 0 || up.stdout.trim().is_empty() {
+            return Err(Error::Invalid(
+                "The current branch has no upstream branch".into(),
+            ));
+        }
+        let range = "@{upstream}..HEAD".to_string();
+        self.log(
+            repo,
+            &LogQuery {
+                revs: vec![range],
+                limit: limit.max(1),
+                ..LogQuery::default()
+            },
+        )
+    }
+
+    /// Pushes only the newest `count` commits of the current branch to
+    /// `remote`'s `branch` (`HEAD~N:refs/heads/<branch>`).
+    pub fn push_commits_up_to(
+        &self,
+        repo: &Repo,
+        remote: &str,
+        branch: &str,
+        count: usize,
+    ) -> Result<CommandOutput> {
+        if count == 0 {
+            return Err(Error::Invalid("Choose at least one commit to push".into()));
+        }
+        if branch.trim().is_empty() {
+            return Err(Error::Invalid("The branch name cannot be empty".into()));
+        }
+        // Pushing HEAD~count..HEAD: the source ref is HEAD~(count-1).
+        let source = if count == 1 {
+            "HEAD".to_string()
+        } else {
+            format!("HEAD~{}", count - 1)
+        };
+        self.ok(
+            &repo.root,
+            &args!["push", remote, &format!("{source}:refs/heads/{}", branch.trim())],
+        )
     }
 
     /// Creates a repository in `dir` (and the directory itself when needed) and opens it.

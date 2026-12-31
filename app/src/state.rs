@@ -19,7 +19,7 @@ use gitloom_core::model::{
 use gitloom_core::service::{
     BlameOptions, ChangeAction, CommitOptions, GitCliService, LfsStatus, LogQuery, MergeOptions,
     Progress, PullOptions, PushOptions, RebaseAction, RebaseStep, ReflogEntry, RepoService,
-    StackBranch, Submodule, ThreeWay, EMPTY_TREE,
+    StackBranch, Submodule, SubmoduleUpdateOptions, ThreeWay, EMPTY_TREE,
 };
 use gitloom_core::settings::{Settings, UpdatePolicy};
 use gitloom_core::commit_menu::{commit_commands, default_shortcut};
@@ -301,6 +301,14 @@ pub struct GitLoomState {
     pub push_force_lease: bool,
     pub push_dry_run: bool,
     pub push_tags: bool,
+    /// "Push up to here" target: (hash, remote, branch).
+    pub push_upto: Option<(String, String, String)>,
+    /// Push-commits dialog: unpushed commits and how many oldest commits up to
+    /// the chosen one to push (0 = everything, up to HEAD).
+    pub push_commits: Vec<Commit>,
+    pub push_commits_dialog: bool,
+    pub push_commits_take: usize,
+    pub push_commits_loading: bool,
     /// Pull options dialog.
     pub pull_dialog: bool,
     pub pull_rebase_opt: bool,
@@ -312,6 +320,18 @@ pub struct GitLoomState {
     pub merge_no_ff: bool,
     pub merge_squash: bool,
     pub merge_no_commit_opt: bool,
+    /// Merge strategy (`-s`) and strategy option (`-X`) chosen in that dialog.
+    pub merge_strategy: String,
+    pub merge_strategy_option: String,
+    /// Remote branch rename prompt target: (remote, old branch name).
+    pub rename_remote_target: Option<(String, String)>,
+    /// Submodule update options dialog.
+    pub submodule_update_dialog: bool,
+    pub sub_update_init: bool,
+    pub sub_update_remote: bool,
+    pub sub_update_recursive: bool,
+    pub sub_update_force: bool,
+    pub sub_update_depth: String,
     pub menu: Option<String>,
     /// Commit and its window-space position while the log context menu is open.
     pub context_menu: Option<(Commit, gpui_kit::gpui::Point<gpui_kit::gpui::Pixels>)>,
@@ -491,6 +511,11 @@ impl GitLoomState {
             push_force_lease: false,
             push_dry_run: false,
             push_tags: false,
+            push_upto: None,
+            push_commits: Vec::new(),
+            push_commits_dialog: false,
+            push_commits_take: 0,
+            push_commits_loading: false,
             pull_dialog: false,
             pull_rebase_opt: false,
             pull_autostash: false,
@@ -500,6 +525,15 @@ impl GitLoomState {
             merge_no_ff: false,
             merge_squash: false,
             merge_no_commit_opt: false,
+            merge_strategy: String::new(),
+            merge_strategy_option: String::new(),
+            rename_remote_target: None,
+            submodule_update_dialog: false,
+            sub_update_init: true,
+            sub_update_remote: false,
+            sub_update_recursive: false,
+            sub_update_force: false,
+            sub_update_depth: String::new(),
             menu: std::env::var("GITLOOM_MENU").ok(),
             context_menu: None,
             change_menu: None,
@@ -1060,6 +1094,32 @@ impl GitLoomState {
         self.history_op = Some((self.epoch, action.to_string()));
         self.spawn(format!("op:_history_{action}"), job);
     }
+
+    /// Open the "Push up to here" dialog for the current branch. `target` is
+    /// an optional full commit hash: when it is among the unpushed commits,
+    /// the dialog starts with "push everything up to that commit" selected.
+    pub fn open_push_commits_dialog(&mut self, target: Option<String>) {
+        let remote = self
+            .remotes
+            .iter()
+            .find(|r| {
+                self.status
+                    .upstream
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with(&format!("{}/", r.name)))
+            })
+            .or_else(|| self.remotes.iter().find(|r| r.name == "origin"))
+            .or_else(|| self.remotes.first())
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        let branch = self.status.branch.clone().unwrap_or_default();
+        self.push_upto = Some((target.filter(|t| !t.is_empty()).unwrap_or_default(), remote, branch));
+        self.push_commits.clear();
+        self.push_commits_take = 0;
+        self.push_commits_loading = true;
+        self.push_commits_dialog = true;
+        self.spawn("push_commits", move |s, r| s.unpushed_commits(r, 40));
+    }
     pub fn set_clipboard(&mut self, text: String, cx: &mut Context<GitLoomApp>) {
         cx.write_to_clipboard(gpui_kit::gpui::ClipboardItem::new_string(text));
         self.clipboard_hash = None;
@@ -1588,6 +1648,33 @@ impl GitLoomState {
                     {
                         if let Ok(v) = *v {
                             self.submodules = v;
+                        }
+                    }
+                }
+                "push_commits" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<Vec<Commit>>>() {
+                        match *v {
+                            Ok(list) => {
+                                self.push_commits_loading = false;
+                                let target = self
+                                    .push_upto
+                                    .as_ref()
+                                    .map(|(h, _, _)| h.clone())
+                                    .filter(|h| !h.is_empty());
+                                // take = index + 1 of the "up to here" commit in the
+                                // newest-first list; 0 (or a missing target) = HEAD = all.
+                                self.push_commits_take = target
+                                    .and_then(|h| list.iter().position(|c| c.hash == h))
+                                    .map(|i| i + 1)
+                                    .unwrap_or(0);
+                                self.push_commits = list;
+                            }
+                            Err(e) => {
+                                self.push_commits_loading = false;
+                                self.push_commits_dialog = false;
+                                self.push_upto = None;
+                                self.error = Some(e.to_string());
+                            }
                         }
                     }
                 }
@@ -2856,6 +2943,26 @@ impl GitLoomState {
                 self.open_prompt(tr("Set Upstream"), upstream, what.to_string());
                 return;
             }
+            if let Some(name) = what.strip_prefix("rename_remote_branch:") {
+                let target = self
+                    .branches
+                    .iter()
+                    .find(|b| b.is_remote && b.name == name)
+                    .and_then(|b| {
+                        let remote = b.remote.clone()?;
+                        let short = b.name.strip_prefix(&format!("{remote}/"))?.to_string();
+                        Some((remote, short))
+                    })
+                    .or_else(|| {
+                        name.split_once('/')
+                            .map(|(remote, old)| (remote.to_string(), old.to_string()))
+                    });
+                if let Some((remote, old)) = target {
+                    self.rename_remote_target = Some((remote, old.clone()));
+                    self.open_prompt(tr("Rename Remote Branch"), old, what.to_string());
+                }
+                return;
+            }
             let (title, init) = match what {
                 "new_branch" => (tr("New Branch"), String::new()),
                 "new_tag" => (tr("New Tag"), String::new()),
@@ -2966,6 +3073,8 @@ impl GitLoomState {
             self.merge_no_ff = false;
             self.merge_squash = false;
             self.merge_no_commit_opt = false;
+            self.merge_strategy = String::new();
+            self.merge_strategy_option = String::new();
             return;
         }
         if key == "merge_options_cancel" {
@@ -2979,6 +3088,9 @@ impl GitLoomState {
                 no_ff: self.merge_no_ff,
                 squash: self.merge_squash,
                 no_commit: self.merge_no_commit_opt,
+                strategy: (!self.merge_strategy.is_empty()).then(|| self.merge_strategy.clone()),
+                strategy_option: (!self.merge_strategy_option.is_empty())
+                    .then(|| self.merge_strategy_option.clone()),
                 ..MergeOptions::default()
             };
             self.run_op(move |s, r| s.merge_with(r, &branch, &opts));
@@ -2996,9 +3108,43 @@ impl GitLoomState {
             self.push_remote = name.to_string();
             return;
         }
+        if let Some(n) = key.strip_prefix("push_take:") {
+            if let Ok(n) = n.parse::<usize>() {
+                self.push_commits_take = n;
+            }
+            return;
+        }
+        if key == "push_commits_all" {
+            self.push_commits_take = 0;
+            return;
+        }
         if let Some(branch) = key.strip_prefix("rebase_onto:") {
             let b = branch.to_string();
             self.run_op(move |s, r| s.rebase(r, Some(&b)));
+            return;
+        }
+        if let Some(branch) = key.strip_prefix("rebase_merges:") {
+            let b = branch.to_string();
+            self.run_op(move |s, r| s.rebase_merges(r, Some(&b)));
+            return;
+        }
+        if key == "merge_cycle_strategy" {
+            const STRATEGIES: [&str; 6] =
+                ["", "ours", "theirs", "octopus", "subtree", "recursive"];
+            let at = STRATEGIES
+                .iter()
+                .position(|s| *s == self.merge_strategy)
+                .unwrap_or(0);
+            self.merge_strategy = STRATEGIES[(at + 1) % STRATEGIES.len()].to_string();
+            return;
+        }
+        if key == "merge_cycle_strategy_option" {
+            const OPTIONS: [&str; 4] = ["", "ours", "theirs", "patience"];
+            let at = OPTIONS
+                .iter()
+                .position(|s| *s == self.merge_strategy_option)
+                .unwrap_or(0);
+            self.merge_strategy_option = OPTIONS[(at + 1) % OPTIONS.len()].to_string();
             return;
         }
         if key == "log_filter_clear" {
@@ -3338,7 +3484,32 @@ impl GitLoomState {
         }
         if let Some(path) = key.strip_prefix("submodule_sync:") {
             let p = path.to_string();
-            self.run_op(move |s, r| s.submodule_update_remote(r, &p));
+            self.run_op(move |s, r| s.submodule_sync_with(r, &[p]));
+            return;
+        }
+        if key == "submodule_update_options" {
+            self.submodule_update_dialog = true;
+            self.sub_update_init = true;
+            self.sub_update_remote = false;
+            self.sub_update_recursive = false;
+            self.sub_update_force = false;
+            self.sub_update_depth = String::new();
+            return;
+        }
+        if key == "submodule_update_cancel" {
+            self.submodule_update_dialog = false;
+            return;
+        }
+        if key == "submodule_update_confirm" {
+            self.submodule_update_dialog = false;
+            let o = SubmoduleUpdateOptions {
+                init: self.sub_update_init,
+                remote: self.sub_update_remote,
+                recursive: self.sub_update_recursive,
+                force: self.sub_update_force,
+                depth: (!self.sub_update_depth.is_empty()).then(|| self.sub_update_depth.clone()),
+            };
+            self.run_op(move |s, r| s.submodule_update_with(r, &[], &o));
             return;
         }
         if key == "bisect_start" {
@@ -3453,6 +3624,19 @@ impl GitLoomState {
                 }
                 "merge_squash" => self.merge_squash = !self.merge_squash,
                 "merge_no_commit_opt" => self.merge_no_commit_opt = !self.merge_no_commit_opt,
+                "sub_update_init" => self.sub_update_init = !self.sub_update_init,
+                "sub_update_remote" => self.sub_update_remote = !self.sub_update_remote,
+                "sub_update_recursive" => self.sub_update_recursive = !self.sub_update_recursive,
+                "sub_update_force" => self.sub_update_force = !self.sub_update_force,
+                "sub_update_depth" => {
+                    self.sub_update_depth = match self.sub_update_depth.as_str() {
+                        "" => "1",
+                        "1" => "5",
+                        "5" => "10",
+                        _ => "",
+                    }
+                    .to_string();
+                }
                 "auto_check_updates" => {
                     self.settings.auto_check_updates = !self.settings.auto_check_updates;
                     self.save_settings();
@@ -3693,6 +3877,36 @@ impl GitLoomState {
                 self.push_dialog = false;
                 self.run_op(move |s, r| s.push_with_options(r, &branch, &opts));
             }
+            "push_select_commits" => {
+                self.push_dialog = false;
+                self.open_push_commits_dialog(None);
+            }
+            "push_commits_cancel" => {
+                self.push_commits_dialog = false;
+                self.push_commits_loading = false;
+                self.push_commits.clear();
+                self.push_upto = None;
+            }
+            "push_commits_confirm" => {
+                let (_, remote, branch) = self.push_upto.clone().unwrap_or_default();
+                let Some(branch) = (!branch.is_empty()).then_some(branch) else {
+                    self.error = Some(tr("Check out a branch before pushing"));
+                    return;
+                };
+                if remote.trim().is_empty() {
+                    self.error = Some(tr("Select a remote to push to"));
+                    return;
+                }
+                if self.push_commits.is_empty() || self.push_commits_loading {
+                    return;
+                }
+                // take = 1 means "up to HEAD" (everything); clamp guards 0 and
+                // stale values larger than the list.
+                let count = self.push_commits_take.clamp(1, self.push_commits.len());
+                self.push_commits_dialog = false;
+                self.push_upto = None;
+                self.run_op(move |s, r| s.push_commits_up_to(r, &remote, &branch, count));
+            }
             "pull_options" => {
                 self.pull_rebase_opt = false;
                 self.pull_autostash = false;
@@ -3929,6 +4143,12 @@ impl GitLoomState {
                 let branch = w["set_upstream:".len()..].to_string();
                 let upstream = value.clone();
                 self.run_op(move |s, r| s.set_upstream(r, &branch, &upstream));
+            }
+            w if w.starts_with("rename_remote_branch:") => {
+                if let Some((remote, old)) = self.rename_remote_target.take() {
+                    let new = value.clone();
+                    self.run_op(move |s, r| s.rename_remote_branch(r, &remote, &old, &new));
+                }
             }
             w if w.starts_with("history_new_branch:") => {
                 let base = self.history_base.take();
@@ -4574,6 +4794,9 @@ impl GitLoomState {
             "history_copy_subject" => { self.clipboard_subject = Some(commit.subject.clone()); self.notice = Some(tr("Copied to clipboard")); }
             "history_cherry_pick" => { self.launch_history("cherry", move |s, r| s.cherry_pick(r, &hash, false)); }
             "history_revert" => { self.launch_history("revert", move |s, r| s.revert(r, &hash)); }
+            "history_cherry_no_commit" => { self.launch_history("cherry", move |s, r| s.cherry_pick(r, &hash, true)); }
+            "history_revert_no_commit" => { self.launch_history("revert", move |s, r| s.revert_with(r, &hash, true)); }
+            "history_push_upto" => { let target = hash.clone(); self.open_push_commits_dialog(Some(target)); }
             _ => self.error = Some(tr("Unsupported action")),
         }
     }
