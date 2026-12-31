@@ -24,7 +24,7 @@ use gpui_kit::gpui::{MouseButton,MouseDownEvent, ClickEvent, MouseMoveEvent,
     canvas, div, fill, hsla, img, point, px, relative, size, AnyElement, Bounds, Context, FontWeight,
     HighlightStyle, Hsla, Image, PaintQuad, BorderStyle, ScrollHandle,
     ImageFormat, ImageSource, IntoElement, KeyDownEvent, ObjectFit, SharedString, StyledText, Div,
-    Window, WindowControlArea, rgb,
+    Role, Window, WindowControlArea, rgb,
 };
 use gpui_kit::prelude::*;
 
@@ -552,22 +552,39 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette, maximi
     right.push(action_icon("hdr-settings", IconName::Settings, "tab:settings", cx).into_any_element());
 
     let window_buttons = [
-        caption_button("win-min", IconName::Minus, WindowControlArea::Min, p, false, cx, |window| {
-            window.minimize_window()
-        }),
-        caption_button(
-            "win-max",
-            if maximized { IconName::Copy } else { IconName::Square },
-            WindowControlArea::Max,
-            p,
-            false,
-            cx,
-            |window| window.zoom_window(),
-        ),
-        caption_button("win-close", IconName::X, WindowControlArea::Close, p, true, cx, |window| {
-            window.remove_window()
-        }),
-    ];
+        CaptionButton {
+            id: "win-min",
+            label: "Minimize",
+            glyph: IconName::Minus,
+            area: WindowControlArea::Min,
+            danger: false,
+        },
+        CaptionButton {
+            id: "win-max",
+            label: if maximized { "Restore" } else { "Maximize" },
+            glyph: if maximized { IconName::Copy } else { IconName::Square },
+            area: WindowControlArea::Max,
+            danger: false,
+        },
+        CaptionButton {
+            id: "win-close",
+            label: "Close",
+            glyph: IconName::X,
+            area: WindowControlArea::Close,
+            danger: true,
+        },
+    ]
+    .into_iter()
+    .map(|spec| {
+        let action: fn(&mut Window) = match spec.area {
+            WindowControlArea::Min => |window| window.minimize_window(),
+            WindowControlArea::Max if maximized => restore_window,
+            WindowControlArea::Max => |window| window.zoom_window(),
+            _ => |window| window.remove_window(),
+        };
+        caption_button(spec, p, cx, action)
+    })
+    .collect::<Vec<_>>();
 
     div()
         .flex()
@@ -614,20 +631,58 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette, maximi
 }
 
 /// A Windows-style caption button. The marked control area is handled by the
-// platform (native snap layouts on Windows); `on_click` covers platforms
-// without control-area hit testing.
-fn caption_button(
+/// platform (native snap layouts on Windows); `on_click` covers platforms
+/// without control-area hit testing.
+struct CaptionButton {
     id: &'static str,
+    label: &'static str,
     glyph: IconName,
     area: WindowControlArea,
-    p: &Palette,
     danger: bool,
+}
+
+/// GPUI's `zoom_window` sends `SW_MAXIMIZE` unconditionally on Windows, so
+/// restoring a maximized window needs an explicit `SW_RESTORE` on our HWND.
+fn restore_window(_window: &mut Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, ShowWindowAsync, SW_RESTORE,
+        };
+        unsafe extern "system" fn find_main(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == std::process::id() && IsWindowVisible(hwnd) != 0 {
+                unsafe { *(lparam as *mut HWND) = hwnd };
+                return 0;
+            }
+            1
+        }
+        let mut hwnd: HWND = std::ptr::null_mut();
+        unsafe { EnumWindows(Some(find_main), &mut hwnd as *mut HWND as LPARAM) };
+        if !hwnd.is_null() {
+            unsafe { ShowWindowAsync(hwnd, SW_RESTORE) };
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        _window.zoom_window();
+    }
+}
+
+fn caption_button(
+    spec: CaptionButton,
+    p: &Palette,
     cx: &Context<GitLoomApp>,
     action: impl Fn(&mut Window) + 'static,
 ) -> AnyElement {
     div()
-        .id(id)
-        .window_control_area(area)
+        .id(spec.id)
+        .role(Role::Button)
+        .accessibility_id(spec.id)
+        .aria_label(tr(spec.label))
+        .window_control_area(spec.area)
         .on_click(cx.listener(move |_, _, window, _| action(window)))
         .flex()
         .items_center()
@@ -637,13 +692,13 @@ fn caption_button(
         .flex_shrink_0()
         .text_color(p.muted)
         .hover(move |s| {
-            if danger {
+            if spec.danger {
                 s.bg(rgb(0xe81123)).text_color(rgb(0xffffff))
             } else {
                 s.bg(mix(p.panel, p.fg, 0.08))
             }
         })
-        .child(icon(glyph, 13.))
+        .child(icon(spec.glyph, 13.))
         .into_any_element()
 }
 
@@ -6497,4 +6552,3 @@ mod tests {
         assert_eq!(short_revision("main"), "main");
     }
 }
-
