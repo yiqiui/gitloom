@@ -183,3 +183,13 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **i18n 表治理**：删除旧静态表 `static FULL`（约 630 行，运行时已由 `i18n_clean.rs` 的 `CLEAN` 二分表取代，仅剩测试引用）与遗留模块声明 `mod i18n_extra/i18n_extra2/i18n_ui`（三个文件一并删除）；`all_languages_cover_every_key` 测试改跑 `CLEAN` 全 9 语言列（原按 FULL 8 列编写）；移除 CLEAN 中的哨兵行 `No such key __missing__`（9 列全为英文原文，缺失 key 行为由二分未命中路径天然保证）。
 - **记录在案的债务**（保留现状）：`state.rs` `GitEvent.ticket` 字段与 `sidebar_groups`/`conflict_text` 字段暂无读者（结构体契约保留）；剩余 clippy 警告均为风格类（useless_vec、manual_strip、redundant_closure、type_complexity、too_many_arguments 等，多位于宏生成/表格代码），`clippy --fix` 两次尝试均因改写宏上下文产生编译错误而自动回滚，故全部保留手工状态；i18n 英文回退欠账实测（CLEAN 1194 键）：zh=4、zhTw=3、ja=8、ko=7、fr=56、de=94、ru=7、es=40、pt=49 格未翻译（测试中降为 TODO 注释，回退规则待欠账清零后恢复强制）。
 - **验证**：`cargo +nightly check --workspace` 绿；`cargo +nightly test --workspace --offline` 全绿（app 19、core unit 72、core 集成 28）；clippy 死代码/未用项告警清零（core 147→138、app 49→31，余量均为风格类）。
+
+## 19. 进展（2026-12-31）：i18n 英文回退欠账清零与强制回退规则恢复
+
+- **扫描管线**：从 `CLEAN` 表 1194 行 × 9 语言（10746 格）提取全部英文回退格，逐格人工定稿为 `.tmp/i18n-translations.json`（ord→lang→text，`<NL>` 为换行占位），再以行级 regex 补丁脚本（`.tmp/i18n-patch2.ps1`）原位写回 `i18n_clean.rs`。首版脚本因 `cellsPart` 字符串 split 吞掉首尾 cell 边界引号而作废（76 行全部出现 `""cell""` 坏引号）；v2 改用引号串 regex 逐格匹配后一次成功：81 行、302 格变更、0 坏行。
+- **修复内容**：CJK 词中粘连碎片（Reposi至ries 类，中/日/韩列）、函数名粘连（fnword 模式）、缺失整行（982 ko、1023 全 9 语、645/789/812/828 "Recent repositories" × 8 语）、72 个多行键的真实换行改回 `<NL>` 占位。zh/zhTw 的 `"msg"` 确认无运行时调用者（仅测试样例引用），保留 identity。
+- **合法 identity 白名单**：fr/de/es/pt/ru 共 185 个 git 术语（Git、HEAD、stash、pull request 等）与 CJK 列 17 格（Git、Git LFS、OK、URL、URL:、msg）保留原文；`core/src/i18n.rs::all_languages_cover_every_key` 新增 `CJK_IDENTITY_OK` 白名单常量，CJK 列禁止 fallback 断言生效。
+- **新增守护测试**：`core/src/i18n.rs::has_word_glue`（CJK 码位两侧 ≥3 拉丁字母即违规，覆盖 0x4E00-9FFF/0x3400-4DBF/0x3040-30FF/0xAC00-D7AF）接入 `clean_runtime_table_is_sorted_unique_and_consistent`，以后任何一列出现词中粘连直接编译期测试失败。
+- **验证**：复扫 fallback=202（全部为白名单内合法 identity）、cjkInLatin=0、fnword=0；`cargo +nightly test --workspace` 全绿（app 19、core unit 74 含 i18n 7 项、core 集成 28）；`cargo +nightly build` 成功并实机重启应用（窗口正常打开，无 panic）。
+- **构建环境备忘**：本机 stable rustc 1.98.1 无法编译 `gpui-macros 0.3.0`（`derive_inspector_reflection.rs:169` 使用 stable 未稳定的 `str::trim_prefix`，报 E0658 `trim_prefix_suffix`），全量构建/测试必须走 `cargo +nightly`（nightly 1.103.0-nightly 2026-12-22 已装，无 rust-toolchain.toml，需要时可补一个锁定 nightly）。
+- **设置页滚轮复核（批次③前置结论）**：`app/src/settings_ui.rs:346-351` 内容区本就带 `.id("settings-scroll-{tab}")` + `overflow_y_scroll()`，结构正确；此前 GUI 会话合成滚轮（PostMessage）不动疑为输入通道局限而非页面缺陷，待真实鼠标复核后关闭批次③。
