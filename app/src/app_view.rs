@@ -24,7 +24,7 @@ use gpui_kit::gpui::{MouseButton,MouseDownEvent, ClickEvent, MouseMoveEvent,
     canvas, div, fill, hsla, img, point, px, relative, size, AnyElement, Bounds, Context, FontWeight,
     HighlightStyle, Hsla, Image, PaintQuad, BorderStyle, ScrollHandle,
     ImageFormat, ImageSource, IntoElement, KeyDownEvent, ObjectFit, SharedString, StyledText, Div,
-    Window,
+    Window, WindowControlArea, rgb,
 };
 use gpui_kit::prelude::*;
 
@@ -278,7 +278,7 @@ pub(crate) fn render_shell(
     cx: &mut Context<GitLoomApp>,
 ) -> AnyElement {
     let p = palette(Theme::global(cx));
-    let header = render_header(app, cx, &p);
+    let header = render_header(app, cx, &p, window.is_maximized());
     let viewport_width: f32 = window.viewport_size().width.into();
     let viewport_height: f32 = window.viewport_size().height.into();
     let body = if app.state.repo.is_some() {
@@ -511,7 +511,7 @@ fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window
     false
 }
 
-fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette, maximized: bool) -> AnyElement {
     let repo_name = app.state.repo.as_ref().map(|r| r.name()).unwrap_or_default();
     let branch = app.state.status.branch.clone();
     let menu = |id: &'static str, label: &'static str, key: &'static str| {
@@ -551,6 +551,24 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
     right.push(action_icon("hdr-refresh", IconName::RefreshCw, "refresh", cx).into_any_element());
     right.push(action_icon("hdr-settings", IconName::Settings, "tab:settings", cx).into_any_element());
 
+    let window_buttons = [
+        caption_button("win-min", IconName::Minus, WindowControlArea::Min, p, false, cx, |window| {
+            window.minimize_window()
+        }),
+        caption_button(
+            "win-max",
+            if maximized { IconName::Copy } else { IconName::Square },
+            WindowControlArea::Max,
+            p,
+            false,
+            cx,
+            |window| window.zoom_window(),
+        ),
+        caption_button("win-close", IconName::X, WindowControlArea::Close, p, true, cx, |window| {
+            window.remove_window()
+        }),
+    ];
+
     div()
         .flex()
         .items_center()
@@ -566,20 +584,66 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
         .child(menu("menu-git", "Git", "menu:git"))
         .child(menu("menu-view", "View", "menu:view"))
         .child(menu("menu-help", "Help", "menu:help"))
-        .child(div().flex_1())
-        .when(app.state.repo.is_some(), |d| {
-            d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_size(px(11.))
-                    .text_color(p.muted)
-                    .child(icon(IconName::FolderOpen, 13.))
-                    .child(repo_name),
-            )
+        // Empty space between the menus and the right-hand icons drags the
+        // window. Keep interactive children OUT of this container: the platform
+        // hit test also sees ancestor hitboxes, so a button inside a drag area
+        // would be treated as the caption and never receive its click.
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .pr_2()
+                .window_control_area(WindowControlArea::Drag)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(icon(IconName::FolderOpen, 13.))
+                        .child(repo_name),
+                ),
+        )
+        .child(div().flex().items_center().gap_1().pr_2().children(right))
+        .children(window_buttons)
+        .into_any_element()
+}
+
+/// A Windows-style caption button. The marked control area is handled by the
+// platform (native snap layouts on Windows); `on_click` covers platforms
+// without control-area hit testing.
+fn caption_button(
+    id: &'static str,
+    glyph: IconName,
+    area: WindowControlArea,
+    p: &Palette,
+    danger: bool,
+    cx: &Context<GitLoomApp>,
+    action: impl Fn(&mut Window) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .window_control_area(area)
+        .on_click(cx.listener(move |_, _, window, _| action(window)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(44.))
+        .h_full()
+        .flex_shrink_0()
+        .text_color(p.muted)
+        .hover(move |s| {
+            if danger {
+                s.bg(rgb(0xe81123)).text_color(rgb(0xffffff))
+            } else {
+                s.bg(mix(p.panel, p.fg, 0.08))
+            }
         })
-        .children(right)
+        .child(icon(glyph, 13.))
         .into_any_element()
 }
 
@@ -1617,99 +1681,8 @@ fn render_conflict_strip(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette
 // Commit / changes page
 // ---------------------------------------------------------------------------
 
-fn render_commit_page(
-    app: &GitLoomApp,
-    cx: &Context<GitLoomApp>,
-    p: &Palette,
-    viewport_width: f32,
-) -> AnyElement {
-    // Narrow windows have less room for the two-pane workbench: keep the
-    // commit actions inside the left column and hide secondary diff actions
-    // instead of letting their labels collapse into a vertical glyph strip.
-    let compact = viewport_width < 900.;
-    let ultra_compact = viewport_width < 720.;
-    let staged: Vec<&ChangeEntry> = app.state.changes.iter().filter(|c| c.staged).collect();
-    let unstaged: Vec<&ChangeEntry> = app.state.changes.iter().filter(|c| !c.staged).collect();
-
-    let mut rows: Vec<AnyElement> = Vec::new();
-    if app.state.settings.staging_area {
-        if !staged.is_empty() {
-            rows.push(group_header("Staged Changes", staged.len(), "unstage_all", cx, p));
-            for c in &staged {
-                rows.push(change_row(c, app, cx, p));
-            }
-        }
-        if !unstaged.is_empty() {
-            rows.push(group_header("Unstaged Changes", unstaged.len(), "stage_all", cx, p));
-            for c in &unstaged {
-                rows.push(change_row(c, app, cx, p));
-            }
-        }
-    } else if !app.state.changes.is_empty() {
-        rows.push(group_header("Changes", app.state.changes.len(), "stage_all", cx, p));
-        for c in &app.state.changes {
-            rows.push(change_row(c, app, cx, p));
-        }
-    }
-    if rows.is_empty() {
-        rows.push(empty_state(
-            IconName::Check,
-            tr("No local changes"),
-            tr("Your working tree is clean."),
-            p,
-        ));
-    }
-    let mut list_bg: Vec<AnyElement> = Vec::new();
-    let names = app.state.settings.changelists.clone();
-    if names.len() > 1 || names.first().is_some_and(|n| n != "Default") {
-        list_bg.push(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .h(px(28.))
-                .border_b_1()
-                .border_color(p.border_soft)
-                .text_size(px(11.))
-                .text_color(p.muted)
-                .child(tr("Changelist"))
-                .child(div().flex_1())
-                .child(action_btn("cl-move", "Move", "prompt:changelist_move", cx))
-                .child(action_btn("cl-new", "New", "prompt:new_changelist", cx))
-                .into_any_element(),
-        );
-        for name in &names {
-            if name == "Default" {
-                continue;
-            }
-            let count = app.state.changelists.values().filter(|v| *v == name).count();
-            let key = format!("changelist_commit:{name}");
-            list_bg.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h(px(26.))
-                    .px_4()
-                    .text_size(px(11.))
-                    .text_color(p.muted)
-                    .child(icon(IconName::List, 12.))
-                    .child(div().flex_1().child(format!("{name} ({count})")))
-                    .child(
-                        Button::new(format!("cl-commit-{name}"))
-                            .label(tr("Commit"))
-                            .ghost()
-                            .h(px(24.))
-                            .text_xs()
-                            .on_click(cx.listener(move |this, _, _, _| this.state.action(&key))),
-                    )
-                    .into_any_element(),
-            );
-        }
-    }
-
-    let message_pane = div()
+fn commit_message_pane(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    div()
         .flex()
         .flex_col()
         .flex_shrink_0()
@@ -1823,7 +1796,103 @@ fn render_commit_page(
                 .child(action_btn("btn-commit-push", "Commit and Push", "commit_push", cx))
                 .child(div().flex_1())
                 .child(div().text_size(px(10.)).text_color(p.faint).child(if app.state.loading { tr("working…") } else { "Ctrl+Enter".to_string() })),
+        ).into_any_element()
+}
+
+
+fn render_commit_page(
+    app: &GitLoomApp,
+    cx: &Context<GitLoomApp>,
+    p: &Palette,
+    viewport_width: f32,
+) -> AnyElement {
+    // Narrow windows have less room for the two-pane workbench: keep the
+    // commit actions inside the left column and hide secondary diff actions
+    // instead of letting their labels collapse into a vertical glyph strip.
+    let compact = viewport_width < 900.;
+    let ultra_compact = viewport_width < 720.;
+    let staged: Vec<&ChangeEntry> = app.state.changes.iter().filter(|c| c.staged).collect();
+    let unstaged: Vec<&ChangeEntry> = app.state.changes.iter().filter(|c| !c.staged).collect();
+
+    let mut rows: Vec<AnyElement> = Vec::new();
+    if app.state.settings.staging_area {
+        if !staged.is_empty() {
+            rows.push(group_header("Staged Changes", staged.len(), "unstage_all", cx, p));
+            for c in &staged {
+                rows.push(change_row(c, app, cx, p));
+            }
+        }
+        if !unstaged.is_empty() {
+            rows.push(group_header("Unstaged Changes", unstaged.len(), "stage_all", cx, p));
+            for c in &unstaged {
+                rows.push(change_row(c, app, cx, p));
+            }
+        }
+    } else if !app.state.changes.is_empty() {
+        rows.push(group_header("Changes", app.state.changes.len(), "stage_all", cx, p));
+        for c in &app.state.changes {
+            rows.push(change_row(c, app, cx, p));
+        }
+    }
+    if rows.is_empty() {
+        rows.push(empty_state(
+            IconName::Check,
+            tr("No local changes"),
+            tr("Your working tree is clean."),
+            p,
+        ));
+    }
+    let mut list_bg: Vec<AnyElement> = Vec::new();
+    let names = app.state.settings.changelists.clone();
+    if names.len() > 1 || names.first().is_some_and(|n| n != "Default") {
+        list_bg.push(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .h(px(28.))
+                .border_b_1()
+                .border_color(p.border_soft)
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(tr("Changelist"))
+                .child(div().flex_1())
+                .child(action_btn("cl-move", "Move", "prompt:changelist_move", cx))
+                .child(action_btn("cl-new", "New", "prompt:new_changelist", cx))
+                .into_any_element(),
         );
+        for name in &names {
+            if name == "Default" {
+                continue;
+            }
+            let count = app.state.changelists.values().filter(|v| *v == name).count();
+            let key = format!("changelist_commit:{name}");
+            list_bg.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(26.))
+                    .px_4()
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .child(icon(IconName::List, 12.))
+                    .child(div().flex_1().child(format!("{name} ({count})")))
+                    .child(
+                        Button::new(format!("cl-commit-{name}"))
+                            .label(tr("Commit"))
+                            .ghost()
+                            .h(px(24.))
+                            .text_xs()
+                            .on_click(cx.listener(move |this, _, _, _| this.state.action(&key))),
+                    )
+                    .into_any_element(),
+            );
+        }
+    }
+
+    let message_pane = commit_message_pane(app, cx, p);
 
     let list_header = div()
         .flex()
@@ -2239,7 +2308,7 @@ fn render_commit_graph(
         // Node: square on merge commits, circle elsewhere. A surface mask keeps
         // the node crisp where several lanes cross.
         let merge = row.parent_lanes.len() > 1;
-        let r: f32 = if merge { 4.6 } else if row.parent_lanes.is_empty() { 4.6 } else { 4.0 };
+        let r: f32 = if merge || row.parent_lanes.is_empty() { 4.6 } else { 4.0 };
         let cx = x(own);
         let d = r * 2.;
         quad(window, px(cx - r - 1.5), mid - px(r + 1.5), px(d + 3.), px(d + 3.), panel.into());
@@ -3375,6 +3444,9 @@ fn option_toggle(
         .into_any_element()
 }
 
+// Dialog frames pass optional extras, footer wiring and context in one call —
+// splitting them would add more setters than the argument count saves.
+#[allow(clippy::too_many_arguments)]
 fn options_dialog_frame(
     id: &'static str,
     title: String,
@@ -4836,7 +4908,7 @@ fn diff_minimap(
                             corner_radii: (2.).into(),
                             background: frame_fill.into(),
                             border_widths: (1.).into(),
-                            border_color: frame_border.into(),
+                            border_color: frame_border,
                             border_style: BorderStyle::Solid,
                         });
                     }
@@ -5295,6 +5367,9 @@ fn side_row_keys(hunk: usize, row: &SideRow) -> Vec<(usize, Option<u32>, Option<
     keys
 }
 
+// One row of the two-sided review table: sides, tick state, palette and sizes
+// travel together by design.
+#[allow(clippy::too_many_arguments)]
 fn side_row(
     app: &GitLoomApp,
     left: &Option<SideLine>,
@@ -5416,17 +5491,18 @@ fn side_cell(
     cell.into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn code_text(
     text: &str,
     lang: &str,
     p: &Palette,
     mono: &SharedString,
     syntax: bool,
-    changed: bool,
+    _changed: bool,
     word: &[(usize, usize)],
     word_bg: Option<Hsla>,
 ) -> AnyElement {
-    let base = if changed { p.fg } else { p.fg };
+    let base = p.fg;
     let mut highlights = if syntax && !text.is_empty() && lang != "plain" {
         syntax_highlights(text, lang, p)
     } else {
@@ -5443,7 +5519,7 @@ fn code_text(
             .child(text.to_string())
             .into_any_element();
     }
-    let styled = StyledText::new(text.to_string()).with_highlights(highlights.into_iter());
+    let styled = StyledText::new(text.to_string()).with_highlights(highlights);
     div()
         .font_family(mono.clone())
         .text_size(px(12.))
@@ -5493,7 +5569,7 @@ fn with_word_marks(
         let base = highlights
             .iter()
             .find(|(range, _)| range.start <= start && end <= range.end)
-            .map(|(_, style)| style.clone());
+            .map(|(_, style)| *style);
         let marked = word.iter().any(|&(s, e)| s <= start && end <= e);
         match (base, marked) {
             (None, false) => {}
@@ -5693,7 +5769,7 @@ fn render_sidebar_group_page(
                         .into_any_element(),
                 );
                 if app.state.stack_open {
-                    for (_i, sb) in app.state.stack.iter().enumerate() {
+                    for sb in app.state.stack.iter() {
                         let name = sb.name.clone();
                         let cur = sb.is_current;
                         let mut actions: Vec<AnyElement> = Vec::new();
@@ -5892,7 +5968,7 @@ fn render_list_page(
                     )),
                     w.main,
                     vec![
-                        dynamic_btn(format!("wt-open-{path}"), "Open", format!("prompt:open_repo"), cx),
+                        dynamic_btn(format!("wt-open-{path}"), "Open", "prompt:open_repo".to_string(), cx),
                         dynamic_btn(format!("wt-mv-{path}"), "Move", format!("worktree_move:{path}"), cx),
                         dynamic_btn(format!("wt-rp-{path}"), "Repair", format!("worktree_repair:{path}"), cx),
                         dynamic_btn(format!("wt-rm-{path}"), "Remove", format!("worktree_remove:{path}"), cx),
@@ -6079,7 +6155,6 @@ fn render_lfs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
 }
 
 fn render_prs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
-    let mono = Theme::global(cx).mono_font_family.clone();
     let mut pr_rows: Vec<AnyElement> = Vec::new();
     for line in app.state.pr_list.lines().filter(|l| !l.trim().is_empty()) {
         let parts: Vec<&str> = line.split('\t').collect();
@@ -6174,7 +6249,86 @@ fn render_prs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
         .child(new_pr_card)
         .child(div().id("prs-list-scroll").flex_1().min_h_0().overflow_y_scroll().child(left_list));
 
-    let right: AnyElement = if let Some(num) = app.state.pr_selected {
+    let right: AnyElement = pr_detail_pane(app, cx, p);
+
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .h(px(38.))
+                .border_b_1()
+                .border_color(p.border_soft)
+                .child(div().text_size(px(13.)).text_color(p.fg).child(tr("Pull Requests")))
+                .child(div().flex_1())
+                .child(action_btn("pr-refresh", "Refresh", "pr_refresh", cx)),
+        )
+        .child(div().flex().flex_1().min_h_0().child(left).child(right))
+        .into_any_element()
+}
+
+fn render_console_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let mono = Theme::global(cx).mono_font_family.clone();
+    let rows: Vec<AnyElement> = app
+        .state
+        .console
+        .iter()
+        .rev()
+        .take(500)
+        .map(|(is_cmd, line)| {
+            div()
+                .flex()
+                .gap_2()
+                .px_4()
+                .py(px(2.))
+                .font_family(mono.clone())
+                .text_size(px(12.))
+                .text_color(if *is_cmd { p.accent } else { p.fg.opacity(0.86) })
+                .child(if *is_cmd { "$" } else { " " })
+                .child(div().min_w_0().whitespace_nowrap().child(line.clone()))
+                .into_any_element()
+        })
+        .collect();
+    let body: AnyElement = if rows.is_empty() {
+        empty_state(IconName::Terminal, tr("No commands executed yet"), "Git commands and output will appear here.", p)
+    } else {
+        div().flex().flex_col().py_2().children(rows).into_any_element()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .px_2()
+                .py_1()
+                .child(
+                    Button::new("console-clear")
+                        .label(tr("Clear"))
+                        .ghost()
+                        .h(px(24.))
+                        .text_xs()
+                        .on_click(cx.listener(|this, _, _, _| this.state.console.clear())),
+                ),
+        )
+        .child(div().id("console-scroll").flex_1().min_h_0().overflow_y_scroll().child(body))
+        .into_any_element()
+}
+
+fn pr_detail_pane(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    let mono = Theme::global(cx).mono_font_family.clone();
+    if let Some(num) = app.state.pr_selected {
         let mut detail_col = div().flex().flex_col().gap_2();
         if app.state.pr_detail_loading {
             detail_col = detail_col.child(div().text_size(px(12.)).text_color(p.muted).child(tr("Loading pull request…")));
@@ -6284,81 +6438,7 @@ fn render_prs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                 p,
             ))
             .into_any_element()
-    };
-
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .h(px(38.))
-                .border_b_1()
-                .border_color(p.border_soft)
-                .child(div().text_size(px(13.)).text_color(p.fg).child(tr("Pull Requests")))
-                .child(div().flex_1())
-                .child(action_btn("pr-refresh", "Refresh", "pr_refresh", cx)),
-        )
-        .child(div().flex().flex_1().min_h_0().child(left).child(right))
-        .into_any_element()
-}
-
-fn render_console_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
-    let mono = Theme::global(cx).mono_font_family.clone();
-    let rows: Vec<AnyElement> = app
-        .state
-        .console
-        .iter()
-        .rev()
-        .take(500)
-        .map(|(is_cmd, line)| {
-            div()
-                .flex()
-                .gap_2()
-                .px_4()
-                .py(px(2.))
-                .font_family(mono.clone())
-                .text_size(px(12.))
-                .text_color(if *is_cmd { p.accent } else { p.fg.opacity(0.86) })
-                .child(if *is_cmd { "$" } else { " " })
-                .child(div().min_w_0().whitespace_nowrap().child(line.clone()))
-                .into_any_element()
-        })
-        .collect();
-    let body: AnyElement = if rows.is_empty() {
-        empty_state(IconName::Terminal, tr("No commands executed yet"), "Git commands and output will appear here.", p)
-    } else {
-        div().flex().flex_col().py_2().children(rows).into_any_element()
-    };
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .px_2()
-                .py_1()
-                .child(
-                    Button::new("console-clear")
-                        .label(tr("Clear"))
-                        .ghost()
-                        .h(px(24.))
-                        .text_xs()
-                        .on_click(cx.listener(|this, _, _, _| this.state.console.clear())),
-                ),
-        )
-        .child(div().id("console-scroll").flex_1().min_h_0().overflow_y_scroll().child(body))
-        .into_any_element()
+    }
 }
 
 #[cfg(test)]
@@ -6417,3 +6497,4 @@ mod tests {
         assert_eq!(short_revision("main"), "main");
     }
 }
+

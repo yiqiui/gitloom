@@ -326,7 +326,10 @@ fn main() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(gpui_kit::gpui::TitlebarOptions {
                         title: Some("GitLoom".into()),
-                        appears_transparent: false,
+                        // Draw our own title bar: the header row doubles as the
+                        // caption (drag / window controls), so the native bar and
+                        // the menu bar collapse into one row.
+                        appears_transparent: true,
                         traffic_light_position: None,
                     }),
                     ..Default::default()
