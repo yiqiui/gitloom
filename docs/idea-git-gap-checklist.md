@@ -24,6 +24,8 @@
 | 搜索 / Go to Hash | F | `Dialog::GoToHash` |
 | 多选比较版本 | F | Ctrl/Shift 点击 + “Compare Versions” |
 | Cherry-pick/revert/reset/reword/drop | F | Log 右键 + rebase 实现 |
+| Cherry-pick / Revert (no commit) | F | 提交菜单勾选项，`--no-commit` 直接进暂存区 |
+| Push up to Here（部分推送） | F | Log 右键 → Choose Commits 对话框：列出未推送提交（最新在前），点击某条即推送至该条为止，更新的提交保留本地 |
 | 交互式 rebase | F | 9 动作 + 重排/插入/autosquash |
 | Open Commit on host | F | `WebRemote::commit_url` + Log 右键 |
 | Show History / Annotate | F | 文件级 |
@@ -36,13 +38,14 @@
 | 远程分组 / ahead-behind / gone | F | `parser.rs` |
 | Set Upstream | F | `branch --set-upstream-to` |
 | Checkout with Rebase | F | `switch --rebase` |
-| 远程分支重命名 | P | 删除+新建可实现，无一键命令 |
+| 远程分支重命名 | F | 分支菜单一键命令：push 新名 → 删除旧名 → `fetch --prune`；本地分支不动 |
 
 ## 4. Merge / Rebase
 | 功能 | 状态 | 说明 |
 | --- | --- | --- |
 | Merge Options（no-ff/ff-only/squash/no-commit） | F | 分支菜单 Merge Options… 对话框；ff-only 与 no-ff 互斥 |
 | Rebase onto / 交互式 todo / abort-continue-skip | F | 完整 |
+| Rebase --rebase-merges | F | 分支菜单 Rebase (keep merges)：保留合并提交拓扑重放 |
 | Autosquash | F | `--autosquash` + todo 动作 |
 | Merge strategy（-s/-X） | F | Merge Options 对话框中的策略/策略选项字段 |
 | Update Project（merge/rebase） | F | 设置策略 |
@@ -94,6 +97,7 @@
 | 功能 | 状态 | 说明 |
 | --- | --- | --- |
 | list/add/update/init/deinit/remove/sync/update-to-latest | F | 完整 |
+| Submodule Update Options 对话框 | F | `--init/--remote/--recursive/--force/--depth` 选项 + 路径过滤，映射为一条 `git submodule update` 命令 |
 
 ## 12. Pull Requests
 | 功能 | 状态 | 说明 |
@@ -139,7 +143,7 @@
 - 可视化按键录制 UI 已实现（KeyRecorder 对话框），支持全部常用键位。
 - 在 Blame 中直接编辑文件已实现（读取版本内容并在系统编辑器打开临时副本），不直接写回 git 对象。
 - 同类产品特有：GitKraken 风格时间线可视化已实现（Log 日期分组标记）；行内 blame 注解已实现（diff 工具栏 Annotate 按钮）；自定义 hooks/actions 脚本已实现（Settings 配置 + Find Action 运行）。
-- 剩余低频项：`rebase --rebase-merges`、远程分支一键改名、submodule 高级策略、Cherry-pick/Revert 的 no-commit UI（服务层已支持）、Local History；Git LFS、SSH signing UI、stacked branches 与 AI 拆提交均已补齐。
+- 剩余低频项：Local History（IDEA 级文件级本地历史）；`rebase --rebase-merges`、远程分支一键改名、submodule 高级策略、Cherry-pick/Revert no-commit UI、部分推送（Push up to Here）均已补齐。
 
 ## 16. 四角色审查（2026-12-22）
 对全部界面、对话框、按钮、功能按资深 UI / 产品 / 架构 / 开发四角色逐项审查并修复，

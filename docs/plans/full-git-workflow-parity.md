@@ -143,3 +143,16 @@
   - 给 main 推进一个 commit 后点击 feat/login 的“重建栈”，确认对话框出现（修复文案后为中文）→ 确认后 `git log feat/login` 显示 `1815da5 feat: login form` 基于 `1367b9f chore: main moves`。
   - 点击“解除关联”→ 确认后 `branch.feat/login.gitloomParent` 被移除，分支与提交保持不变。
   - 右键 HEAD（含 `src/login.rs`、`docs/login.md`、`tests/login_test.rs` 的提交）→“拆分提交（AI）…”→ 对话框展示 3 个本地规则分组并可编辑消息；点击“拆分”后 `git log` 变为 `test: update tests`、`docs: update documentation`、`feat(code): update code module` 三个提交，右下角提示“提交已拆分为 3 个提交”。
+
+## 15. 进展（2026-12-31）：部分推送 / rebase 保留合并 / 远程分支改名 / merge 与 submodule 选项
+
+- **Push up to Here（部分推送）**：Log 右键菜单新增 `Push up to Here…`（`history_push_upto`），打开 Choose Commits 对话框：后台 `unpushed_commits`（`@{upstream}..HEAD`，最新在前）列出未推送提交，点击某行即把 take 设为该位置，All 恢复全部；Push 执行 `push_commits_up_to(count)`（`HEAD~N:refs/heads/<branch>`），只推送到所选提交为止，更新的提交保留本地（行尾 `Kept local` 标记，头部 `Pushing {count} of {total} commits`）。
+- **Rebase (keep merges)**：分支菜单新增 `rebase_merges:` 命令，执行 `git rebase --rebase-merges`（`GIT_EDITOR=true` 接受生成 todo），保留合并提交拓扑。
+- **Rename Remote Branch…**：远程分支右键一键改名：push 追踪引用到新名 → `:refs/heads/旧名` 删除 → `fetch --prune` 清理陈旧追踪引用；本地分支不动。同名/空名在执行前被拒绝。
+- **Merge 策略字段**：Merge Options 对话框新增 `-s` 策略与 `-X` 策略选项两行（循环选择 recursive/resolve/ort/octopus/ours/subtree 与 ours/theirs/ignore-space-* 等），空值显示 `(default)`/`(none)`，直通 `merge_with`。
+- **Submodule Update Options 对话框**：`--init/--remote/--recursive/--force/--depth`（深度留空为不限）+ 选中路径过滤，`submodule_update_args` 生成单条 `git submodule update` 命令；子模块工具栏 Update 按钮打开。
+- **Cherry-pick / Revert (no commit)**：提交菜单勾选项（服务层 `--no-commit` 此前已有）接线到 UI，改动直接进暂存区。
+- **i18n**：新增 26 条 9 语言词条（含对话框标题、选项标签、状态行、错误提示），并修复插入造成的 CLEAN 表 3 处排序逆序（全表重排，排序回归测试把关）。
+- **验证**：`cargo +nightly check --workspace --offline`、`cargo +nightly test --workspace --offline` 通过（app 19、core unit 69、core 集成 27，含新增 4 项：unpushed/push-up-to、rebase-merges、远程改名、submodule 参数映射——真实 git + bare 远程端到端）。
+- 剩余已知缺口：Local History（文件级本地历史）。
+
