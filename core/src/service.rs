@@ -10,7 +10,17 @@ use crate::local_history::{self, LocalHistoryEntry};
 use crate::model::*;
 use crate::parser;
 
+/// Builds a fixed-length `[String; N]` argument array. Borrow-only call
+/// sites (`&args![...]`) coerce to `&[String]` for free, which is the
+/// dominant shape (~130 of 177) and avoids a heap allocation per call.
+/// Sites that grow the list at runtime use [`args_v!`] instead.
 macro_rules! args {
+    ($($x:expr),* $(,)?) => { [$($x.to_string()),*] };
+}
+
+/// Builds a growable `Vec<String>` argument list for call sites that
+/// push/extend after construction or need one type across match arms.
+macro_rules! args_v {
     ($($x:expr),* $(,)?) => { vec![$($x.to_string()),*] };
 }
 
@@ -239,7 +249,7 @@ pub struct BlameOptions {
 
 /// The exact `git blame` invocation for a path, revision and option set.
 pub fn blame_args(path: &str, rev: Option<&str>, options: &BlameOptions) -> Vec<String> {
-    let mut a = args!["blame", "--porcelain"];
+    let mut a = args_v!["blame", "--porcelain"];
     if options.ignore_whitespace {
         a.push("-w".into());
     }
@@ -850,7 +860,7 @@ impl GitCliService {
     }
 
     fn log_args(q: &LogQuery) -> Vec<String> {
-        let mut a = args![
+        let mut a = args_v![
             "log",
             "-z",
             "--date-order",
@@ -931,7 +941,7 @@ impl GitCliService {
         a.push(o.message.clone());
         if o.stage_and_only {
             if !o.paths.is_empty() {
-                let mut add = args!["add", "-A", "--"];
+                let mut add = args_v!["add", "-A", "--"];
                 add.extend(o.paths.iter().cloned());
                 self.ok(&repo.root, &add)?;
             }
@@ -969,7 +979,7 @@ impl GitCliService {
         self.ok(&repo.root, &args!["reset"])?;
         let mut hashes = Vec::new();
         for (message, files) in groups {
-            let mut add = args!["add", "-A", "--"];
+            let mut add = args_v!["add", "-A", "--"];
             add.extend(files.iter().cloned());
             self.ok(&repo.root, &add)?;
             self.ok(&repo.root, &args!["commit", "--no-verify", "-m", message])?;
@@ -989,7 +999,7 @@ impl GitCliService {
         let root = &repo.root;
         let mut last = CommandOutput::default();
         if !untracked.is_empty() {
-            let mut a = args!["clean", "-f", "--"];
+            let mut a = args_v!["clean", "-f", "--"];
             a.extend(untracked.iter().cloned());
             last = self.ok(root, &a)?;
         }
@@ -998,7 +1008,7 @@ impl GitCliService {
                 .out(root, &args!["rev-parse", "--verify", "--quiet", "HEAD"])
                 .is_ok()
             {
-                let mut a = args!["ls-tree", "-r", "--name-only", "-z", "HEAD", "--"];
+                let mut a = args_v!["ls-tree", "-r", "--name-only", "-z", "HEAD", "--"];
                 a.extend(tracked.iter().cloned());
                 self.out(root, &a)?
                     .split('\0')
@@ -1014,12 +1024,12 @@ impl GitCliService {
                 .cloned()
                 .collect();
             if !in_head.is_empty() {
-                let mut a = args!["checkout", "HEAD", "--"];
+                let mut a = args_v!["checkout", "HEAD", "--"];
                 a.extend(in_head);
                 last = self.ok(root, &a)?;
             }
             if !rest.is_empty() {
-                let mut a = args!["reset", "-q", "--"];
+                let mut a = args_v!["reset", "-q", "--"];
                 a.extend(rest);
                 last = self.ok(root, &a)?;
             }
@@ -1029,7 +1039,7 @@ impl GitCliService {
 
     /// Removes untracked files and directories (`git clean -fd`, or `-fdn` for a preview).
     pub fn clean(&self, repo: &Repo, dry_run: bool) -> Result<CommandOutput> {
-        let mut a = args!["clean", "-fd"];
+        let mut a = args_v!["clean", "-fd"];
         if dry_run {
             a.push("-n".into());
         }
@@ -1038,20 +1048,20 @@ impl GitCliService {
 
     /// Binary search for a regression: `git bisect <action> [revs...]`.
     pub fn bisect(&self, repo: &Repo, action: &str, revs: &[String]) -> Result<CommandOutput> {
-        let mut a = args!["bisect"];
+        let mut a = args_v!["bisect"];
         a.push(action.to_string());
         a.extend(revs.iter().cloned());
         self.ok(&repo.root, &a)
     }
 
     pub fn add(&self, repo: &Repo, paths: &[String]) -> Result<CommandOutput> {
-        let mut a = args!["add", "-A", "--"];
+        let mut a = args_v!["add", "-A", "--"];
         a.extend(paths.iter().cloned());
         self.ok(&repo.root, &a)
     }
 
     pub fn unstage(&self, repo: &Repo, paths: &[String]) -> Result<CommandOutput> {
-        let mut a = args!["reset", "-q", "--"];
+        let mut a = args_v!["reset", "-q", "--"];
         a.extend(paths.iter().cloned());
         self.ok(&repo.root, &a)
     }
@@ -1267,10 +1277,10 @@ impl GitCliService {
     ) -> Result<CommandOutput> {
         let from = from.filter(|f| !f.trim().is_empty());
         let a = match (switch, from) {
-            (true, Some(f)) => args!["switch", "-c", name, f],
-            (true, None) => args!["switch", "-c", name],
-            (false, Some(f)) => args!["branch", name, f],
-            (false, None) => args!["branch", name],
+            (true, Some(f)) => args_v!["switch", "-c", name, f],
+            (true, None) => args_v!["switch", "-c", name],
+            (false, Some(f)) => args_v!["branch", name, f],
+            (false, None) => args_v!["branch", name],
         };
         self.ok(&repo.root, &a)
     }
@@ -1282,16 +1292,16 @@ impl GitCliService {
         force: bool,
     ) -> Result<CommandOutput> {
         let a = if branch.is_remote {
-            args![
+            args_v![
                 "push",
                 branch.remote.clone().unwrap_or_default(),
                 "--delete",
                 branch.local_name()
             ]
         } else if force {
-            args!["branch", "-D", branch.name]
+            args_v!["branch", "-D", branch.name]
         } else {
-            args!["branch", "-d", branch.name]
+            args_v!["branch", "-d", branch.name]
         };
         self.ok(&repo.root, &a)
     }
@@ -1309,7 +1319,7 @@ impl GitCliService {
         let switched = self.ok(&repo.root, &args!["switch", branch])?;
         // `@{upstream}` resolves to the configured tracking branch; if none is set,
         // there is nothing to rebase onto and the plain checkout is the result.
-        let upstream = args!["rev-parse", "--abbrev-ref", "--quiet", "@{upstream}"];
+        let upstream = args_v!["rev-parse", "--abbrev-ref", "--quiet", "@{upstream}"];
         let up = self.run_in(&repo.root, &upstream)?;
         if up.code == 0 && !up.stdout.trim().is_empty() {
             let target = up.stdout.trim().to_string();
@@ -1458,8 +1468,8 @@ impl GitCliService {
 
     pub fn rebase(&self, repo: &Repo, onto: Option<&str>) -> Result<CommandOutput> {
         let a = match onto {
-            Some(o) => args!["rebase", o],
-            None => args!["rebase"],
+            Some(o) => args_v!["rebase", o],
+            None => args_v!["rebase"],
         };
         self.ok(&repo.root, &a)
     }
@@ -1468,7 +1478,7 @@ impl GitCliService {
     /// (`git rebase --rebase-merges`). The generated todo list is accepted as
     /// is, so there is no editor round-trip.
     pub fn rebase_merges(&self, repo: &Repo, onto: Option<&str>) -> Result<CommandOutput> {
-        let mut a = args!["rebase", "--rebase-merges"];
+        let mut a = args_v!["rebase", "--rebase-merges"];
         if let Some(o) = onto.map(str::trim).filter(|o| !o.is_empty()) {
             a.push(o.to_string());
         }
@@ -1480,7 +1490,7 @@ impl GitCliService {
     }
 
     pub fn cherry_pick(&self, repo: &Repo, hash: &str, no_commit: bool) -> Result<CommandOutput> {
-        let mut a = args!["cherry-pick"];
+        let mut a = args_v!["cherry-pick"];
         if no_commit {
             a.push("--no-commit".into());
         }
@@ -1518,7 +1528,7 @@ impl GitCliService {
     }
 
     pub fn fetch(&self, repo: &Repo, all: bool, prune: bool) -> Result<CommandOutput> {
-        let mut a = args!["fetch"];
+        let mut a = args_v!["fetch"];
         if all { a.push("--all".into()); }
         if prune { a.push("--prune".into()); a.push("--prune-tags".into()); }
         self.ok(&repo.root, &a)
@@ -1541,7 +1551,7 @@ impl GitCliService {
         set_upstream: bool,
         force: bool,
     ) -> Result<CommandOutput> {
-        let mut a = args!["push"];
+        let mut a = args_v!["push"];
         if force {
             a.push("--force-with-lease".into());
         }
@@ -1555,7 +1565,7 @@ impl GitCliService {
 
     /// `git push` with no arguments: pushes the current branch to its upstream.
     pub fn push_upstream(&self, repo: &Repo, force: bool) -> Result<CommandOutput> {
-        let mut a = args!["push"];
+        let mut a = args_v!["push"];
         if force {
             a.push("--force-with-lease".into());
         }
@@ -1593,7 +1603,7 @@ impl GitCliService {
         message: Option<&str>,
         force: bool,
     ) -> Result<CommandOutput> {
-        let mut a = args!["tag"];
+        let mut a = args_v!["tag"];
         if force {
             a.push("--force".into());
         }
@@ -1629,7 +1639,7 @@ impl GitCliService {
         keep_index: bool,
         paths: &[String],
     ) -> Result<CommandOutput> {
-        let mut a = args!["stash", "push"];
+        let mut a = args_v!["stash", "push"];
         if let Some(m) = message.filter(|m| !m.trim().is_empty()) {
             a.push("--message".into());
             a.push(m.to_string());
@@ -1740,7 +1750,7 @@ impl GitCliService {
         branch: Option<&str>,
         base: Option<&str>,
     ) -> Result<CommandOutput> {
-        let mut a = args!["worktree", "add"];
+        let mut a = args_v!["worktree", "add"];
         if let Some(nb) = new_branch.filter(|b| !b.trim().is_empty()) {
             a.push("-b".into());
             a.push(nb.to_string());
@@ -1753,7 +1763,7 @@ impl GitCliService {
     }
 
     pub fn worktree_remove(&self, repo: &Repo, path: &str, force: bool) -> Result<CommandOutput> {
-        let mut a = args!["worktree", "remove"];
+        let mut a = args_v!["worktree", "remove"];
         if force {
             a.push("--force".into());
         }
@@ -1766,7 +1776,7 @@ impl GitCliService {
     }
 
     pub fn worktree_lock(&self, repo: &Repo, path: &str, reason: Option<&str>) -> Result<CommandOutput> {
-        let mut a = args!["worktree", "lock"];
+        let mut a = args_v!["worktree", "lock"];
         if let Some(r) = reason.filter(|r| !r.trim().is_empty()) {
             a.push("--reason".into());
             a.push(r.to_string());
@@ -2315,8 +2325,8 @@ impl RepoService for GitCliService {
         )?;
         let hash = hash.trim();
         let parents = self.out(&repo.root, &args!["rev-list", "--parents", "-n", "1", hash])?;
-        let first = parents.trim().split_whitespace().nth(1).map(str::to_string);
-        let mut a = args![
+        let first = parents.split_whitespace().nth(1).map(str::to_string);
+        let mut a = args_v![
             "diff-tree",
             "--no-commit-id",
             "--name-status",
@@ -2338,7 +2348,7 @@ impl RepoService for GitCliService {
 
     fn file_diff(&self, repo: &Repo, req: &DiffRequest) -> Result<FileDiff> {
         let root = &repo.root;
-        let mut a = args!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames"];
+        let mut a = args_v!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames"];
         a.push(format!("--unified={}", req.ctx.clamp(0, 30)));
         match req.ws {
             1 => a.push("--ignore-space-at-eol".into()),
@@ -2553,7 +2563,7 @@ impl RepoService for GitCliService {
         let _ = fs::write(dir.join("ours"), &tw.ours);
         let _ = fs::write(dir.join("base"), tw.base.as_deref().unwrap_or(&[]));
         let _ = fs::write(dir.join("theirs"), &tw.theirs);
-        let a = args![
+        let a = args_v![
             "merge-file",
             "-p",
             "--diff3",
@@ -2716,7 +2726,7 @@ fn quote_posix_shell(value: &str) -> String {
 
 impl GitCliService {
     pub fn merge_with(&self, repo: &Repo, branch: &str, o: &MergeOptions) -> Result<CommandOutput> {
-        let mut a = args!["merge"];
+        let mut a = args_v!["merge"];
         if let Some(x) = o.strategy.as_deref().filter(|s| !s.trim().is_empty()) {
             a.push("-s".into()); a.push(x.to_string());
         }
@@ -2745,7 +2755,7 @@ impl GitCliService {
     }
 
     pub fn revert_with(&self, repo: &Repo, hash: &str, no_commit: bool) -> Result<CommandOutput> {
-        let mut a = args!["revert", "--no-edit"];
+        let mut a = args_v!["revert", "--no-edit"];
         if no_commit {
             a.push("--no-commit".into());
         }
@@ -2886,7 +2896,7 @@ impl GitCliService {
         )?;
         let seq = format!("cp {}", sh_path(&dir.join("todo")));
         let ed = format!("sh {}", sh_path(&script));
-        let mut a = args!["rebase", "-i"];
+        let mut a = args_v!["rebase", "-i"];
         if steps.iter().any(|s| matches!(s.action, RebaseAction::Autosquash)) {
             a.push("--autosquash".into());
         }
@@ -3045,7 +3055,7 @@ impl GitCliService {
     }
 
     pub fn submodule_update(&self, repo: &Repo, path: Option<&str>) -> Result<CommandOutput> {
-        let mut a = args!["submodule", "update", "--init"];
+        let mut a = args_v!["submodule", "update", "--init"];
         if let Some(p) = path.filter(|p| !p.trim().is_empty()) {
             a.push("--".into());
             a.push(p.to_string());
@@ -3054,7 +3064,7 @@ impl GitCliService {
     }
 
     pub fn submodule_add(&self, repo: &Repo, url: &str, path: &str) -> Result<CommandOutput> {
-        let mut a = args!["submodule", "add", url];
+        let mut a = args_v!["submodule", "add", url];
         if !path.trim().is_empty() {
             a.push(path.trim().to_string());
         }
@@ -3072,7 +3082,7 @@ impl GitCliService {
 
     /// Deinitializes a submodule, removing its working tree.
     pub fn submodule_deinit(&self, repo: &Repo, path: &str, force: bool) -> Result<CommandOutput> {
-        let mut a = args!["submodule", "deinit"];
+        let mut a = args_v!["submodule", "deinit"];
         if force { a.push("--force".into()); }
         a.push("--".into());
         a.push(path.to_string());
@@ -3081,7 +3091,7 @@ impl GitCliService {
 
     /// Removes a submodule from the index and its configuration.
     pub fn submodule_remove(&self, repo: &Repo, path: &str, force: bool) -> Result<CommandOutput> {
-        let mut a = args!["submodule", "deinit", "-f"];
+        let mut a = args_v!["submodule", "deinit", "-f"];
         if force { a.push("--force".into()); }
         a.push("--".into());
         a.push(path.to_string());
@@ -3106,7 +3116,7 @@ impl GitCliService {
 
     /// `git submodule sync` restricted to the selected paths (all when empty).
     pub fn submodule_sync_with(&self, repo: &Repo, paths: &[String]) -> Result<CommandOutput> {
-        let mut a = args!["submodule", "sync"];
+        let mut a = args_v!["submodule", "sync"];
         if !paths.is_empty() {
             a.push("--".into());
             a.extend(paths.iter().cloned());
@@ -3276,7 +3286,7 @@ impl GitCliService {
         global: bool,
     ) -> Result<CommandOutput> {
         let dir = repo.map(|r| r.root.as_path()).unwrap_or_else(|| Path::new("."));
-        let mut a = args!["config"];
+        let mut a = args_v!["config"];
         if global {
             a.push("--global".into());
         }
@@ -3294,7 +3304,7 @@ impl GitCliService {
         commit: Option<&str>,
         output: &Path,
     ) -> Result<CommandOutput> {
-        let mut a = args!["diff", "--binary", "--full-index", "--no-color", "-M"];
+        let mut a = args_v!["diff", "--binary", "--full-index", "--no-color", "-M"];
         match commit {
             Some(h) => {
                 let full = self.full_hash(repo, h)?;
@@ -3339,7 +3349,7 @@ impl GitCliService {
 
     /// Applies a patch file to the working tree (`git apply`, optionally three-way).
     pub fn apply_patch(&self, repo: &Repo, file: &Path, three_way: bool) -> Result<CommandOutput> {
-        let mut a = args!["apply"];
+        let mut a = args_v!["apply"];
         if three_way {
             a.push("--3way".into());
         }
@@ -3510,15 +3520,15 @@ mod tests {
         };
         let a = GitCliService::log_args(&q);
         assert_eq!(a[0], "log");
-        assert!(a.contains(&"--skip=10".to_string()));
-        assert!(a.contains(&"--author=Al".to_string()));
-        assert!(a.contains(&"--grep=fix".to_string()));
-        assert!(a.contains(&"--branches".to_string()));
-        assert!(a.contains(&"--since=2024-01-01".to_string()));
+        assert!(a.iter().any(|i| i == "--skip=10"));
+        assert!(a.iter().any(|i| i == "--author=Al"));
+        assert!(a.iter().any(|i| i == "--grep=fix"));
+        assert!(a.iter().any(|i| i == "--branches"));
+        assert!(a.iter().any(|i| i == "--since=2024-01-01"));
         let dash = a.iter().position(|x| x == "--").unwrap();
         assert_eq!(a[dash + 1], "src/main.rs");
         // Paths come after the revision arguments.
-        assert!(a[..dash].contains(&"--branches".to_string()));
+        assert!(a[..dash].iter().any(|i| i == "--branches"));
     }
 
     #[test]
@@ -3526,7 +3536,7 @@ mod tests {
         let a = blame_args("src/a.txt", None, &BlameOptions::default());
         assert_eq!(a[..2], ["blame", "--porcelain"]);
         assert_eq!(a[a.len() - 2..], ["--", "src/a.txt"]);
-        assert!(!a.contains(&"-w".to_string()));
+        assert!(!a.iter().any(|i| i == "-w"));
         let options = BlameOptions {
             ignore_whitespace: true,
             ignore_revs_file: Some(" .git-blame-ignore-revs ".into()),

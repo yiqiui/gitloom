@@ -35,6 +35,9 @@ pub(crate) struct Preset {
     pub border: &'static str,
 }
 
+// Every theme color field needs id/label/mode plus three hex slots; a builder
+// struct would hide the positional layout the table below relies on.
+#[allow(clippy::too_many_arguments)]
 const fn p(
     id: &'static str,
     label: &'static str,
@@ -995,10 +998,10 @@ enum ColorField {
     Border,
 }
 
-fn field_of<'a>(
-    ct: &'a gitloom_core::settings::CustomTheme,
+fn field_of(
+    ct: &gitloom_core::settings::CustomTheme,
     field: ColorField,
-) -> &'a str {
+) -> &str {
     match field {
         ColorField::Accent => &ct.accent,
         ColorField::Background => &ct.background,
@@ -2093,8 +2096,7 @@ mod tests {
 
     #[test]
     fn unknown_preset_keeps_the_users_colors() {
-        let mut ct = gitloom_core::settings::CustomTheme::default();
-        ct.accent = "#123456".into();
+        let mut ct = gitloom_core::settings::CustomTheme { accent: "#123456".into(), ..Default::default() };
         apply_preset(&mut ct, "removed-in-an-older-build");
         assert_eq!(ct.accent, "#123456");
     }

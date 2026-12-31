@@ -86,6 +86,8 @@ pub enum Tab {
 }
 
 pub struct GitEvent {
+    /// Correlation id carried for future cancellation plumbing; not read yet.
+    #[allow(dead_code)]
     pub ticket: u64,
     pub key: String,
     pub value: Box<dyn std::any::Any + Send>,
@@ -390,8 +392,13 @@ pub struct GitLoomState {
     conflict_resolve_seq: u64,
     event_seq: u64,
     pub clipboard_subject: Option<String>,
+    /// Reserved sidebar collapse state; the sidebar persists this but does not
+    /// read it back until the grouped navigator ships.
+    #[allow(dead_code)]
     pub sidebar_groups: HashMap<String, bool>,
     pub conflicts: Vec<String>,
+    /// Kept alongside `conflicts` for the upcoming conflict preview pane.
+    #[allow(dead_code)]
     pub conflict_text: String,
     pub input: String,
     /// Parent directory entered in the Clone Repository dialog.
@@ -1065,7 +1072,7 @@ impl GitLoomState {
         }
         // Descending: applying an earlier hunk shifts the indices of the
         // hunks that follow, so work from the bottom of the file upwards.
-        jobs.sort_by(|a, b| b.0.cmp(&a.0));
+        jobs.sort_by_key(|j| std::cmp::Reverse(j.0));
         self.diff_sel.clear();
         self.spawn_hunk_action(diff, jobs, action);
     }
@@ -2622,7 +2629,7 @@ impl GitLoomState {
             .and_then(|c| self.changes.iter().position(|x| x.path == c.path))
             .unwrap_or(0) as isize;
         let len = self.changes.len() as isize;
-        let next = ((cur + delta) % len + len) % len as isize;
+        let next = ((cur + delta) % len + len) % len;
         self.select_change(self.changes[next as usize].clone());
     }
 
@@ -3449,8 +3456,8 @@ impl GitLoomState {
                         self.run_op(move |s, r| {
                             // Local history first, best effort: discarding is the
                             // one change that must stay recoverable.
-                            let _ = s.local_history_snapshot(r, &[p.clone()], "Before discard", lh_keep);
-                            s.rollback(r, &[p.clone()], &[p])
+                            let _ = s.local_history_snapshot(r, std::slice::from_ref(&p), "Before discard", lh_keep);
+                            s.rollback(r, std::slice::from_ref(&p), std::slice::from_ref(&p))
                         })
                     }
                     "local_history" => self.open_local_history(&p),
@@ -4241,11 +4248,10 @@ impl GitLoomState {
             self.run_op(move |s, r| s.stack_unlink(r, &name));
         } else if key == "undo_last_commit" {
             self.launch_history("undo_last_commit", |s, r| s.undo_last_commit(r));
-        } else if key.starts_with("history_rebase_plan:") {
-            let hash = key["history_rebase_plan:".len()..].to_string();
-            self.start_rebase_plan(hash);
+        } else if let Some(hash) = key.strip_prefix("history_rebase_plan:") {
+            self.start_rebase_plan(hash.to_string());
         } else if key.starts_with("history_drop:") {
-            let target = key["history_drop:".len()..].to_string();
+            let target = key.strip_prefix("history_drop:").unwrap_or_default().to_string();
             if !self.history_still_available(key) { self.error = Some(tr("Unsupported action")); return; }
             self.launch_history("drop", move |s, r| s.drop_commit(r, &target));
         } else if let Some(arg) = key.strip_prefix("history_reset_") {
@@ -4273,7 +4279,7 @@ impl GitLoomState {
                 s.reset(r, &target, match mode.as_str() { "soft" => 0, "mixed" => 1, "keep" => 3, _ => 2 })
             });
         } else if key.starts_with("history_checkout:") {
-            let target = key["history_checkout:".len()..].to_string();
+            let target = key.strip_prefix("history_checkout:").unwrap_or_default().to_string();
             if !self.history_still_available(key) { self.error = Some(tr("Unsupported action")); return; }
             self.launch_history("checkout", move |s, r| s.checkout_detached(r, &target));
         } else if let Some(name) = key.strip_prefix("delete_branch:") {
@@ -4327,10 +4333,10 @@ impl GitLoomState {
             self.run_op(move |s, r| s.drop_commit(r, &target));
         } else if let Some(path) = key.strip_prefix("rollback_untracked:") {
             let path = path.to_string();
-            self.run_op(move |s, r| s.rollback(r, &[], &[path.clone()]));
+            self.run_op(move |s, r| s.rollback(r, &[], &[path]));
         } else if let Some(path) = key.strip_prefix("rollback_tracked:") {
             let path = path.to_string();
-            self.run_op(move |s, r| s.rollback(r, &[path.clone()], &[]));
+            self.run_op(move |s, r| s.rollback(r, &[path], &[]));
         } else if key == "lh_clear" {
             self.clear_local_history();
         }
@@ -5053,7 +5059,7 @@ impl GitLoomState {
             )),
             "history_new_branch" => { self.history_base = Some(hash.clone()); self.open_prompt(tr("New Branch"), String::new(), format!("history_new_branch:{hash}")); },
             "history_new_tag" => { self.history_base = Some(hash.clone()); self.open_prompt(tr("New Tag"), String::new(), format!("history_new_tag:{hash}")); },
-            "history_rebase_plan" => { self.rebase_target = Some(hash.clone()); self.confirm = Some((tr("Interactive Rebase…"), tr("Choose which commits to rewrite on the current branch.").into(), format!("history_rebase_plan:{hash}"))); }
+            "history_rebase_plan" => { self.rebase_target = Some(hash.clone()); self.confirm = Some((tr("Interactive Rebase…"), tr("Choose which commits to rewrite on the current branch."), format!("history_rebase_plan:{hash}"))); }
             "history_compare" => self.compare_from_hash(hash),
             "history_split" => self.start_split_plan(hash),
             "history_copy_hash" => { self.clipboard_hash = Some(hash); self.notice = Some(tr("Copied to clipboard")); }
@@ -5243,7 +5249,7 @@ mod tests {
     use super::split_log_search;
     use super::ordered_commit_pair;
     use super::auto_fetch_interval;
-    use super::{push_commit_history, default_external};
+    use super::push_commit_history;
     use gitloom_core::model::Commit;
 
     #[test]

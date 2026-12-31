@@ -750,12 +750,12 @@ fn parse_diff_files(diff_text: &str) -> Vec<FileChange> {
         }
 
         // Handle raw patches that start with ---/+++ without diff --git.
-        if line.starts_with("--- ") {
+        if let Some(rest) = line.strip_prefix("--- ") {
             if current.is_none() {
                 files.push(FileChange::new(String::new()));
                 current = Some(files.len() - 1);
             }
-            if line[4..].trim() == "/dev/null" {
+            if rest.trim() == "/dev/null" {
                 if let Some(idx) = current {
                     files[idx].is_new = true;
                 }
@@ -946,10 +946,7 @@ fn derive_scope(files: &[FileChange], kind: &str, branch: Option<&str>) -> Optio
             let bl = b.trim().to_ascii_lowercase();
             if let Some(slash) = bl.find('/') {
                 let topic_part = &bl[slash + 1..];
-                let first_topic = topic_part
-                    .split(|c: char| c == '-' || c == '_' || c == '/')
-                    .next()
-                    .unwrap_or("");
+                let first_topic = topic_part.split(['-', '_', '/']).next().unwrap_or("");
                 if first_topic.len() >= 3
                     && !matches!(first_topic, "src" | "app" | "core" | "fix" | "bug")
                 {
@@ -1306,7 +1303,7 @@ fn build_summary(
     let stem_h = primary
         .map(|f| humanize(&clean_module_stem(&f.path)))
         .unwrap_or_default();
-    let scope_h = scope.map(|s| humanize(s)).unwrap_or_default();
+    let scope_h = scope.map(humanize).unwrap_or_default();
 
     match kind {
         "docs" => {
@@ -1876,7 +1873,7 @@ diff --git a/src/parser.rs b/src/parser.rs
         assert!(messages.contains(&"test: update tests"), "{messages:?}");
         assert!(messages.contains(&"build: update project configuration"), "{messages:?}");
         // Two app files land in one directory group, and every file appears exactly once.
-        let app = plan.iter().find(|g| g.files.contains(&"app/src/view.rs".to_string())).unwrap();
+        let app = plan.iter().find(|g| g.files.iter().any(|f| f == "app/src/view.rs")).unwrap();
         assert_eq!(app.files.len(), 2, "{:?}", app.files);
         let mut all: Vec<String> = plan.iter().flat_map(|g| g.files.clone()).collect();
         all.sort();

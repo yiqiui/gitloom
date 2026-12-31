@@ -373,8 +373,7 @@ pub fn parse_blame(input: &str) -> Result<Vec<BlameLine>> {
         let known = meta.contains_key(sha);
         let (mut author, mut mail, mut time, mut summary) = (String::new(), String::new(), 0i64, String::new());
         let mut content = String::new();
-        loop {
-            let Some(l) = lines.next() else { break };
+        for l in lines.by_ref() {
             if let Some(c) = l.strip_prefix('\t') {
                 content = c.to_string();
                 break;
@@ -436,7 +435,8 @@ mod tests {
 
     #[test]
     fn parses_log_records() {
-        let raw = format!("h1\0p1\0Alice\0a@x.io\010\0Alice\0a@x.io\011\0HEAD -> main, tag: v1\0Subject\0Body line");
+        // \x00 disambiguates the null separator from the following digit of a timestamp.
+        let raw = "h1\0p1\0Alice\0a@x.io\x0010\0Alice\0a@x.io\x0011\0HEAD -> main, tag: v1\0Subject\0Body line".to_string();
         let commits = parse_log(&raw.replace('\0', &US.to_string())).unwrap();
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].parents, vec!["p1"]);
@@ -454,9 +454,7 @@ mod tests {
 
     #[test]
     fn parses_branch_tracking() {
-        let raw = format!(
-            "main\0refs/heads/main\0abcdef\0*\0origin/main\0[ahead 1, behind 3]\017000000000\0Subject",
-        );
+        let raw = "main\0refs/heads/main\0abcdef\0*\0origin/main\0[ahead 1, behind 3]\x0017000000000\0Subject".to_string();
         let b = parse_branches(&raw.replace('\0', &US.to_string())).unwrap();
         assert!(b[0].current);
         assert_eq!((b[0].ahead, b[0].behind, b[0].gone), (1, 3, false));
@@ -464,10 +462,11 @@ mod tests {
 
     #[test]
     fn parses_branch_skips_symbolic_remote_head() {
-        let raw = format!(
-            "main\0refs/heads/main\0abcdef\0*\0\0\017000000000\0Subject\0\n\
-             origin\0refs/remotes/origin/HEAD\0abcdef\0\0\0\017000000000\0Subject\0refs/remotes/origin/main",
-        );
+        let raw = (
+            "main\0refs/heads/main\0abcdef\0*\0\0\x0017000000000\0Subject\0\n\
+             origin\0refs/remotes/origin/HEAD\0abcdef\0\0\0\x0017000000000\0Subject\0refs/remotes/origin/main"
+        )
+        .to_string();
         let b = parse_branches(&raw.replace('\0', &US.to_string())).unwrap();
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].name, "main");

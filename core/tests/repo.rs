@@ -862,7 +862,7 @@ fn undo_last_commit_keeps_the_changes_staged_and_handles_a_root_commit() {
     assert!(out.code == 0);
     assert_eq!(head().unwrap().len(), 40);
     assert_ne!(head().unwrap(), before);
-    assert_eq!(git(&dir, &["log", "-1", "--format=%s"]).status.success(), true);
+    assert!(git(&dir, &["log", "-1", "--format=%s"]).status.success());
     assert_eq!(
         String::from_utf8_lossy(&git(&dir, &["log", "-1", "--format=%s"]).stdout).trim(),
         "first"
@@ -934,7 +934,7 @@ fn lfs_status_reports_patterns_and_file_download_state() {
 
     let st = svc.lfs_status(&repo).unwrap();
     assert!(st.version.is_some());
-    assert!(st.patterns.contains(&"*.bin".to_string()), "{:?}", st.patterns);
+    assert!(st.patterns.iter().any(|i| i == "*.bin"), "{:?}", st.patterns);
     assert_eq!(st.files.len(), 1, "{:?}", st.files);
     assert_eq!(st.files[0].path, "data.bin");
     assert!(st.files[0].downloaded, "{:?}", st.files[0]);
@@ -1272,10 +1272,9 @@ fn local_history_records_restores_and_recovers_deleted_files() {
     assert_eq!(fs::read_to_string(dir.join("src/app.rs")).unwrap(), "fn main() {}\n");
 
     // known_paths lists the file; ids are validated before any file access.
-    assert!(svc.local_history_paths(&r).unwrap().contains(&"src/app.rs".to_string()));
+    assert!(svc.local_history_paths(&r).unwrap().iter().any(|i| i == "src/app.rs"));
     let err = svc.local_history_read(&r, "src/app.rs", "../../etc").unwrap_err();
     assert!(err.to_string().contains("invalid local history id"), "{err}");
     let err = svc.local_history_read(&r, "src/app.rs", "999").unwrap_err();
     assert!(err.to_string().contains("not found"), "{err}");
 }
-

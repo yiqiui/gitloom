@@ -281,7 +281,10 @@ pub fn line_highlights(hunk: &Hunk) -> Vec<Vec<(usize, usize)>> {
 }
 
 /// Returns the byte ranges that differ between `a` and `b` (character level LCS).
-pub fn inline_changes(a: &str, b: &str) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+/// Byte ranges of changed runs, `(removed, added)` in `(start, len)` form.
+type ByteRanges = (Vec<(usize, usize)>, Vec<(usize, usize)>);
+
+pub fn inline_changes(a: &str, b: &str) -> ByteRanges {
     let (pa, pb) = (a.as_bytes(), b.as_bytes());
     let mut start = 0;
     let min = pa.len().min(pb.len());

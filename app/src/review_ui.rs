@@ -95,7 +95,7 @@ pub(crate) fn render_resolver(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p:
         .child(div().px_2().py_2().text_xs().text_color(p.muted).child(trf("{} files have conflicts that prevent a successful merge", &[("{}", &st.conflict_paths.len().to_string())])))
         .into_any_element();
     let mut panel = div().flex_1().min_w_0().min_h_0().flex().flex_col();
-    if let Some(err) = st.conflict_error.as_ref().or_else(|| st.error.as_ref().filter(|_| st.conflict_resolver_open)).or_else(|| st.conflict_notice.as_ref()) {
+    if let Some(err) = st.conflict_error.as_ref().or(st.error.as_ref().filter(|_| st.conflict_resolver_open)).or(st.conflict_notice.as_ref()) {
         panel = panel.child(div().px_4().py_2().bg(p.del_bg).text_color(p.del_fg).text_size(px(12.)).child(err.clone()));
     }
     let mut footer: Vec<AnyElement> = Vec::new();
@@ -138,7 +138,7 @@ pub(crate) fn render_resolver(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p:
             hunk += 1;
         }
         if rows.is_empty() {
-            let msg = if !file.segments.is_empty() { "No line conflicts in this file. Review the preview before applying." } else if !st.conflict_three_way.as_ref().is_some_and(|tw| tw.binary) { "No line conflicts in this file. Review the preview before applying." } else { "This binary conflict has no per-hunk editor. Choose a version from the conflict banner." };
+            let msg = if !file.segments.is_empty() || !st.conflict_three_way.as_ref().is_some_and(|tw| tw.binary) { "No line conflicts in this file. Review the preview before applying." } else { "This binary conflict has no per-hunk editor. Choose a version from the conflict banner." };
             panel = panel.child(div().flex_1().min_h_0().p_4().text_color(p.muted).child(tr(msg)));
         } else {
             panel = panel.child(div().flex().flex_col().gap_2().flex_1().min_h_0().p_3().children(rows));
@@ -214,7 +214,7 @@ pub(crate) fn render_history_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>
             .justify_between()
             .gap_3()
             .child(div().min_w_0().truncate().child(label.clone()))
-            .when(!shortcut.is_empty(), |d| d.child(div().flex_shrink_0().text_xs().text_color(if enabled { p.faint } else { p.faint }).child(shortcut)));
+            .when(!shortcut.is_empty(), |d| d.child(div().flex_shrink_0().text_xs().text_color(p.faint).child(shortcut)));
         let button = if enabled {
             Button::new(format!("commit-menu-{action_id}")).accessibility_label(label).ghost().h(px(26.)).w_full().justify_start().px_2().rounded_md().text_size(px(12.)).child(menu_label)
                 .when(cmd.danger, |b| b.text_color(p.danger)).on_click(cx.listener(move |this, _, _, cx| this.run_commit_command(&action_id, cx)))

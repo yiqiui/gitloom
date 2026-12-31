@@ -114,7 +114,7 @@ pub fn parse_atom(xml: &str) -> Result<Vec<ReleaseEntry>, String> {
     Ok(entries)
 }
 
-fn inner<'a>(text: &'a str, tag: &str) -> Option<String> {
+fn inner(text: &str, tag: &str) -> Option<String> {
     let open = format!("<{tag}");
     let start = text.find(&open)?;
     let after_open = start + open.len();
@@ -193,16 +193,14 @@ fn html_to_text(html: &str) -> String {
                     || lower.starts_with("/h")
                     || lower.starts_with("/div")
                     || lower.starts_with("/pre")
+                    || ((lower.starts_with("p")
+                        || lower.starts_with("h2")
+                        || lower.starts_with("h3")
+                        || lower.starts_with("div"))
+                        && !text.is_empty()
+                        && !text.ends_with('\n'))
                 {
                     text.push('\n');
-                } else if lower.starts_with("p")
-                    || lower.starts_with("h2")
-                    || lower.starts_with("h3")
-                    || lower.starts_with("div")
-                {
-                    if !text.is_empty() && !text.ends_with('\n') {
-                        text.push('\n');
-                    }
                 }
             }
             _ if in_tag => tag.push(ch),

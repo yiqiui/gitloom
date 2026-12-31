@@ -494,7 +494,7 @@ mod keymap_tests {
         assert_eq!(conflicting_action(&map, "commit", "Ctrl+Alt+Q"), None);
         // Case-insensitive conflict detection.
         map.insert("push".into(), "ctrl+k".into());
-        assert_eq!(conflicting_action(&map, "x", "CTRL+K").is_some(), true);
+        assert!(conflicting_action(&map, "x", "CTRL+K").is_some());
     }
 
     #[test]

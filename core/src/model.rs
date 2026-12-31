@@ -406,7 +406,7 @@ impl MergeSegment {
             MergeSegment::Text(t) => Some(t),
             MergeSegment::Conflict { custom, ours, theirs, resolved, .. } => custom
                 .as_deref()
-                .or_else(|| match resolved {
+                .or(match resolved {
                     Some(Side::Ours) => Some(ours.as_str()),
                     Some(Side::Theirs) => Some(theirs.as_str()),
                     None => None,
