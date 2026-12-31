@@ -138,12 +138,13 @@
 | Git LFS 状态 / 跟踪 / 拉取 / 获取 / 清理 / 安装 | F | 侧栏 Git LFS 页：版本与 LFS 模式列表（Untrack 按钮）、LFS 文件列表（oid / 大小 / 是否已下载）；工具栏 Refresh / Pull / Fetch / Prune / Track Pattern / Install |
 | Stacked branches（分支栈） | F | 分支页 STACK 区块：新建堆叠分支（记录 `branch.<name>.gitloomParent`）、签出、重建栈（`git rebase <parent> <branch>`）、解除关联；显示当前分支及其父链 |
 | AI 拆分提交（Split Commit） | F | 提交右键菜单 Split Commit (AI)…：按文件分组生成提交序列，可逐组编辑消息，确认后把最新提交改写为多个提交；未配置 LLM 时按本地规则分组 |
+| Local History（文件级本地历史） | F | diff 工具栏与改动右键菜单 Local History…；快照存 `.git/gitloom/local-history/`（不提交）；discard/commit/clean/hard reset/changelist 提交前自动快照；对话框可查看/对比/恢复/手动记录 |
 
 ## 仍缺项
 - 可视化按键录制 UI 已实现（KeyRecorder 对话框），支持全部常用键位。
 - 在 Blame 中直接编辑文件已实现（读取版本内容并在系统编辑器打开临时副本），不直接写回 git 对象。
 - 同类产品特有：GitKraken 风格时间线可视化已实现（Log 日期分组标记）；行内 blame 注解已实现（diff 工具栏 Annotate 按钮）；自定义 hooks/actions 脚本已实现（Settings 配置 + Find Action 运行）。
-- 剩余低频项：Local History（IDEA 级文件级本地历史）；`rebase --rebase-merges`、远程分支一键改名、submodule 高级策略、Cherry-pick/Revert no-commit UI、部分推送（Push up to Here）均已补齐。
+- 剩余低频项已全部补齐：Local History（IDEA 级文件级本地历史）、`rebase --rebase-merges`、远程分支一键改名、submodule 高级策略、Cherry-pick/Revert no-commit UI、部分推送（Push up to Here）。
 
 ## 16. 四角色审查（2026-12-22）
 对全部界面、对话框、按钮、功能按资深 UI / 产品 / 架构 / 开发四角色逐项审查并修复，

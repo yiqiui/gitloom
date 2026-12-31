@@ -156,3 +156,13 @@
 - **验证**：`cargo +nightly check --workspace --offline`、`cargo +nightly test --workspace --offline` 通过（app 19、core unit 69、core 集成 27，含新增 4 项：unpushed/push-up-to、rebase-merges、远程改名、submodule 参数映射——真实 git + bare 远程端到端）。
 - 剩余已知缺口：Local History（文件级本地历史）。
 
+## 16. 进展（2026-12-31）：Local History（文件级本地历史）
+
+- **存储**：`core/src/local_history.rs`。快照存 `<git_dir>/gitloom/local-history/<file path 的转义名>/<unix 纳秒时间戳 id>`（内容 + 同名 `.meta` 记 label），不进 git 对象库、不提交；默认仅保留每文件最近 100 份、单份 10 MiB 以上跳过、目录总量 200 MiB 上限（`prune` 逐文件裁剪）。
+- **自动快照钩子**（`state.rs` run_op 前置调用，best effort、失败不影响主操作）：单文件/多文件 discard（`Before discard`）、提交与 `commit_push`（`Before commit`，覆盖暂存文件）、Clean（`Before clean`，未跟踪文件）、Hard reset（`Before reset`，非冲突非删除改动）、changelist 提交（`Before commit`）、恢复前（`Before restore`）；Local History 对话框 Record Snapshot 按钮记录 `Manual`。
+- **UI**：diff 工具栏 Local History 按钮（Archive 图标）与改动右键菜单 `Local History…` 打开对话框：左列快照列表（时间 + 大小 + label，点击选中），右列选中快照与当前工作文件的 diff 预览（+/- 行着色，无差异显示 Identical），底部 Record Snapshot / Cancel / Restore（恢复到工作区，成功提示 File restored from local history）。空列表显示 No local history for this file yet，底部说明快照位置。
+- **核心接口（`core/src/service.rs` + `local_history.rs`）**：`LocalHistoryEntry { id, size, label }`、`local_history_list`、`local_history_snapshot`（仅内容有变化才落盘，返回新记条数）、`local_history_diff`、`local_history_restore`（带 restore 前快照与原子替换）、`escape_path`/`unescape_path` 转义。
+- **i18n**：新增 11 条 9 语言词条（Local History、Record Snapshot、Restore、Snapshot recorded、Snapshots are stored… 等），插入后修复 CLEAN 表两处排序逆序（Local History 前 `Local History…`、Snapshot recorded 前 `Snapshots are stored…`），排序回归测试通过。
+- **验证**：`cargo +nightly check --workspace --offline`、`cargo +nightly test --workspace --offline` 通过（app 19、core unit 72、core 集成 28，含新增 `local_history_snapshots_prune_and_restore_flow` 集成测试：真实 git 仓库记录→改写→恢复→断言内容与 .meta，以及 escape/unescape 单测）。
+- 至此 checklist 剩余低频项全部补齐，无已知功能缺口。
+

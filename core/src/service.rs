@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 
 use crate::diff::{self, FileDiff};
 use crate::error::{Error, Result};
+use crate::local_history::{self, LocalHistoryEntry};
 use crate::model::*;
 use crate::parser;
 
@@ -3161,6 +3162,71 @@ impl GitCliService {
             &repo.root,
             &args!["push", remote, &format!("{source}:refs/heads/{}", branch.trim())],
         )
+    }
+
+    /// Records local-history snapshots for `paths` under `label`; only files
+    /// whose content changed since the newest snapshot are stored.
+    /// Returns how many snapshots were written.
+    pub fn local_history_snapshot(
+        &self,
+        repo: &Repo,
+        paths: &[String],
+        label: &str,
+    ) -> Result<usize> {
+        local_history::snapshot_all(&repo.git_dir, &repo.root, paths, label)
+    }
+
+    /// Lists a file's local-history snapshots, newest first.
+    pub fn local_history_list(&self, repo: &Repo, path: &str) -> Result<Vec<LocalHistoryEntry>> {
+        local_history::list(&repo.git_dir, path)
+    }
+
+    /// Reads one snapshot's exact bytes.
+    pub fn local_history_read(&self, repo: &Repo, path: &str, id: &str) -> Result<Vec<u8>> {
+        local_history::read(&repo.git_dir, path, id)
+    }
+
+    /// Restores one snapshot over the working file (the current content is
+    /// snapshotted first, so the restore itself can be reverted).
+    pub fn local_history_restore(&self, repo: &Repo, path: &str, id: &str) -> Result<()> {
+        local_history::restore(&repo.git_dir, &repo.root, path, id)
+    }
+
+    /// Every path that has at least one snapshot (deleted files included).
+    pub fn local_history_paths(&self, repo: &Repo) -> Result<Vec<String>> {
+        local_history::known_paths(&repo.git_dir)
+    }
+
+    /// Unified diff of one snapshot against the current working file
+    /// ("" when identical). Binary files yield git's "Binary files differ" line.
+    pub fn local_history_diff(&self, repo: &Repo, path: &str, id: &str) -> Result<String> {
+        let blob = local_history::blob_path(&repo.git_dir, path, id)?;
+        let current = repo.root.join(path.split('/').collect::<PathBuf>());
+        if !current.is_file() {
+            return Ok(String::new());
+        }
+        // Forward-slash forms only: git_dir/root come from rev-parse with
+        // forward slashes while Path::join adds backslashes, and the mixed
+        // form makes git C-quote (and backslash-escape) the header paths.
+        let blob_str = blob.display().to_string().replace('\\', "/");
+        let current_str = current.display().to_string().replace('\\', "/");
+        // git diff --no-index exits 1 when the files differ, 0 when identical.
+        let out = self.run_in(
+            &repo.root,
+            &args!["diff", "--no-index", "--", &blob_str, &current_str],
+        )?;
+        match out.code {
+            0 => Ok(String::new()),
+            1 => Ok(out
+                .stdout
+                .replace(&blob_str, "(snapshot)")
+                .replace(&current_str, "(current)")),
+            _ => Err(Error::Git {
+                args: "diff --no-index".into(),
+                code: out.code,
+                stderr: out.stderr,
+            }),
+        }
     }
 
     /// Creates a repository in `dir` (and the directory itself when needed) and opens it.

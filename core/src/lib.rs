@@ -8,6 +8,7 @@ pub mod error;
 pub mod executor;
 pub mod graph;
 pub mod i18n;
+pub mod local_history;
 pub mod model;
 pub mod parser;
 pub mod scratch;

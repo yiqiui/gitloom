@@ -1209,3 +1209,73 @@ fn submodule_update_args_map_the_dialog_options_onto_git_flags() {
     svc.submodule_update_with(&r, &[], &SubmoduleUpdateOptions { init: true, ..Default::default() }).unwrap();
     svc.submodule_sync_with(&r, &[]).unwrap();
 }
+
+#[test]
+fn local_history_records_restores_and_recovers_deleted_files() {
+    let dir = temp_repo("local-history");
+    let (svc, r) = (GitCliService::new("git"), open(&dir));
+
+    // Baseline content, committed so the file is tracked.
+    fs::write(dir.join("src/app.rs"), "fn main() {}\n").unwrap();
+    must(&dir, &["add", "."]);
+    commit(&dir, "base", 1_700_000_120);
+
+    // Unchanged files are not recorded twice.
+    let n = svc.local_history_snapshot(&r, &["src/app.rs".into()], "Before commit").unwrap();
+    assert_eq!(n, 1);
+    let n = svc.local_history_snapshot(&r, &["src/app.rs".into()], "Before commit").unwrap();
+    assert_eq!(n, 0);
+    let entries = svc.local_history_list(&r, "src/app.rs").unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].label, "Before commit");
+    let id_base = entries[0].id.clone();
+
+    // Modified content is recorded, listed newest first, and diffed.
+    fs::write(dir.join("src/app.rs"), "fn main() { panic!() }\n").unwrap();
+    let n = svc.local_history_snapshot(&r, &["src/app.rs".into()], "Before discard").unwrap();
+    assert_eq!(n, 1);
+    let entries = svc.local_history_list(&r, "src/app.rs").unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].label, "Before discard");
+    let diff = svc.local_history_diff(&r, "src/app.rs", &id_base).unwrap();
+    assert!(diff.contains("-fn main() {}"), "{diff}");
+    assert!(diff.contains("+fn main() { panic!() }"), "{diff}");
+    assert!(diff.contains("(snapshot)"), "{diff}");
+    // Diffing the newest snapshot against the identical current file is empty.
+    assert_eq!(svc.local_history_diff(&r, "src/app.rs", &entries[0].id).unwrap(), "");
+
+    // Restore rewrites the working file. The pre-restore state was already the
+    // newest snapshot, so content dedup adds no duplicate entry here.
+    svc.local_history_restore(&r, "src/app.rs", &id_base).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("src/app.rs")).unwrap(), "fn main() {}\n");
+    let entries = svc.local_history_list(&r, "src/app.rs").unwrap();
+    assert_eq!(entries.len(), 2);
+    // A restore is itself revertible through the earlier snapshot, and that
+    // second restore records the changed state as "Before restore".
+    let panic_id = entries[0].id.clone();
+    svc.local_history_restore(&r, "src/app.rs", &panic_id).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("src/app.rs")).unwrap(), "fn main() { panic!() }\n");
+    let entries = svc.local_history_list(&r, "src/app.rs").unwrap();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0].label, "Before restore");
+    // Back to the base content for the deleted-file section.
+    svc.local_history_restore(&r, "src/app.rs", &id_base).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("src/app.rs")).unwrap(), "fn main() {}\n");
+
+    // A deleted file is no longer snapshotted, but earlier entries still
+    // restore it, byte for byte.
+    fs::remove_file(dir.join("src/app.rs")).unwrap();
+    let n = svc.local_history_snapshot(&r, &["src/app.rs".into()], "Before commit").unwrap();
+    assert_eq!(n, 0);
+    assert_eq!(svc.local_history_diff(&r, "src/app.rs", &entries[0].id).unwrap(), "");
+    svc.local_history_restore(&r, "src/app.rs", &id_base).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("src/app.rs")).unwrap(), "fn main() {}\n");
+
+    // known_paths lists the file; ids are validated before any file access.
+    assert!(svc.local_history_paths(&r).unwrap().contains(&"src/app.rs".to_string()));
+    let err = svc.local_history_read(&r, "src/app.rs", "../../etc").unwrap_err();
+    assert!(err.to_string().contains("invalid local history id"), "{err}");
+    let err = svc.local_history_read(&r, "src/app.rs", "999").unwrap_err();
+    assert!(err.to_string().contains("not found"), "{err}");
+}
+

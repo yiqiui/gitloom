@@ -342,6 +342,7 @@ pub(crate) fn render_shell(
         .when(app.state.reflog_open, |d| d.child(render_reflog_dialog(app, cx, &p)))
         .when(app.state.push_dialog, |d| d.child(render_push_dialog(app, cx, &p)))
         .when(app.state.push_commits_dialog, |d| d.child(render_push_commits_dialog(app, cx, &p)))
+        .when(app.state.local_history_dialog, |d| d.child(render_local_history_dialog(app, cx, &p)))
         .when(app.state.pull_dialog, |d| d.child(render_pull_dialog(app, cx, &p)))
         .when(app.state.merge_dialog.is_some(), |d| d.child(render_merge_dialog(app, cx, &p)))
         .when(app.state.submodule_update_dialog, |d| d.child(render_submodule_update_dialog(app, cx, &p)))
@@ -392,6 +393,7 @@ impl GitLoomApp {
             || self.state.pull_dialog
             || self.state.merge_dialog.is_some()
             || self.state.push_commits_dialog
+            || self.state.local_history_dialog
             || self.state.submodule_update_dialog
         {
             cx.stop_propagation();
@@ -451,6 +453,9 @@ fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window
         app.state.merge_dialog = None;
         if app.state.push_commits_dialog {
             app.state.action("push_commits_cancel");
+        }
+        if app.state.local_history_dialog {
+            app.state.action("local_history_cancel");
         }
         app.state.submodule_update_dialog = false;
         app.state.confirm = None;
@@ -1917,6 +1922,7 @@ fn render_commit_page(
                 let follow = format!("follow_history:{}", c.path);
                 let blame = format!("blame:{}", c.path);
                 let editor = format!("open_editor:{}", c.path);
+                let local_history = format!("change_local_history:{}", c.path);
                 d.child(
                     Button::new("diff-editor")
                         .icon(icon(IconName::FileCode, 13.))
@@ -1954,6 +1960,19 @@ fn render_commit_page(
                         .tooltip(tr("Blame"))
                         .on_click(cx.listener(move |this, _, _, _| {
                             this.state.action(&blame)
+                        })),
+                )
+                .child(
+                    Button::new("diff-local-history")
+                        .icon(icon(IconName::Archive, 13.))
+                        .ghost()
+                        .compact()
+                        .w(px(24.))
+                        .h(px(24.))
+                        .flex_shrink_0()
+                        .tooltip(tr("Local History"))
+                        .on_click(cx.listener(move |this, _, _, _| {
+                            this.state.action(&local_history)
                         })),
                 )
             })
@@ -3797,6 +3816,269 @@ fn render_push_commits_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Pa
                         } else {
                             Button::new("push-commits-ok-disabled")
                                 .label(tr("Push"))
+                                .ghost()
+                                .h(px(28.))
+                                .px_4()
+                                .text_xs()
+                                .text_color(p.faint)
+                                .into_any_element()
+                        }),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_local_history_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    fn human_bytes(n: u64) -> String {
+        if n < 1024 { format!("{n} B") }
+        else if n < 1024 * 1024 { format!("{:.1} KB", n as f64 / 1024.) }
+        else { format!("{:.1} MB", n as f64 / (1024. * 1024.)) }
+    }
+    let name = app
+        .state
+        .local_history_path
+        .rsplit('/')
+        .next()
+        .unwrap_or(&app.state.local_history_path)
+        .to_string();
+    // Entry ids are unix-nanosecond timestamps from the local history store.
+    let entry_time = |id: &str| id.parse::<i64>().map(|n| n / 1_000_000_000).unwrap_or(0);
+    let mut entries: Vec<AnyElement> = Vec::new();
+    if app.state.local_history_entries.is_empty() {
+        entries.push(
+            div()
+                .p_3()
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(tr("No local history for this file yet"))
+                .into_any_element(),
+        );
+    } else {
+        for (i, e) in app.state.local_history_entries.iter().enumerate() {
+            let selected = i == app.state.local_history_selected;
+            entries.push(
+                div()
+                    .id(format!("local-history-row-{i}"))
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .when(selected, |d| d.bg(p.bg))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .when(!selected, |d| d.text_color(p.muted))
+                                    .child(format_log_date(entry_time(&e.id))),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(10.))
+                                    .text_color(p.faint)
+                                    .child(human_bytes(e.size)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(p.faint)
+                            .truncate()
+                            .child(e.label.clone()),
+                    )
+                    .on_mouse_down(
+                        gpui_kit::gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.state.action(&format!("local_history_pick:{i}"));
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+            );
+        }
+    }
+    let preview: AnyElement = if app.state.local_history_preview_loading {
+        div()
+            .p_3()
+            .text_size(px(12.))
+            .text_color(p.muted)
+            .child(tr("Loading..."))
+            .into_any_element()
+    } else if app.state.local_history_entries.is_empty() {
+        div()
+            .p_3()
+            .text_size(px(12.))
+            .text_color(p.faint)
+            .child(tr("Preview"))
+            .into_any_element()
+    } else if app.state.local_history_preview.is_empty() {
+        div()
+            .p_3()
+            .text_size(px(12.))
+            .text_color(p.muted)
+            .child(tr("Identical to the current file"))
+            .into_any_element()
+    } else {
+        let mono = Theme::global(cx).mono_font_family.clone();
+        let lines: Vec<AnyElement> = app
+            .state
+            .local_history_preview
+            .lines()
+            .take(2000)
+            .map(|line| {
+                let (text, color) = if line.starts_with('+') {
+                    (line, p.add_fg)
+                } else if line.starts_with('-') {
+                    (line, p.del_fg)
+                } else {
+                    (line, p.muted)
+                };
+                div()
+                    .text_size(px(11.))
+                    .font_family(mono.clone())
+                    .text_color(color)
+                    .whitespace_nowrap()
+                    .child(text.to_string())
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .id("local-history-preview")
+            .max_h(px(360.))
+            .overflow_y_scroll()
+            .p_2()
+            .flex()
+            .flex_col()
+            .children(lines)
+            .into_any_element()
+    };
+    let can_restore =
+        !app.state.local_history_entries.is_empty() && !app.state.local_history_preview_loading;
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(Hsla { a: 0.56, ..p.bg })
+        .occlude()
+        .child(
+            div()
+                .w(px(720.))
+                .max_w_full()
+                .max_h_full()
+                .rounded_lg()
+                .border_1()
+                .border_color(p.border)
+                .bg(p.raised)
+                .shadow_lg()
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr("Local History")),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .min_w_0()
+                        .truncate()
+                        .child(app.state.local_history_path.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .min_h_0()
+                        .child(
+                            div()
+                                .id("local-history-list")
+                                .w(px(170.))
+                                .flex_shrink_0()
+                                .max_h(px(360.))
+                                .overflow_y_scroll()
+                                .border_1()
+                                .border_color(p.border_soft)
+                                .rounded_md()
+                                .child(div().flex().flex_col().p_1().gap(px(2.)).children(entries)),
+                        )
+                        .child(
+                            div()
+                                .id("local-history-diff")
+                                .flex_1()
+                                .min_w_0()
+                                .max_h(px(360.))
+                                .overflow_y_scroll()
+                                .border_1()
+                                .border_color(p.border_soft)
+                                .rounded_md()
+                                .child(preview),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(tr(
+                            "Snapshots are stored in .git/gitloom and are not committed.",
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .pt_2()
+                        .child(
+                            Button::new("local-history-record")
+                                .label(tr("Record Snapshot"))
+                                .ghost()
+                                .h(px(28.))
+                                .px_3()
+                                .text_xs()
+                                .on_click(cx.listener(move |this, _, _, _| {
+                                    this.state.action("local_history_record");
+                                })),
+                        )
+                        .child(
+                            Button::new("local-history-cancel")
+                                .label(tr("Cancel"))
+                                .ghost()
+                                .h(px(28.))
+                                .px_3()
+                                .text_xs()
+                                .on_click(cx.listener(move |this, _, _, _| {
+                                    this.state.action("local_history_cancel");
+                                })),
+                        )
+                        .child(if can_restore {
+                            Button::new("local-history-restore")
+                                .label(tr("Restore"))
+                                .primary()
+                                .h(px(28.))
+                                .px_4()
+                                .text_xs()
+                                .on_click(cx.listener(move |this, _, _, _| {
+                                    this.state.action("local_history_restore");
+                                }))
+                                .into_any_element()
+                        } else {
+                            Button::new("local-history-restore-disabled")
+                                .label(tr("Restore"))
                                 .ghost()
                                 .h(px(28.))
                                 .px_4()

@@ -375,6 +375,7 @@ pub(crate) fn render_change_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>,
     commands.push((format!("change_ignore:{path}"), tr("Ignore (.gitignore)"), !busy));
     commands.push((format!("change_ignore_exclude:{path}"), tr("Ignore Locally (info/exclude)"), !busy));
     commands.push((format!("change_patch:{path}"), tr("Create Patch"), !busy));
+    commands.push((format!("change_local_history:{path}"), tr("Local History…"), true));
     let mut rows: Vec<AnyElement> = Vec::new();
     for (action, label, enabled) in commands {
         let button = if enabled {

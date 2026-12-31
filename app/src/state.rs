@@ -11,6 +11,7 @@ use gitloom_core::diff::{side_by_side, FileDiff, SideRow};
 use gitloom_core::diff::LineKind;
 use gitloom_core::executor::Executor;
 use gitloom_core::i18n::{tr, trf};
+use gitloom_core::local_history::LocalHistoryEntry;
 use gitloom_core::model::{
     change_entries, format_log_date, reset_impact, BlameLine, Branch, BranchInfo, ChangeEntry,
     Commit, CommandOutput, DiffRequest, DiffSpec, InProgress, MergeSegment, Repo, RepoStatus,
@@ -325,6 +326,14 @@ pub struct GitLoomState {
     pub merge_strategy_option: String,
     /// Remote branch rename prompt target: (remote, old branch name).
     pub rename_remote_target: Option<(String, String)>,
+    /// Local History dialog: the inspected file, its snapshots (newest first)
+    /// and the diff preview of the selected snapshot against the working file.
+    pub local_history_dialog: bool,
+    pub local_history_path: String,
+    pub local_history_entries: Vec<LocalHistoryEntry>,
+    pub local_history_selected: usize,
+    pub local_history_preview: String,
+    pub local_history_preview_loading: bool,
     /// Submodule update options dialog.
     pub submodule_update_dialog: bool,
     pub sub_update_init: bool,
@@ -516,6 +525,12 @@ impl GitLoomState {
             push_commits_dialog: false,
             push_commits_take: 0,
             push_commits_loading: false,
+            local_history_dialog: false,
+            local_history_path: String::new(),
+            local_history_entries: Vec::new(),
+            local_history_selected: 0,
+            local_history_preview: String::new(),
+            local_history_preview_loading: false,
             pull_dialog: false,
             pull_rebase_opt: false,
             pull_autostash: false,
@@ -1120,6 +1135,75 @@ impl GitLoomState {
         self.push_commits_dialog = true;
         self.spawn("push_commits", move |s, r| s.unpushed_commits(r, 40));
     }
+
+    /// Open the Local History dialog for one working-tree file.
+    pub fn open_local_history(&mut self, path: &str) {
+        self.local_history_path = path.to_string();
+        self.local_history_entries.clear();
+        self.local_history_selected = 0;
+        self.local_history_preview.clear();
+        self.local_history_preview_loading = false;
+        self.local_history_dialog = true;
+        let p = path.to_string();
+        self.spawn("local_history", move |s, r| s.local_history_list(r, &p));
+    }
+
+    /// Select one snapshot in the Local History dialog and load its diff
+    /// against the current working file.
+    pub fn select_local_history(&mut self, idx: usize) {
+        if idx >= self.local_history_entries.len() {
+            return;
+        }
+        self.local_history_selected = idx;
+        self.local_history_preview.clear();
+        self.local_history_preview_loading = true;
+        let path = self.local_history_path.clone();
+        let id = self.local_history_entries[idx].id.clone();
+        self.spawn("local_history_preview", move |s, r| {
+            s.local_history_diff(r, &path, &id)
+        });
+    }
+
+    /// Record a manual snapshot of the dialog's file.
+    pub fn record_local_history(&mut self) {
+        let path = self.local_history_path.clone();
+        if path.is_empty() {
+            return;
+        }
+        self.spawn("local_history_record", move |s, r| {
+            s.local_history_snapshot(r, &[path], "Manual")
+        });
+    }
+
+    /// Restore the selected snapshot over the working file. The op event
+    /// refreshes the app and shows a dedicated notice.
+    pub fn restore_local_history(&mut self) {
+        if self.local_history_selected >= self.local_history_entries.len() {
+            return;
+        }
+        let path = self.local_history_path.clone();
+        let id = self.local_history_entries[self.local_history_selected].id.clone();
+        self.local_history_dialog = false;
+        self.spawn("op:local_history_restore", move |s, r| {
+            s.local_history_restore(r, &path, &id)?;
+            Ok(CommandOutput {
+                cmd: format!("local history restore {path}"),
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+            })
+        });
+    }
+
+    /// Working-tree files that an operation is about to overwrite or delete,
+    /// used to record local-history snapshots just before it runs.
+    fn local_history_watch_list(&self) -> Vec<String> {
+        self.changes
+            .iter()
+            .filter(|c| !c.conflicted && !c.deleted)
+            .map(|c| c.path.clone())
+            .collect()
+    }
     pub fn set_clipboard(&mut self, text: String, cx: &mut Context<GitLoomApp>) {
         cx.write_to_clipboard(gpui_kit::gpui::ClipboardItem::new_string(text));
         self.clipboard_hash = None;
@@ -1678,6 +1762,59 @@ impl GitLoomState {
                         }
                     }
                 }
+                "local_history" => {
+                    if let Ok(v) =
+                        ev.value.downcast::<gitloom_core::Result<Vec<LocalHistoryEntry>>>()
+                    {
+                        match *v {
+                            Ok(entries) => {
+                                self.local_history_entries = entries;
+                                self.local_history_selected = 0;
+                                self.local_history_preview.clear();
+                                self.local_history_preview_loading = false;
+                                if !self.local_history_entries.is_empty() {
+                                    self.select_local_history(0);
+                                }
+                            }
+                            Err(e) => {
+                                self.local_history_dialog = false;
+                                self.error = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+                "local_history_preview" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<String>>() {
+                        match *v {
+                            Ok(diff) => {
+                                self.local_history_preview = diff;
+                                self.local_history_preview_loading = false;
+                            }
+                            Err(e) => {
+                                self.local_history_preview.clear();
+                                self.local_history_preview_loading = false;
+                                self.error = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+                "local_history_record" => {
+                    if let Ok(v) = ev.value.downcast::<gitloom_core::Result<usize>>() {
+                        if let Ok(n) = *v {
+                            self.notice = Some(if n == 0 {
+                                tr("No changes to record")
+                            } else {
+                                tr("Snapshot recorded")
+                            });
+                            if self.local_history_dialog && !self.local_history_path.is_empty() {
+                                let p = self.local_history_path.clone();
+                                self.spawn("local_history", move |s, r| {
+                                    s.local_history_list(r, &p)
+                                });
+                            }
+                        }
+                    }
+                }
                 "pr_list" => {
                     if let Ok(v) = ev.value.downcast::<gitloom_core::Result<String>>() {
                         if let Ok(text) = *v { self.pr_list = text; }
@@ -1827,6 +1964,9 @@ impl GitLoomState {
                                 } else {
                                     self.notice = None;
                                     self.error = Some(if out.stderr.trim().is_empty() { out.stdout.clone() } else { out.stderr.trim().to_string() });
+                                }
+                                if key == "op:local_history_restore" && out.code == 0 {
+                                    self.notice = Some(tr("File restored from local history"));
                                 }
                                 // The branch moved. A rebase plan that was
                                 // still open is stale, and a failed plan is
@@ -2650,15 +2790,27 @@ impl GitLoomState {
             let Some(options) = self.commit_options(msg, Vec::new(), false) else {
                 return;
             };
+            // Local history of everything being committed, best effort, so
+            // pre-commit states stay recoverable.
+            let watch = self
+                .changes
+                .iter()
+                .filter(|c| c.staged)
+                .map(|c| c.path.clone())
+                .collect::<Vec<_>>();
             self.commit_message.clear();
             self.commit_input_version = self.commit_input_version.wrapping_add(1);
             if key == "commit_push" {
                 self.run_op(move |s, r| {
+                    let _ = s.local_history_snapshot(r, &watch, "Before commit");
                     s.commit(r, &options)?;
                     s.push_upstream(r, false)
                 });
             } else {
-                self.run_op(move |s, r| s.commit(r, &options));
+                self.run_op(move |s, r| {
+                    let _ = s.local_history_snapshot(r, &watch, "Before commit");
+                    s.commit(r, &options)
+                });
             }
             return;
         }
@@ -3118,6 +3270,12 @@ impl GitLoomState {
             self.push_commits_take = 0;
             return;
         }
+        if let Some(i) = key.strip_prefix("local_history_pick:") {
+            if let Ok(i) = i.parse::<usize>() {
+                self.select_local_history(i);
+            }
+            return;
+        }
         if let Some(branch) = key.strip_prefix("rebase_onto:") {
             let b = branch.to_string();
             self.run_op(move |s, r| s.rebase(r, Some(&b)));
@@ -3240,7 +3398,13 @@ impl GitLoomState {
                 match op {
                     "stage" => self.run_op(move |s, r| s.add(r, &[p])),
                     "unstage" => self.run_op(move |s, r| s.unstage(r, &[p])),
-                    "discard" => self.run_op(move |s, r| s.rollback(r, &[p.clone()], &[p.clone()])),
+                    "discard" => self.run_op(move |s, r| {
+                        // Local history first, best effort: discarding is the
+                        // one change that must stay recoverable.
+                        let _ = s.local_history_snapshot(r, &[p.clone()], "Before discard");
+                        s.rollback(r, &[p.clone()], &[p])
+                    }),
+                    "local_history" => self.open_local_history(&p),
                     "ignore" => self.run_op(move |s, r| s.ignore_paths(r, &[p], false)),
                     "ignore_exclude" => self.run_op(move |s, r| s.ignore_paths(r, &[p], true)),
                     "patch" => {
@@ -3699,12 +3863,16 @@ impl GitLoomState {
                 return;
             }
             self.remember_commit_message(&msg);
-            let Some(options) = self.commit_options(msg, paths, true) else {
+            let Some(options) = self.commit_options(msg, paths.clone(), true) else {
                 return;
             };
             self.commit_message.clear();
             self.commit_input_version = self.commit_input_version.wrapping_add(1);
-            self.run_op(move |s, r| s.commit(r, &options));
+            self.run_op(move |s, r| {
+                // Keep pre-commit states in local history (best effort).
+                let _ = s.local_history_snapshot(r, &paths, "Before commit");
+                s.commit(r, &options)
+            });
             return;
         }
         if let Some(name) = key.strip_prefix("remove_custom_action:") {
@@ -3887,6 +4055,15 @@ impl GitLoomState {
                 self.push_commits.clear();
                 self.push_upto = None;
             }
+            "local_history_cancel" => {
+                self.local_history_dialog = false;
+                self.local_history_entries.clear();
+                self.local_history_selected = 0;
+                self.local_history_preview.clear();
+                self.local_history_preview_loading = false;
+            }
+            "local_history_record" => self.record_local_history(),
+            "local_history_restore" => self.restore_local_history(),
             "push_commits_confirm" => {
                 let (_, remote, branch) = self.push_upto.clone().unwrap_or_default();
                 let Some(branch) = (!branch.is_empty()).then_some(branch) else {
@@ -4015,7 +4192,23 @@ impl GitLoomState {
                 None => return,
             };
             if !self.history_still_available(key) { self.error = Some(tr("Unsupported action")); return; }
-            self.launch_history("reset", move |s, r| s.reset(r, &target, match mode.as_str() { "soft" => 0, "mixed" => 1, "keep" => 3, _ => 2 }));
+            // Hard reset discards uncommitted changes; snapshot them first
+            // (modified files only, best effort) so they stay recoverable.
+            let hard_watch: Vec<String> = if mode == "hard" {
+                self.changes
+                    .iter()
+                    .filter(|c| !c.conflicted && !c.deleted)
+                    .map(|c| c.path.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            self.launch_history("reset", move |s, r| {
+                if !hard_watch.is_empty() {
+                    let _ = s.local_history_snapshot(r, &hard_watch, "Before reset");
+                }
+                s.reset(r, &target, match mode.as_str() { "soft" => 0, "mixed" => 1, "keep" => 3, _ => 2 })
+            });
         } else if key.starts_with("history_checkout:") {
             let target = key["history_checkout:".len()..].to_string();
             if !self.history_still_available(key) { self.error = Some(tr("Unsupported action")); return; }
@@ -4048,7 +4241,18 @@ impl GitLoomState {
         } else if key == "stash_clear" {
             self.run_op(|s, r| s.stash_clear(r));
         } else if key == "clean" {
-            self.run_op(|s, r| s.clean(r, false));
+            // Clean removes untracked files outright; keep a local-history
+            // copy of each first (untracked only, best effort).
+            let watch: Vec<String> = self
+                .changes
+                .iter()
+                .filter(|c| c.untracked)
+                .map(|c| c.path.clone())
+                .collect();
+            self.run_op(move |s, r| {
+                let _ = s.local_history_snapshot(r, &watch, "Before clean");
+                s.clean(r, false)
+            });
         } else if let Some(path) = key.strip_prefix("submodule_remove:") {
             let p = path.to_string();
             self.run_op(move |s, r| s.submodule_remove(r, &p, true));
