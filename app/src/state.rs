@@ -2869,6 +2869,11 @@ impl GitLoomState {
                 self.error = Some(tr("Please enter a commit message"));
                 return;
             }
+            // Amend only rewrites the message, so it needs no staged files.
+            if !self.amend && !self.changes.iter().any(|c| c.staged) {
+                self.error = Some(tr("No local changes"));
+                return;
+            }
             self.remember_commit_message(&msg);
             let Some(options) = self.commit_options(msg, Vec::new(), false) else {
                 return;

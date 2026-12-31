@@ -166,3 +166,11 @@
 - **验证**：`cargo +nightly check --workspace --offline`、`cargo +nightly test --workspace --offline` 通过（app 19、core unit 72、core 集成 28，含新增 `local_history_snapshots_prune_and_restore_flow` 集成测试：真实 git 仓库记录→改写→恢复→断言内容与 .meta，以及 escape/unescape 单测）。
 - 至此 checklist 剩余低频项全部补齐，无已知功能缺口。
 
+## 17. 进展（2026-12-31）：Local History 面板化常驻 + 保留条数可配置
+
+- **侧栏页面**：新增 `Local History` 顶栏页签（`Tab::LocalHistory` + 专属 Glyph 图标），替代对话框成为常驻入口：左列有快照的文件列表（加载/空态文案），右列所选文件的快照列表与 diff 预览；页签工具栏 Refresh / Snapshot / Restore / Clear（Clear 走红色确认对话框，完成后提示 Local history cleared）。原对话框入口保留。
+- **保留条数可配置**：Settings → Git 新增 Local History 卡片 `Snapshots kept per file` 预设按钮（10/25/50/100/200），写入 `settings.local_history_retention`；`snapshot`/`restore` 全链路透传 `keep`，`prune_dir` 按配置裁剪；`sanitize_keep` 将 0 映射为内置默认 50（`DEFAULT_MAX_ENTRIES_PER_FILE`）、超出 1000 收敛到 1000。
+- **清空动作**：工具栏 Clear → `core/src/service.rs::local_history_clear` 删除 `<git_dir>/gitloom/local-history` 整目录；完成后 `load_local_history_paths` 刷新。
+- **提交空暂存守卫**：消息框主提交路径补齐与 changelist 路径一致的空暂存检查（`No local changes`，amend 例外——仅改信息无需暂存文件）。
+- **i18n**：新增 6 条 9 语言词条（Clear local history、Local history cleared、No local history yet、永久删除确认、Select a file to see its snapshots、Snapshot）。
+- **验证**：`cargo +nightly test --workspace --offline` 全绿（app 19、core unit 73 含新增 `custom_retention_is_respected_and_clamped`、core 集成 28）；真实 GUI 逐项手测通过：提交/放弃更改/恢复/手动快照均产生正确 label 的保护快照，Restore 逐字节还原文件，Clear 清空目录，状态栏出现已记录快照提示。
