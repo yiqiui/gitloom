@@ -1171,6 +1171,37 @@ fn git_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<An
         blocks.push(text_note(trf("Automatic fetch failed: {error}", &[("error", error)]), p));
     }
 
+    blocks.push(card(
+        "Local History",
+        Some("Snapshots of working files taken before commits, discards, resets and clean, and on demand. They live in .git/gitloom and are never committed."),
+        vec![row(
+            "Snapshots kept per file",
+            "Older snapshots are pruned automatically when a file exceeds the limit",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .children([10u32, 25, 50, 100, 200].into_iter().map(|keep| {
+                    let active = s.local_history_retention == keep;
+                    Button::new(format!("lh-retention-{keep}"))
+                        .label(format!("{keep}"))
+                        .ghost()
+                        .h(px(24.))
+                        .px_2()
+                        .rounded_md()
+                        .text_xs()
+                        .when(active, |b| b.bg(p.selection).text_color(p.accent))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.action(&format!("local_history_retention:{keep}"));
+                            cx.notify();
+                        }))
+                }))
+                .into_any_element(),
+            p,
+        )],
+        p,
+    ));
+
     blocks
 }
 

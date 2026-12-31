@@ -11,12 +11,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Newest entries kept per file.
-const MAX_ENTRIES_PER_FILE: usize = 50;
+/// Newest entries kept per file when no explicit retention is configured.
+pub const DEFAULT_MAX_ENTRIES_PER_FILE: usize = 50;
 /// Total storage cap across the repository; oldest snapshots are pruned first.
 const MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 /// Files larger than this are never snapshotted (keeps recording cheap).
 const MAX_SNAPSHOT_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Clamps a user-configured retention into a sane range; 0 means the default.
+fn sanitize_keep(keep: usize) -> usize {
+    match keep {
+        0 => DEFAULT_MAX_ENTRIES_PER_FILE,
+        1..=1000 => keep,
+        _ => 1000,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalHistoryEntry {
@@ -122,7 +131,8 @@ fn parse_entries(dir: &Path, path: &str) -> Result<Vec<LocalHistoryEntry>> {
 }
 
 /// Removes the oldest entries (both files) past the per-file cap.
-fn prune_dir(dir: &Path) -> Result<()> {
+fn prune_dir(dir: &Path, keep: usize) -> Result<()> {
+    let keep = sanitize_keep(keep);
     let Ok(files) = fs::read_dir(dir) else {
         return Ok(());
     };
@@ -135,11 +145,11 @@ fn prune_dir(dir: &Path) -> Result<()> {
                 .flatten()
         })
         .collect();
-    if stems.len() <= MAX_ENTRIES_PER_FILE {
+    if stems.len() <= keep {
         return Ok(());
     }
     stems.sort();
-    let excess = stems.len() - MAX_ENTRIES_PER_FILE;
+    let excess = stems.len() - keep;
     for stem in &stems[..excess] {
         let _ = fs::remove_file(dir.join(format!("{stem}.blob")));
         let _ = fs::remove_file(dir.join(format!("{stem}.meta")));
@@ -192,12 +202,14 @@ fn enforce_total_cap(git_dir: &Path) -> Result<()> {
 }
 
 /// Records one snapshot for `path` unless the file is missing, too large, or
-/// unchanged since the newest snapshot. Returns the new entry, if any.
+/// unchanged since the newest snapshot. `keep` is the per-file retention (0 =
+/// default). Returns the new entry, if any.
 pub fn snapshot(
     git_dir: &Path,
     repo_root: &Path,
     path: &str,
     label: &str,
+    keep: usize,
 ) -> Result<Option<LocalHistoryEntry>> {
     let full = repo_path(repo_root, path);
     let Ok(meta) = fs::metadata(&full) else {
@@ -231,7 +243,7 @@ pub fn snapshot(
         id,
         size: bytes.len() as u64,
     };
-    prune_dir(&dir)?;
+    prune_dir(&dir, keep)?;
     enforce_total_cap(git_dir)?;
     Ok(Some(entry))
 }
@@ -242,10 +254,11 @@ pub fn snapshot_all(
     repo_root: &Path,
     paths: &[String],
     label: &str,
+    keep: usize,
 ) -> Result<usize> {
     let mut count = 0;
     for path in paths {
-        if snapshot(git_dir, repo_root, path, label)?.is_some() {
+        if snapshot(git_dir, repo_root, path, label, keep)?.is_some() {
             count += 1;
         }
     }
@@ -276,9 +289,15 @@ pub fn read(git_dir: &Path, path: &str, id: &str) -> Result<Vec<u8>> {
 
 /// Restores a snapshot's bytes over the working file. The current content
 /// (when present) is recorded first, so a restore is itself revertible.
-pub fn restore(git_dir: &Path, repo_root: &Path, path: &str, id: &str) -> Result<()> {
+pub fn restore(
+    git_dir: &Path,
+    repo_root: &Path,
+    path: &str,
+    id: &str,
+    keep: usize,
+) -> Result<()> {
     let bytes = read(git_dir, path, id)?;
-    let _ = snapshot(git_dir, repo_root, path, "Before restore");
+    let _ = snapshot(git_dir, repo_root, path, "Before restore", keep);
     let full = repo_path(repo_root, path);
     if let Some(parent) = full.parent() {
         fs::create_dir_all(parent)?;
@@ -361,17 +380,37 @@ mod tests {
         let file = tmp.join("f.txt");
         fs::write(&file, "x").unwrap();
         let mut recorded = 0;
-        for i in 0..(MAX_ENTRIES_PER_FILE + 5) {
+        for i in 0..(DEFAULT_MAX_ENTRIES_PER_FILE + 5) {
             fs::write(&file, format!("v{i}")).unwrap();
-            if snapshot(&tmp, &tmp, "f.txt", "test").unwrap().is_some() {
+            if snapshot(&tmp, &tmp, "f.txt", "test", 0).unwrap().is_some() {
                 recorded += 1;
             }
         }
-        assert_eq!(recorded, MAX_ENTRIES_PER_FILE + 5);
+        assert_eq!(recorded, DEFAULT_MAX_ENTRIES_PER_FILE + 5);
         let kept = list(&tmp, "f.txt").unwrap();
-        assert_eq!(kept.len(), MAX_ENTRIES_PER_FILE);
+        assert_eq!(kept.len(), DEFAULT_MAX_ENTRIES_PER_FILE);
         // The newest snapshot survived the prune.
         assert_eq!(read(&tmp, "f.txt", &kept[0].id).unwrap(), b"v54");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn custom_retention_is_respected_and_clamped() {
+        let tmp = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/test-tmp")
+            .join(format!("gitloom-lh-unit-{}-{}", std::process::id(), now_nanos()));
+        fs::create_dir_all(&tmp).unwrap();
+        let file = tmp.join("f.txt");
+        fs::write(&file, "x").unwrap();
+        for i in 0..4 {
+            fs::write(&file, format!("v{i}")).unwrap();
+            let _ = snapshot(&tmp, &tmp, "f.txt", "test", 2).unwrap();
+        }
+        assert_eq!(list(&tmp, "f.txt").unwrap().len(), 2);
+        // Out-of-range retention clamps to 1000, not to the default.
+        assert_eq!(sanitize_keep(0), DEFAULT_MAX_ENTRIES_PER_FILE);
+        assert_eq!(sanitize_keep(2), 2);
+        assert_eq!(sanitize_keep(999_999), 1000);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

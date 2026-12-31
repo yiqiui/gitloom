@@ -3166,14 +3166,16 @@ impl GitCliService {
 
     /// Records local-history snapshots for `paths` under `label`; only files
     /// whose content changed since the newest snapshot are stored.
+    /// `keep` is the per-file retention (snapshots kept per file; 0 = default).
     /// Returns how many snapshots were written.
     pub fn local_history_snapshot(
         &self,
         repo: &Repo,
         paths: &[String],
         label: &str,
+        keep: usize,
     ) -> Result<usize> {
-        local_history::snapshot_all(&repo.git_dir, &repo.root, paths, label)
+        local_history::snapshot_all(&repo.git_dir, &repo.root, paths, label, keep)
     }
 
     /// Lists a file's local-history snapshots, newest first.
@@ -3188,13 +3190,24 @@ impl GitCliService {
 
     /// Restores one snapshot over the working file (the current content is
     /// snapshotted first, so the restore itself can be reverted).
-    pub fn local_history_restore(&self, repo: &Repo, path: &str, id: &str) -> Result<()> {
-        local_history::restore(&repo.git_dir, &repo.root, path, id)
+    pub fn local_history_restore(
+        &self,
+        repo: &Repo,
+        path: &str,
+        id: &str,
+        keep: usize,
+    ) -> Result<()> {
+        local_history::restore(&repo.git_dir, &repo.root, path, id, keep)
     }
 
     /// Every path that has at least one snapshot (deleted files included).
     pub fn local_history_paths(&self, repo: &Repo) -> Result<Vec<String>> {
         local_history::known_paths(&repo.git_dir)
+    }
+
+    /// Deletes the whole local-history store for this repository.
+    pub fn local_history_clear(&self, repo: &Repo) -> Result<()> {
+        local_history::clear(&repo.git_dir)
     }
 
     /// Unified diff of one snapshot against the current working file

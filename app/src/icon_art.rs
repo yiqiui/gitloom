@@ -29,6 +29,7 @@ pub(crate) enum Glyph {
     Submodules,
     PullRequests,
     Lfs,
+    LocalHistory,
     Console,
     Settings,
     Refresh,
@@ -105,6 +106,11 @@ impl Glyph {
             Self::Lfs => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
   <ellipse cx="9.5" cy="5.6" rx="6.3" ry="2.6"/><path d="M3.2 5.6v5.2c0 1.4 2.82 2.6 6.3 2.6"/>
   <path d="M3.2 10.8v5.2c0 1.4 2.82 2.6 6.3 2.6"/><path d="M18 11.5v8"/><path d="m15.4 16.9 2.6 2.6 2.6-2.6"/>
+</svg>"##,
+            Self::LocalHistory => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M5 3.8h7l4.2 4.2v3.4"/><path d="M5 3.8A1.8 1.8 0 0 0 3.2 5.6v14.6a1.8 1.8 0 0 0 1.8 1.8h4.3"/>
+  <path d="M12 3.8v4.2h4.2"/>
+  <circle cx="15.8" cy="16.4" r="4.6"/><path d="M15.8 14.1v2.3l1.7 1.1"/>
 </svg>"##,
             Self::Console => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
   <rect x="2.8" y="3.8" width="18.4" height="16.4" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15.2h4.5"/>

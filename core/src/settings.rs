@@ -218,6 +218,8 @@ pub struct Settings {
     pub external_editor: Option<String>,
     /// Command line of the external terminal (e.g. `wt -d`); empty = OS default.
     pub external_terminal: Option<String>,
+    /// Local History: how many snapshots to keep per file (0 = built-in default).
+    pub local_history_retention: u32,
 }
 
 impl Default for Settings {
@@ -264,6 +266,7 @@ impl Default for Settings {
             commit_history: Vec::new(),
             external_editor: None,
             external_terminal: None,
+            local_history_retention: 50,
         }
     }
 }

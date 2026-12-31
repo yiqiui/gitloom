@@ -228,6 +228,7 @@ fn tab_title(tab: Tab) -> String {
         Tab::Submodules => tr("Submodules"),
         Tab::PullRequests => tr("Pull requests"),
         Tab::Lfs => tr("Git LFS"),
+        Tab::LocalHistory => tr("Local History"),
         Tab::Console => tr("Console"),
         Tab::Settings => tr("Settings"),
     }
@@ -586,7 +587,7 @@ fn render_header(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Any
 
 fn render_rail(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
     use crate::icon_art::Glyph;
-    let top: [(Tab, Glyph); 11] = [
+    let top: [(Tab, Glyph); 12] = [
         (Tab::Commit, Glyph::Commit),
         (Tab::Log, Glyph::History),
         (Tab::Branches, Glyph::Branches),
@@ -597,6 +598,7 @@ fn render_rail(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyEl
         (Tab::Submodules, Glyph::Submodules),
         (Tab::PullRequests, Glyph::PullRequests),
         (Tab::Lfs, Glyph::Lfs),
+        (Tab::LocalHistory, Glyph::LocalHistory),
         (Tab::Console, Glyph::Console),
     ];
     let mut items: Vec<AnyElement> = Vec::new();
@@ -1528,6 +1530,12 @@ fn render_workspace(
             tools.push(action_btn("tab-lfs-track", "Track Pattern", "lfs_track", cx).into_any_element());
             tools.push(action_btn("tab-lfs-install", "Install", "lfs_install", cx).into_any_element());
         }
+        Tab::LocalHistory => {
+            tools.push(action_btn("tab-lh-refresh", "Refresh", "lh_refresh", cx).into_any_element());
+            tools.push(action_btn("tab-lh-record", tr("Snapshot"), "local_history_record", cx).into_any_element());
+            tools.push(action_btn("tab-lh-restore", tr("Restore"), "local_history_restore", cx).into_any_element());
+            tools.push(action_btn("tab-lh-clear", tr("Clear"), "lh_clear", cx).into_any_element());
+        }
         _ => {}
     }
     let subtitle = match tab {
@@ -1536,6 +1544,7 @@ fn render_workspace(
         Tab::Blame => trf("{} lines", &[("{}", &app.state.blame.len().to_string())]),
         Tab::Branches => trf("{} branches", &[("{}", &app.state.branches.len().to_string())]),
         Tab::Lfs => trf("{} LFS files", &[("{}", &app.state.lfs.as_ref().map(|s| s.files.len()).unwrap_or(0).to_string())]),
+        Tab::LocalHistory => trf("{} files", &[("{}", &app.state.local_history_paths.len().to_string())]),
         Tab::Stashes | Tab::Tags | Tab::Remotes | Tab::Worktree | Tab::Submodules => String::new(),
         _ => String::new(),
     };
@@ -1566,6 +1575,7 @@ fn render_workspace(
         Tab::Submodules => render_list_page(app, cx, "submodules", p),
         Tab::PullRequests => render_prs_page(app, cx, p),
         Tab::Lfs => render_lfs_page(app, cx, p),
+        Tab::LocalHistory => render_local_history_page(app, cx, p),
         Tab::Console => render_console_page(app, cx, p),
         Tab::Settings => crate::settings_ui::render_settings(app, cx, p),
     };
@@ -4086,6 +4096,236 @@ fn render_local_history_dialog(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &P
                                 .text_color(p.faint)
                                 .into_any_element()
                         }),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Local History panel: every file with snapshots on the left, the focused
+/// file's snapshots and diff preview on the right. Shares the dialog state.
+fn render_local_history_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
+    fn human_bytes(n: u64) -> String {
+        if n < 1024 { format!("{n} B") }
+        else if n < 1024 * 1024 { format!("{:.1} KB", n as f64 / 1024.) }
+        else { format!("{:.1} MB", n as f64 / (1024. * 1024.)) }
+    }
+    let s = &app.state;
+    let entry_time = |id: &str| id.parse::<i64>().map(|n| n / 1_000_000_000).unwrap_or(0);
+    // --- Left: files that have snapshots ----------------------------------
+    let mut files: Vec<AnyElement> = Vec::new();
+    if s.local_history_paths_loading {
+        files.push(
+            div()
+                .p_3()
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(tr("Loading..."))
+                .into_any_element(),
+        );
+    } else if s.local_history_paths.is_empty() {
+        files.push(
+            div()
+                .p_3()
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(tr("No local history yet"))
+                .into_any_element(),
+        );
+    } else {
+        for path in s.local_history_paths.iter() {
+            let selected = *path == s.local_history_path;
+            let path = path.clone();
+            files.push(
+                div()
+                    .id(format!("lh-file-{}", path.replace(['/', '\\', ':'], "-")))
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .py(px(3.))
+                    .rounded_md()
+                    .when(selected, |d| {
+                        d.bg(p.bg).border_l_2().border_color(p.accent)
+                    })
+                    .when(!selected, |d| d.text_color(p.muted))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(12.))
+                            .child(path.clone()),
+                    )
+                    .on_mouse_down(
+                        gpui_kit::gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.state.action(&format!("lh_pick:{path}"));
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+            );
+        }
+    }
+    // --- Right top: snapshots of the focused file --------------------------
+    let mut entries: Vec<AnyElement> = Vec::new();
+    if s.local_history_entries.is_empty() {
+        entries.push(
+            div()
+                .p_3()
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(if s.local_history_path.is_empty() {
+                    tr("Select a file to see its snapshots")
+                } else {
+                    tr("No local history for this file yet")
+                })
+                .into_any_element(),
+        );
+    } else {
+        for (i, e) in s.local_history_entries.iter().enumerate() {
+            let selected = i == s.local_history_selected;
+            entries.push(
+                div()
+                    .id(format!("lh-entry-{i}"))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py(px(3.))
+                    .rounded_md()
+                    .when(selected, |d| d.bg(p.bg).border_l_2().border_color(p.accent))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .when(!selected, |d| d.text_color(p.muted))
+                            .child(format_log_date(entry_time(&e.id))),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(if selected { p.fg } else { p.faint })
+                            .child(e.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.))
+                            .text_color(p.faint)
+                            .child(human_bytes(e.size)),
+                    )
+                    .on_mouse_down(
+                        gpui_kit::gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.state.action(&format!("local_history_pick:{i}"));
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+            );
+        }
+    }
+    // --- Right bottom: diff preview against the working file ---------------
+    let preview: AnyElement = if s.local_history_preview_loading {
+        div()
+            .p_3()
+            .text_size(px(12.))
+            .text_color(p.muted)
+            .child(tr("Loading..."))
+            .into_any_element()
+    } else if s.local_history_entries.is_empty() {
+        div().p_3().text_size(px(12.)).text_color(p.faint).child(tr("Preview")).into_any_element()
+    } else if s.local_history_preview.is_empty() {
+        div()
+            .p_3()
+            .text_size(px(12.))
+            .text_color(p.muted)
+            .child(tr("Identical to the current file"))
+            .into_any_element()
+    } else {
+        let mono = Theme::global(cx).mono_font_family.clone();
+        let lines: Vec<AnyElement> = s
+            .local_history_preview
+            .lines()
+            .take(4000)
+            .map(|line| {
+                let (text, color) = if line.starts_with('+') {
+                    (line, p.add_fg)
+                } else if line.starts_with('-') {
+                    (line, p.del_fg)
+                } else {
+                    (line, p.muted)
+                };
+                div()
+                    .text_size(px(11.))
+                    .font_family(mono.clone())
+                    .text_color(color)
+                    .whitespace_nowrap()
+                    .child(text.to_string())
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .id("lh-preview")
+            .flex()
+            .flex_col()
+            .p_2()
+            .children(lines)
+            .into_any_element()
+    };
+    div()
+        .id("lh-page")
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
+        .child(
+            div()
+                .id("lh-file-list")
+                .w(px(260.))
+                .flex_shrink_0()
+                .h_full()
+                .overflow_y_scroll()
+                .border_r_1()
+                .border_color(p.border_soft)
+                .flex()
+                .flex_col()
+                .p_1()
+                .gap(px(2.))
+                .children(files),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(
+                    div()
+                        .id("lh-entry-list")
+                        .h(px(150.))
+                        .flex_shrink_0()
+                        .overflow_y_scroll()
+                        .border_b_1()
+                        .border_color(p.border_soft)
+                        .flex()
+                        .flex_col()
+                        .p_1()
+                        .gap(px(2.))
+                        .children(entries),
+                )
+                .child(
+                    div()
+                        .id("lh-diff")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(preview),
                 ),
         )
         .into_any_element()
