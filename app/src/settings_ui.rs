@@ -1394,44 +1394,48 @@ fn lang_label(lang: Lang) -> &'static str {
 
 fn language_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<AnyElement> {
     let current = app.state.settings.lang;
-    // Explicit 4-column rows: equal-width buttons stretch across the card so
-    // no ragged blank column is left on the right.
+    // Explicit 4-column rows. Cells are plain clickable divs, not Buttons: a
+    // Button with `.flex_1()` keeps its fit-content width inside the stateful
+    // style layers, so columns came out unequal. Flex-grow on a plain div is
+    // reliable and keeps every column exactly one quarter of the card.
     let mut grid: Vec<AnyElement> = Vec::new();
     for chunk in LANGS.chunks(4) {
         let mut row: Vec<AnyElement> = Vec::new();
         for lang in chunk.iter().copied() {
             let active = lang == current;
             row.push(
-                Button::new(format!("lang-{}", lang_label(lang)))
-                    .label("")
-                    .ghost()
+                div()
+                    .id(SharedString::from(format!("lang-{}", lang_label(lang))))
                     .flex_1()
                     .h(px(40.))
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .px_3()
                     .rounded_md()
                     .border_1()
                     .border_color(if active { p.accent } else { p.border_soft })
-                    .when(active, |b| b.bg(p.accent_soft))
+                    .when(active, |d| d.bg(p.accent_soft))
+                    .when(!active, |d| d.hover(|s| s.bg(p.raised)))
+                    .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, _| {
                         this.state.settings.lang = lang;
                         gitloom_core::i18n::set_lang(lang);
                         this.state.pending_save = true;
                     }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .w_full()
-                            .child(if active {
-                                icon(IconName::Check, 14.).text_color(p.accent).into_any_element()
-                            } else {
-                                div().w(px(14.)).into_any_element()
-                            })
-                            .child(div().text_size(px(12.)).text_color(p.fg).child(tr(lang_label(lang)))),
-                    )
+                    .child(if active {
+                        icon(IconName::Check, 14.).text_color(p.accent).into_any_element()
+                    } else {
+                        div().w(px(14.)).into_any_element()
+                    })
+                    .child(div().text_size(px(12.)).text_color(p.fg).child(tr(lang_label(lang))))
                     .into_any_element(),
             );
+        }
+        // Pad the last row with invisible flex spacers so its cells stay the
+        // same width as the full rows above (3 langs must not stretch wider).
+        while row.len() < 4 {
+            row.push(div().flex_1().into_any_element());
         }
         grid.push(div().flex().gap_2().w_full().children(row).into_any_element());
     }
