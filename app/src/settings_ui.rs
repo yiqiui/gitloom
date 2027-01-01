@@ -735,6 +735,26 @@ fn available_font_families() -> &'static [String] {
     })
 }
 
+/// Shared popup container for inline dropdown pickers (fonts, sizes).
+/// A bordered, scrollable panel that visually replaces the bare "wall of chips".
+fn picker_popup(id: &str, p: &Palette, children: Vec<AnyElement>) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("picker-popup-{id}")))
+        .w_full()
+        .max_w(px(560.))
+        .mt_1()
+        .mb_1()
+        .rounded_lg()
+        .border_1()
+        .border_color(p.border_soft)
+        .bg(p.panel)
+        .max_h(px(264.))
+        .overflow_y_scroll()
+        .p_2()
+        .children(children)
+        .into_any_element()
+}
+
 fn font_family_panel(cx: &Context<GitLoomApp>, p: &Palette, current: &str) -> AnyElement {
     let mut choices: Vec<AnyElement> = Vec::new();
     let selected = current.trim().is_empty();
@@ -767,24 +787,19 @@ fn font_family_panel(cx: &Context<GitLoomApp>, p: &Palette, current: &str) -> An
                 .border_color(if active { p.accent } else { p.border_soft })
                 .when(active, |b| b.bg(p.accent_soft))
                 .text_size(px(12.))
+                // Preview the font itself on its own chip.
+                .font_family(family.clone())
                 .text_color(if active { p.accent } else { p.fg })
                 .on_click(cx.listener(move |this, _, _, cx| this.menu_action(&action, cx)))
                 .into_any_element(),
         );
     }
-    div()
-        .id("font-family-list")
+    picker_popup("family", p, vec![div()
         .flex()
         .flex_wrap()
         .gap_1()
-        .px_2()
-        .py_2()
-        .max_h(px(280.))
-        .overflow_y_scroll()
-        .border_t_1()
-        .border_color(p.border_soft)
         .children(choices)
-        .into_any_element()
+        .into_any_element()])
 }
 
 fn font_size_panel(cx: &Context<GitLoomApp>, p: &Palette, current: f32) -> AnyElement {
@@ -809,16 +824,12 @@ fn font_size_panel(cx: &Context<GitLoomApp>, p: &Palette, current: f32) -> AnyEl
                 .into_any_element(),
         );
     }
-    div()
+    picker_popup("size", p, vec![div()
         .flex()
         .flex_wrap()
         .gap_1()
-        .px_2()
-        .py_2()
-        .border_t_1()
-        .border_color(p.border_soft)
         .children(choices)
-        .into_any_element()
+        .into_any_element()])
 }
 
 fn appearance_editor_card(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
@@ -1383,47 +1394,53 @@ fn lang_label(lang: Lang) -> &'static str {
 
 fn language_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> Vec<AnyElement> {
     let current = app.state.settings.lang;
-    let mut choices: Vec<AnyElement> = Vec::new();
-    for lang in LANGS.iter().copied() {
-        let active = lang == current;
-        choices.push(
-            Button::new(format!("lang-{}", lang_label(lang)))
-                .label("")
-                .ghost()
-                .w(px(246.))
-                .h(px(40.))
-                .px_3()
-                .rounded_md()
-                .border_1()
-                .border_color(if active { p.accent } else { p.border_soft })
-                .when(active, |b| b.bg(p.accent_soft))
-                .on_click(cx.listener(move |this, _, _, _| {
-                    this.state.settings.lang = lang;
-                    gitloom_core::i18n::set_lang(lang);
-                    this.state.pending_save = true;
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .w_full()
-                        .child(if active {
-                            icon(IconName::Check, 14.).text_color(p.accent).into_any_element()
-                        } else {
-                            div().w(px(14.)).into_any_element()
-                        })
-                        .child(div().text_size(px(12.)).text_color(p.fg).child(tr(lang_label(lang)))),
-                )
-                .into_any_element(),
-        );
+    // Explicit 4-column rows: equal-width buttons stretch across the card so
+    // no ragged blank column is left on the right.
+    let mut grid: Vec<AnyElement> = Vec::new();
+    for chunk in LANGS.chunks(4) {
+        let mut row: Vec<AnyElement> = Vec::new();
+        for lang in chunk.iter().copied() {
+            let active = lang == current;
+            row.push(
+                Button::new(format!("lang-{}", lang_label(lang)))
+                    .label("")
+                    .ghost()
+                    .flex_1()
+                    .h(px(40.))
+                    .px_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(if active { p.accent } else { p.border_soft })
+                    .when(active, |b| b.bg(p.accent_soft))
+                    .on_click(cx.listener(move |this, _, _, _| {
+                        this.state.settings.lang = lang;
+                        gitloom_core::i18n::set_lang(lang);
+                        this.state.pending_save = true;
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .w_full()
+                            .child(if active {
+                                icon(IconName::Check, 14.).text_color(p.accent).into_any_element()
+                            } else {
+                                div().w(px(14.)).into_any_element()
+                            })
+                            .child(div().text_size(px(12.)).text_color(p.fg).child(tr(lang_label(lang)))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        grid.push(div().flex().gap_2().w_full().children(row).into_any_element());
     }
     vec![
         page_intro("Languages", "Choose the language for the GitLoom interface.", p),
         card(
             "Interface language",
             Some("Interface labels are translated by the project; some messages come from git itself and follow its own locale."),
-            vec![div().flex().flex_wrap().gap_2().px_2().pb_2().children(choices).into_any_element()],
+            vec![div().flex().flex_col().gap_2().px_2().pb_2().children(grid).into_any_element()],
             p,
         ),
     ]

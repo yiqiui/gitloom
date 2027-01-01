@@ -753,9 +753,19 @@ impl GitCliService {
     /// Runs an arbitrary user-configured script/command in the repository directory.
     pub fn run_script(&self, repo: &Repo, command: &str) -> Result<CommandOutput> {
         #[cfg(windows)]
-        let out = Command::new("cmd").arg("/C").arg(command)
-            .current_dir(&repo.root)
-            .env("GIT_TERMINAL_PROMPT", "0")
+        let mut script = Command::new("cmd");
+        #[cfg(windows)]
+        {
+            script.arg("/C").arg(command)
+                .current_dir(&repo.root)
+                .env("GIT_TERMINAL_PROMPT", "0");
+            use std::os::windows::process::CommandExt;
+            // The app is a GUI process: without CREATE_NO_WINDOW every hook
+            // and script run pops a console window for its lifetime.
+            script.creation_flags(0x0800_0000);
+        }
+        #[cfg(windows)]
+        let out = script
             .output()
             .map_err(|e| Error::Invalid(format!("Cannot run script: {e}")))?;
         #[cfg(not(windows))]
@@ -1909,14 +1919,20 @@ impl GitCliService {
     }
 
     fn cli_run(&self, repo: &Repo, tool: &str, args: &[&str]) -> Result<std::process::Output> {
-        Command::new(tool)
-            .args(args)
+        let mut cmd = Command::new(tool);
+        cmd.args(args)
             .current_dir(&repo.root)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
+            .env("GIT_TERMINAL_PROMPT", "0");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // gh/glab are console programs: without CREATE_NO_WINDOW the PR
+            // page pops a console window on every load.
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.output()
             .map_err(|e| Error::Invalid(format!("Cannot start {tool}: {e}")))
     }
-
     /// Lists pull requests via the GitHub CLI (`gh pr list`).
     pub fn pr_list(&self, repo: &Repo) -> Result<String> {
         let out = if self.uses_glab(repo) {
@@ -1979,14 +1995,20 @@ impl GitCliService {
             "{{\"body\":\"{}\",\"commit_id\":\"{}\",\"path\":\"{}\",\"line\":{},\"side\":\"RIGHT\",\"event\":\"COMMENT\"}}",
             esc(body), esc(&head), esc(path), line
         );
-        let out = Command::new("gh")
-            .args(["api", "--method", "POST", "-H", "Accept: application/vnd.github+json",
-                   &format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments"), "--input", "-"])
+        let mut out = Command::new("gh");
+        out.args(["api", "--method", "POST", "-H", "Accept: application/vnd.github+json",
+                  &format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments"), "--input", "-"])
             .current_dir(&repo.root)
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            out.creation_flags(0x0800_0000);
+        }
+        let out = out
             .spawn()
             .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
         let mut child = out;
@@ -2005,10 +2027,16 @@ impl GitCliService {
         let out = self.out(&repo.root, &args!["config", "--get", "remote.origin.url"])?;
         let _ = out;
         // Ask gh for the head SHA of the PR.
-        let o = Command::new("gh")
-            .args(["pr", "view", number, "--json", "headRefOid", "--jq", ".headRefOid"])
+        let mut cmd = Command::new("gh");
+        cmd.args(["pr", "view", number, "--json", "headRefOid", "--jq", ".headRefOid"])
             .current_dir(&repo.root)
-            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_TERMINAL_PROMPT", "0");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let o = cmd
             .output()
             .map_err(|e| Error::Invalid(format!("Cannot start gh: {e}")))?;
         Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())

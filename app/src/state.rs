@@ -3690,6 +3690,12 @@ impl GitLoomState {
             self.run_op(move |s, r| s.lfs_untrack(r, &p));
             return;
         }
+        // One-click tracking from the quick-add chips on the LFS page.
+        if let Some(pattern) = key.strip_prefix("lfs_track_now:") {
+            let p = pattern.to_string();
+            self.run_op(move |s, r| s.lfs_track(r, &p));
+            return;
+        }
         // --- IDEA parity: remotes / worktrees / submodules / bisect -----------
         if let Some(name) = key.strip_prefix("remote_edit:") {
             let url = self

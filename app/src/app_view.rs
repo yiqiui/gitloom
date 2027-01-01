@@ -1254,6 +1254,12 @@ fn render_simple_prompt(
     overlay: Div,
     title: String,
 ) -> AnyElement {
+    let what = app
+        .state
+        .prompt
+        .as_ref()
+        .map(|(_, _, what)| what.clone())
+        .unwrap_or_default();
     let find_action = app
         .state
         .prompt
@@ -1305,18 +1311,86 @@ fn render_simple_prompt(
         .flex()
         .flex_col()
         .gap_3()
-        .child(dialog_header(title, cx))
+        .child(dialog_header(title, cx));
+    // Path-like fields get a native picker; every field gets a one-line hint
+    // so the expected format is visible without leaving the dialog.
+    let browse: Option<bool> = prompt_browse(&what);
+    let input_row = div()
+        .flex()
+        .items_center()
+        .gap_2()
         .child(
             gpui_kit::component::input::Input::new(&app.prompt_input)
                 .bordered(true)
+                .flex_1()
                 .into_any_element(),
-        );
+        )
+        .when_some(browse, |row, pick_folder_dialog| {
+            row.child(
+                Button::new("prompt-browse")
+                    .label(tr("Browse…"))
+                    .ghost()
+                    .h(px(28.))
+                    .px_3()
+                    .text_xs()
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        let on_pick = |app: &mut GitLoomApp,
+                                       path: std::path::PathBuf,
+                                       window: &mut Window,
+                                       cx: &mut Context<GitLoomApp>| {
+                            let value = path.display().to_string();
+                            app.state.input = value.clone();
+                            app.prompt_input.update(cx, |input, cx| {
+                                input.set_value(value, window, cx)
+                            });
+                            cx.notify();
+                        };
+                        if pick_folder_dialog {
+                            pick_folder(cx, window, on_pick);
+                        } else {
+                            pick_file(cx, window, on_pick);
+                        }
+                    })),
+            )
+        });
+    card = card.child(input_row);
+    if let Some(hint) = prompt_hint(&what) {
+        card = card.child(div().text_xs().text_color(p.muted).child(tr(&hint)));
+    }
     if find_action {
         card = card.child(div().flex().flex_col().gap(px(2.)).children(candidates));
     }
     overlay
         .child(card.child(dialog_footer(cx, tr("OK"))))
         .into_any_element()
+}
+
+/// One-line format hint shown under a prompt input, keyed by prompt action.
+fn prompt_hint(what: &str) -> Option<String> {
+    Some(match what {
+        "git_path" => tr("Empty = git from PATH"),
+        "proxy" => tr("Example: http://127.0.0.1:7890 (empty = no proxy)"),
+        "ssh_key" => tr("Path to a private key, e.g. C:\\Users\\me\\.ssh\\id_ed25519"),
+        "external_editor" => tr("Command line, e.g. code -g"),
+        "external_terminal" => tr("Command line, e.g. wt -d"),
+        "clone_dir" => tr("Folder for new clones"),
+        "commit_template" => tr("Template file path"),
+        "pre_hook" | "hook_pre" | "post_hook" | "hook_post" => {
+            tr("Shell command; empty disables the hook")
+        }
+        "keymap_edit" => tr("Press a key combination, or type a binding like Ctrl+K"),
+        "lfs_track" => tr("Pattern like *.psd or assets/**/*.bin"),
+        _ => return None,
+    })
+}
+
+/// `Some(true)` = pick a folder, `Some(false)` = pick a file, `None` = text only.
+fn prompt_browse(what: &str) -> Option<bool> {
+    match what {
+        "clone_dir" => Some(true),
+        "git_path" | "ssh_key" | "commit_template" => Some(false),
+        _ => None,
+    }
 }
 
 /// Open the native folder picker off the UI thread.
@@ -1332,6 +1406,22 @@ fn pick_folder(
     on_pick: impl FnOnce(&mut GitLoomApp, std::path::PathBuf, &mut Window, &mut Context<GitLoomApp>) + 'static,
 ) {
     let task = cx.background_spawn(async move { rfd::FileDialog::new().pick_folder() });
+    cx.spawn_in(window, async move |this, cx| {
+        if let Some(path) = task.await {
+            let _ = this.update_in(cx, |app, window, cx| on_pick(app, path, window, cx));
+        }
+    })
+    .detach();
+}
+
+/// Same pattern as [`pick_folder`] but for choosing a single existing file
+/// (git executable, SSH key, commit template, …).
+fn pick_file(
+    cx: &mut Context<GitLoomApp>,
+    window: &Window,
+    on_pick: impl FnOnce(&mut GitLoomApp, std::path::PathBuf, &mut Window, &mut Context<GitLoomApp>) + 'static,
+) {
+    let task = cx.background_spawn(async move { rfd::FileDialog::new().pick_file() });
     cx.spawn_in(window, async move |this, cx| {
         if let Some(path) = task.await {
             let _ = this.update_in(cx, |app, window, cx| on_pick(app, path, window, cx));
@@ -6246,18 +6336,88 @@ fn render_lfs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                         .child(version.to_string())
                         .into_any_element(),
                 );
-                body.push(section(&tr("LFS PATTERNS")));
+                // Section header with the tracking action right next to it, so
+                // "Track Pattern" is discoverable without hunting the toolbar.
+                body.push(
+                    div()
+                        .px_3()
+                        .pt_4()
+                        .pb_1()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.muted)
+                                .child(tr("LFS PATTERNS")),
+                        )
+                        .child(
+                            Button::new("lfs-track-inline")
+                                .label(tr("Track Pattern"))
+                                .primary()
+                                .h(px(26.))
+                                .px_3()
+                                .text_xs()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.menu_action("lfs_track", cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                );
                 if st.patterns.is_empty() {
                     body.push(
                         div()
-                            .px_3()
-                            .py_1()
-                            .text_size(px(12.))
-                            .text_color(p.muted)
-                            .child(tr("No LFS patterns configured. Use Track Pattern in the toolbar to add one (for example *.zip)."))
+                            .mx_3()
+                            .my_1()
+                            .p_4()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(p.border_soft)
+                            .bg(p.panel)
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.fg)
+                                    .child(tr("No patterns yet. Click Track Pattern, or pick a common type below.")),
+                            )
                             .into_any_element(),
                     );
-                } else {
+                }
+                // Quick-add chips: one click tracks a common large-file type.
+                let quick: &[&str] = &["*.zip", "*.7z", "*.psd", "*.mp4", "*.bin", "*.pdf", "*.so", "*.dll"];
+                let chip_row = div()
+                    .px_3()
+                    .pb_2()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .items_center()
+                    .child(div().text_size(px(11.)).text_color(p.muted).child(tr("Quick add:")))
+                    .children(quick.iter().filter(|q| !st.patterns.iter().any(|pat| pat == **q)).map(|q| {
+                        Button::new(format!("lfs-quick-{q}"))
+                            .label(*q)
+                            .ghost()
+                            .h(px(24.))
+                            .px_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(p.border_soft)
+                            .text_size(px(11.))
+                            .text_color(p.fg)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let key = format!("lfs_track_now:{q}");
+                                this.menu_action(&key, cx);
+                                cx.notify();
+                            }))
+                    }));
+                body.push(chip_row.into_any_element());
+                if !st.patterns.is_empty() {
                     for pattern in &st.patterns {
                         body.push(row_shell(
                             pattern.clone(),
@@ -6299,7 +6459,7 @@ fn render_lfs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                         .p_4()
                         .flex()
                         .flex_col()
-                        .gap_2()
+                        .gap_3()
                         .child(
                             div()
                                 .text_size(px(13.))
@@ -6311,6 +6471,18 @@ fn render_lfs_page(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> A
                                 .text_size(px(12.))
                                 .text_color(p.muted)
                                 .child(tr("Install the git-lfs extension to track large files with Git, then use Install to enable it for this repository.")),
+                        )
+                        .child(
+                            Button::new("lfs-install-inline")
+                                .label(tr("Install"))
+                                .primary()
+                                .h(px(28.))
+                                .w(px(120.))
+                                .text_xs()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.menu_action("lfs_install", cx);
+                                    cx.notify();
+                                })),
                         )
                         .into_any_element(),
                 );
