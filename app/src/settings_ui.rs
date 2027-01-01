@@ -7,7 +7,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::gpui::{div, img, px, AnyElement, Context, FontWeight, SharedString};
+use gpui_kit::gpui::{div, img, px, relative, AnyElement, Context, FontWeight, SharedString};
 use gpui_kit::prelude::*;
 use std::sync::OnceLock;
 
@@ -1396,8 +1396,12 @@ fn language_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> V
     let current = app.state.settings.lang;
     // Explicit 4-column rows. Cells are plain clickable divs, not Buttons: a
     // Button with `.flex_1()` keeps its fit-content width inside the stateful
-    // style layers, so columns came out unequal. Flex-grow on a plain div is
-    // reliable and keeps every column exactly one quarter of the card.
+    // style layers, so columns came out unequal. Cells use an explicit
+    // quarter-width flex basis: with `flex_1()` (basis 0) taffy gave an empty
+    // filler cell a smaller share than the content cells, squeezing the last
+    // row out of alignment, while a fixed 25% basis is resolved identically
+    // for every row regardless of content or filler.
+    let basis = relative(0.25);
     let mut grid: Vec<AnyElement> = Vec::new();
     for chunk in LANGS.chunks(4) {
         let mut row: Vec<AnyElement> = Vec::new();
@@ -1406,7 +1410,9 @@ fn language_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> V
             row.push(
                 div()
                     .id(SharedString::from(format!("lang-{}", lang_label(lang))))
-                    .flex_1()
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    .flex_basis(basis)
                     .h(px(40.))
                     .flex()
                     .items_center()
@@ -1432,10 +1438,18 @@ fn language_blocks(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> V
                     .into_any_element(),
             );
         }
-        // Pad the last row with invisible flex spacers so its cells stay the
-        // same width as the full rows above (3 langs must not stretch wider).
+        // Pad the last row with an invisible spacer sharing the same flex
+        // basis as the real cells (3 langs must not stretch wider, and the
+        // spacer must resolve to the same width as the cells above).
         while row.len() < 4 {
-            row.push(div().flex_1().into_any_element());
+            row.push(
+                div()
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    .flex_basis(basis)
+                    .h(px(40.))
+                    .into_any_element(),
+            );
         }
         grid.push(div().flex().gap_2().w_full().children(row).into_any_element());
     }

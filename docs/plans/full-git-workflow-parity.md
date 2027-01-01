@@ -261,3 +261,10 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **实机验证**：UIA 点击 Git→打开终端，弹出 Windows Terminal 窗口，提示符 `PS D:\workspace\kaifa\jilu\gitloom>`，无报错无乱码。
 - **验证**：`cargo +nightly test --workspace` 121 全绿（新增 `wt_command_line_shape_when_available`）、clippy 零告警。
 - 附注：语言页「卡片宽度不一」的反馈截图来自旧实例；等宽修复（§25 commit `75eaeb2`）后的构建已实机确认三行全等宽。
+
+## 27. 进展（2027-01-01）：语言网格列内文本对齐修复（用户反馈「对不齐了」）
+
+- **问题**（用户日文 UI 截图标注）：各列各行标签起点不一致（实测第 1/2 行 col2=700-701、col3=1005-1006 对齐，第 3 行 col2=708、col3=1021，右移 8/16px）。
+- **排查**（像素级测量 + 对照实验）：PrintWindow 抓帧 + 逐列文本首像素扫描。对照实验：删掉末行补位格后第 3 行变成干净三等分（col2=803、col3=1210）→ 元凶是末行的空 `div().flex_1()` 补位格；改成与真实卡片同构的透明补位格偏移不变 → taffy 对"无内容 flex 项（basis 0）"分配的份额系统性偏小（约 272px vs 内容格 305px），把真实格挤宽错位。
+- **修复**（`app/src/settings_ui.rs::language_blocks`）：放弃 `flex_1()`（basis 0），单元格与补位格统一改用显式 `flex_grow(1) + flex_shrink(1) + flex_basis(relative(0.25))`——四项 basis 各 25%，经 shrink 均摊 gap 后每列严格等宽，与行内容/补位无关。
+- **实机验证**：三行列起点 394/701/1005/1310 · 396/700/1006/1312 · 395/701/1007——列内完全对齐；简体中文选中态正常。
