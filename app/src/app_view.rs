@@ -349,7 +349,13 @@ pub(crate) fn render_shell(
         .when(app.state.context_menu.is_some(), |d| d.child(crate::review_ui::render_history_menu(app, cx, &p, window.viewport_size())))
         .when(app.state.change_menu.is_some(), |d| d.child(crate::review_ui::render_change_menu(app, cx, &p)))
         .when(app.state.branch_menu.is_some(), |d| d.child(crate::review_ui::render_branch_menu(app, cx, &p)))
-        .when(app.state.menu.is_some(), |d| d.child(render_menu(app, cx, &p, viewport_width, viewport_height)));
+        .when(app.state.menu.is_some(), |d| d.child(render_menu(app, cx, &p, viewport_width, viewport_height)))
+        .when(app.font_family_picker_open, |d| {
+            d.child(crate::settings_ui::render_font_family_dropdown(app, cx, &p, window.viewport_size()))
+        })
+        .when(app.font_size_picker_open, |d| {
+            d.child(crate::settings_ui::render_font_size_dropdown(app, cx, &p, window.viewport_size()))
+        });
     root.capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.handle_keyboard(event, window, cx))).into_any_element()
 }
 
@@ -358,6 +364,13 @@ impl GitLoomApp {
     fn handle_keyboard(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let lower_key = event.keystroke.key.to_ascii_lowercase();
         if lower_key == "escape" {
+            if self.font_family_picker_open || self.font_size_picker_open {
+                self.font_family_picker_open = false;
+                self.font_size_picker_open = false;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             let _ = review_ui_key(self, event, _window, cx);
             cx.stop_propagation();
             cx.notify();
@@ -439,7 +452,9 @@ impl GitLoomApp {
 }
 
 fn review_ui_key(app: &mut GitLoomApp, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<GitLoomApp>) -> bool {
-    if app.state.menu.is_some() { app.menu_action("menu_close", cx); return true; }
+    // "menu_close" had no arm in menu_action, so ESC never dismissed the
+    // menu bar dropdown; close it directly instead.
+    if app.state.menu.is_some() { app.state.menu = None; cx.notify(); return true; }
     let key = event.keystroke.key.to_ascii_lowercase();
     if key == "escape" {
         if !app.state.rebase_plan.is_empty() {

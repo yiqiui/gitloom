@@ -268,3 +268,9 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **排查**（像素级测量 + 对照实验）：PrintWindow 抓帧 + 逐列文本首像素扫描。对照实验：删掉末行补位格后第 3 行变成干净三等分（col2=803、col3=1210）→ 元凶是末行的空 `div().flex_1()` 补位格；改成与真实卡片同构的透明补位格偏移不变 → taffy 对"无内容 flex 项（basis 0）"分配的份额系统性偏小（约 272px vs 内容格 305px），把真实格挤宽错位。
 - **修复**（`app/src/settings_ui.rs::language_blocks`）：放弃 `flex_1()`（basis 0），单元格与补位格统一改用显式 `flex_grow(1) + flex_shrink(1) + flex_basis(relative(0.25))`——四项 basis 各 25%，经 shrink 均摊 gap 后每列严格等宽，与行内容/补位无关。
 - **实机验证**：三行列起点 394/701/1005/1310 · 396/700/1006/1312 · 395/701/1007——列内完全对齐；简体中文选中态正常。
+
+## 28. 进展（2027-01-01）：ESC 关闭全套浮层收口（字体/字号下拉 + 顶部菜单）
+
+- **目标**：用户期望所有弹出层都能用 Esc 关闭。字体/字号下拉已在 `handle_keyboard` ESC 分支覆盖（`app/src/app_view.rs:367-373`），本轮实机验证通过：字号下拉（dd-30→dd-31）、字体下拉均 ESC 关闭；确认对话框 ESC 关闭（既有行为）复测通过。字体/字号下拉另有点外关闭与选中后自动关闭。
+- **顶部菜单 ESC 失效根因与修复**（`app/src/app_view.rs:455`）：ESC 分支调 `menu_action("menu_close")`，但 `menu_action` 与 core `state.action` 均无 `"menu_close"` 分支 → 空操作，菜单永远关不上（点外可关）。修复为直接 `app.state.menu = None; cx.notify()`。
+- **验证**：实机点击「查看」菜单 → Esc → 菜单关闭（前后帧哈希对比确认）；`cargo +nightly clippy -p gitloom` 零告警、`cargo +nightly test -p gitloom` 21 全绿。

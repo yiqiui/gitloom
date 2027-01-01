@@ -6,8 +6,11 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::gpui::{div, img, px, relative, AnyElement, Context, FontWeight, SharedString};
+use gpui_kit::gpui::{
+    div, img, px, relative, AnyElement, ClickEvent, Context, FontWeight, MouseButton, Pixels, SharedString, Size,
+};
 use gpui_kit::prelude::*;
 use std::sync::OnceLock;
 
@@ -735,101 +738,216 @@ fn available_font_families() -> &'static [String] {
     })
 }
 
-/// Shared popup container for inline dropdown pickers (fonts, sizes).
-/// A bordered, scrollable panel that visually replaces the bare "wall of chips".
-fn picker_popup(id: &str, p: &Palette, children: Vec<AnyElement>) -> AnyElement {
-    div()
-        .id(SharedString::from(format!("picker-popup-{id}")))
+/// Height of one dropdown row; keeps panel size estimates in one place.
+const FONT_MENU_ROW_H: f32 = 26.0;
+
+fn close_font_pickers(this: &mut GitLoomApp, cx: &mut Context<GitLoomApp>) {
+    this.font_family_picker_open = false;
+    this.font_size_picker_open = false;
+    cx.notify();
+}
+
+/// One row inside a font picker dropdown: full-width menu entry, label on the
+/// left, a check mark on the selected row, and (for real fonts) the label
+/// rendered in its own typeface as a live preview.
+fn font_menu_row(
+    id: String,
+    label: impl Into<SharedString>,
+    preview_family: Option<String>,
+    active: bool,
+    action: String,
+    cx: &Context<GitLoomApp>,
+    p: &Palette,
+) -> AnyElement {
+    let mut button = Button::new(id)
+        .ghost()
+        .h(px(FONT_MENU_ROW_H))
         .w_full()
-        .max_w(px(560.))
-        .mt_1()
-        .mb_1()
+        .justify_start()
+        .px_2()
+        .rounded_md()
+        .text_size(px(12.))
+        .child(
+            div()
+                .flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(div().min_w_0().truncate().child(label.into()))
+                .when(active, |d| d.child(icon(IconName::Check, 12.))),
+        )
+        .when(active, |b| b.text_color(p.accent))
+        .on_click(cx.listener(move |this, _, _, cx| this.menu_action(&action, cx)));
+    if let Some(family) = preview_family {
+        button = button.font_family(family);
+    }
+    button.into_any_element()
+}
+
+/// Anchored dropdown for the font family setting: a compact, scrollable,
+/// IDEA-style list with a filter box on top, replacing the old inline wall of
+/// chips. Rendered at window level so it overlays the settings page.
+pub(crate) fn render_font_family_dropdown(
+    app: &GitLoomApp,
+    cx: &mut Context<GitLoomApp>,
+    p: &Palette,
+    viewport: Size<Pixels>,
+) -> AnyElement {
+    let panel_w = 380.0_f32;
+    let query = app.font_search_input.read(cx).value().trim().to_lowercase();
+    let selected = app.state.settings.font_family.trim().is_empty();
+    let mut rows: Vec<AnyElement> = vec![font_menu_row(
+        "font-choice-system".to_string(),
+        tr("System default"),
+        None,
+        selected,
+        "font_family_system".to_string(),
+        cx,
+        p,
+    )];
+    let mut shown = 0usize;
+    for family in available_font_families() {
+        if !query.is_empty() && !family.to_lowercase().contains(&query) {
+            continue;
+        }
+        let action = format!("font_family:{family}");
+        rows.push(font_menu_row(
+            format!("font-choice-{shown}"),
+            family.clone(),
+            Some(family.clone()),
+            app.state.settings.font_family == *family,
+            action,
+            cx,
+            p,
+        ));
+        shown += 1;
+    }
+    if shown == 0 {
+        rows.push(
+            div()
+                .px_3()
+                .py_2()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(tr("No matching fonts"))
+                .into_any_element(),
+        );
+    }
+    let list_h = ((shown.max(1) as f32) * FONT_MENU_ROW_H + 12.0).min(300.0);
+    let est_h = list_h + 44.0; // filter box plus panel padding
+    let left = app
+        .font_picker_anchor
+        .0
+        .clamp(8.0, (f32::from(viewport.width) - panel_w - 8.0).max(8.0));
+    let top = (app.font_picker_anchor.1 + 32.0).clamp(8.0, (f32::from(viewport.height) - est_h - 8.0).max(8.0));
+    let panel = div()
+        .id("font-family-dropdown")
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .w(px(panel_w))
+        .flex()
+        .flex_col()
         .rounded_lg()
+        .bg(p.raised)
         .border_1()
-        .border_color(p.border_soft)
-        .bg(p.panel)
-        .max_h(px(264.))
-        .overflow_y_scroll()
-        .p_2()
-        .children(children)
+        .border_color(p.border)
+        .shadow_lg()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .px_2()
+                .pt_2()
+                .pb_1()
+                .child(Input::new(&app.font_search_input).bordered(true).h(px(26.))),
+        )
+        .child(
+            div()
+                .id("font-family-list")
+                .flex()
+                .flex_col()
+                .p_1()
+                .max_h(px(list_h))
+                .overflow_y_scroll()
+                .children(rows),
+        );
+    div()
+        .id("font-family-backdrop")
+        .absolute()
+        .inset_0()
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| close_font_pickers(this, cx)))
+        .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| close_font_pickers(this, cx)))
+        .child(panel)
         .into_any_element()
 }
 
-fn font_family_panel(cx: &Context<GitLoomApp>, p: &Palette, current: &str) -> AnyElement {
-    let mut choices: Vec<AnyElement> = Vec::new();
-    let selected = current.trim().is_empty();
-    choices.push(
-        Button::new("font-family-system")
-            .label(tr("System default"))
-            .ghost()
-            .h(px(28.))
-            .px_3()
-            .rounded_md()
-            .border_1()
-            .border_color(if selected { p.accent } else { p.border_soft })
-            .when(selected, |b| b.bg(p.accent_soft))
-            .text_size(px(12.))
-            .text_color(if selected { p.accent } else { p.fg })
-            .on_click(cx.listener(|this, _, _, cx| this.menu_action("font_family_system", cx)))
-            .into_any_element(),
-    );
-    for (index, family) in available_font_families().iter().enumerate() {
-        let active = current == family;
-        let action = format!("font_family:{family}");
-        choices.push(
-            Button::new(format!("font-family-choice-{index}"))
-                .label(family.clone())
-                .ghost()
-                .h(px(28.))
-                .px_3()
-                .rounded_md()
-                .border_1()
-                .border_color(if active { p.accent } else { p.border_soft })
-                .when(active, |b| b.bg(p.accent_soft))
-                .text_size(px(12.))
-                // Preview the font itself on its own chip.
-                .font_family(family.clone())
-                .text_color(if active { p.accent } else { p.fg })
-                .on_click(cx.listener(move |this, _, _, cx| this.menu_action(&action, cx)))
-                .into_any_element(),
-        );
-    }
-    picker_popup("family", p, vec![div()
-        .flex()
-        .flex_wrap()
-        .gap_1()
-        .children(choices)
-        .into_any_element()])
-}
-
-fn font_size_panel(cx: &Context<GitLoomApp>, p: &Palette, current: f32) -> AnyElement {
-    let mut choices: Vec<AnyElement> = Vec::new();
-    for (index, size) in FONT_SIZE_CHOICES.iter().copied().enumerate() {
-        let active = (current - size).abs() < 0.01;
+/// Anchored dropdown for the font size setting: a plain vertical list of the
+/// available sizes, selected size checked.
+pub(crate) fn render_font_size_dropdown(
+    app: &GitLoomApp,
+    cx: &mut Context<GitLoomApp>,
+    p: &Palette,
+    viewport: Size<Pixels>,
+) -> AnyElement {
+    let panel_w = 110.0_f32;
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for size in FONT_SIZE_CHOICES.iter().copied() {
+        let active = (app.state.settings.font_size - size).abs() < 0.01;
         let action = format!("font_size:{size}");
-        choices.push(
-            Button::new(format!("font-size-choice-{index}"))
-                .label(format!("{size:.0} px"))
-                .ghost()
-                .h(px(28.))
-                .min_w(px(62.))
-                .px_3()
-                .rounded_md()
-                .border_1()
-                .border_color(if active { p.accent } else { p.border_soft })
-                .when(active, |b| b.bg(p.accent_soft))
-                .text_size(px(12.))
-                .text_color(if active { p.accent } else { p.fg })
-                .on_click(cx.listener(move |this, _, _, cx| this.menu_action(&action, cx)))
-                .into_any_element(),
-        );
+        rows.push(font_menu_row(
+            format!("font-size-choice-{size:.0}"),
+            format!("{size:.0} px"),
+            None,
+            active,
+            action,
+            cx,
+            p,
+        ));
     }
-    picker_popup("size", p, vec![div()
+    let list_h = (FONT_SIZE_CHOICES.len() as f32 * FONT_MENU_ROW_H + 12.0).min(240.0);
+    let est_h = list_h + 8.0;
+    let left = app
+        .font_picker_anchor
+        .0
+        .clamp(8.0, (f32::from(viewport.width) - panel_w - 8.0).max(8.0));
+    let top = (app.font_picker_anchor.1 + 32.0).clamp(8.0, (f32::from(viewport.height) - est_h - 8.0).max(8.0));
+    let panel = div()
+        .id("font-size-dropdown")
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .w(px(panel_w))
         .flex()
-        .flex_wrap()
-        .gap_1()
-        .children(choices)
-        .into_any_element()])
+        .flex_col()
+        .rounded_lg()
+        .bg(p.raised)
+        .border_1()
+        .border_color(p.border)
+        .shadow_lg()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .id("font-size-list")
+                .flex()
+                .flex_col()
+                .p_1()
+                .max_h(px(list_h))
+                .overflow_y_scroll()
+                .children(rows),
+        );
+    div()
+        .id("font-size-backdrop")
+        .absolute()
+        .inset_0()
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| close_font_pickers(this, cx)))
+        .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| close_font_pickers(this, cx)))
+        .child(panel)
+        .into_any_element()
 }
 
 fn appearance_editor_card(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palette) -> AnyElement {
@@ -964,13 +1082,19 @@ fn appearance_editor_card(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palett
             .border_color(if app.font_family_picker_open { p.accent } else { p.border_soft })
             .text_size(px(12.))
             .text_color(p.fg)
-            .on_click(cx.listener(|this, _, _, cx| this.menu_action("font_picker:family", cx)))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                if let ClickEvent::Mouse(click) = event {
+                    this.font_picker_anchor = (f32::from(click.up.position.x), f32::from(click.up.position.y));
+                }
+                this.font_search_input.update(cx, |input, cx| {
+                    input.set_value(String::new(), window, cx);
+                    input.set_placeholder(tr("Search fonts…"), window, cx);
+                });
+                this.menu_action("font_picker:family", cx);
+            }))
             .into_any_element(),
         p,
     ));
-    if app.font_family_picker_open {
-        children.push(font_family_panel(cx, p, &app.state.settings.font_family));
-    }
     children.push(row(
         "Font size",
         "Applies to the interface and the diff viewer",
@@ -984,13 +1108,15 @@ fn appearance_editor_card(app: &GitLoomApp, cx: &Context<GitLoomApp>, p: &Palett
             .border_color(if app.font_size_picker_open { p.accent } else { p.border_soft })
             .text_size(px(12.))
             .text_color(p.fg)
-            .on_click(cx.listener(|this, _, _, cx| this.menu_action("font_picker:size", cx)))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if let ClickEvent::Mouse(click) = event {
+                    this.font_picker_anchor = (f32::from(click.up.position.x), f32::from(click.up.position.y));
+                }
+                this.menu_action("font_picker:size", cx);
+            }))
             .into_any_element(),
         p,
     ));
-    if app.font_size_picker_open {
-        children.push(font_size_panel(cx, p, app.state.settings.font_size));
-    }
     card(
         "Editor & diff",
         Some("These switches take effect immediately in the commit and history views."),

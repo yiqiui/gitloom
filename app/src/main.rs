@@ -48,6 +48,10 @@ pub(crate) struct GitLoomApp {
     pub(crate) default_mono_font_family: SharedString,
     pub(crate) font_family_picker_open: bool,
     pub(crate) font_size_picker_open: bool,
+    pub(crate) font_search_input: Entity<InputState>,
+    /// Window-space position of the picker trigger; the dropdown anchors
+    /// under it so the panel follows the clicked control.
+    pub(crate) font_picker_anchor: (f32, f32),
     /// Window-space x of the last menu-bar interaction; the dropdown anchors
     /// under it, so the panel follows the trigger even across label widths.
     pub(crate) menu_anchor: f32,
@@ -341,6 +345,7 @@ fn main() {
                     let commit_input = cx.new(|cx| TextareaState::new(window, cx));
                     let prompt_input = cx.new(|cx| InputState::new(window, cx));
                     let clone_dir_input = cx.new(|cx| InputState::new(window, cx));
+                    let font_search_input = cx.new(|cx| InputState::new(window, cx));
                     let root_focus = cx.focus_handle();
                     let app = cx.new(|cx| {
                         let state = GitLoomState::new(cx, dirty);
@@ -372,6 +377,8 @@ fn main() {
                         default_mono_font_family: theme.mono_font_family.clone(),
                         font_family_picker_open: false,
                         font_size_picker_open: false,
+                        font_search_input: font_search_input.clone(),
+                        font_picker_anchor: (82.0, 120.0),
                         menu_anchor: 82.0,
                         }
                     });
