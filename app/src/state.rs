@@ -5209,6 +5209,27 @@ fn default_external(terminal: bool) -> Vec<String> {
     }
 }
 
+/// Resolve Windows Terminal's command line when installed. `where.exe wt`
+/// finds the Store app-execution alias on PATH; the returned line opens a
+/// profile tab rooted at `cwd`.
+#[cfg(windows)]
+fn wt_command_line(cwd: &std::path::Path) -> Option<Vec<String>> {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("where")
+        .arg("wt")
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let first = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
+    if first.is_empty() {
+        return None;
+    }
+    Some(vec!["wt".into(), "-d".into(), cwd.to_string_lossy().into_owned()])
+}
+
 /// Launch an external editor or terminal. `configured` is the user's saved
 /// command line (program plus fixed arguments); when `None`/empty an
 /// OS-appropriate default is used. `arg` (e.g. the absolute file path) is
@@ -5232,6 +5253,20 @@ fn launch_external(
     }
     #[cfg(windows)]
     if terminal {
+        // Prefer Windows Terminal when present: a modern tabbed console with
+        // proper VT support. The legacy conhost fallback mis-renders PSReadLine
+        // (history-write "access denied" noise and stray "?m" artifacts when a
+        // profile such as mise emits escape sequences). `wt -d <dir>` also pins
+        // the starting directory explicitly instead of relying on cwd
+        // inheritance through the cmd wrapper.
+        if let Some(parts) = wt_command_line(cwd) {
+            let mut cmd = std::process::Command::new(&parts[0]);
+            cmd.args(&parts[1..]).current_dir(cwd);
+            cmd.spawn().map(|_| ()).map_err(|e| {
+                trf("Failed to launch {app}: {err}", &[("app", "wt"), ("err", &e.to_string())])
+            })?;
+            return Ok(());
+        }
         use std::os::windows::process::CommandExt;
         // A direct CreateProcess from this windowless GUI app leaves some
         // terminal programs (powershell.exe) dead within seconds even with
@@ -5376,6 +5411,17 @@ mod tests {
     fn find_action_exposes_open_terminal() {
         let hits = GitLoomState::find_action_matches("terminal");
         assert!(hits.iter().any(|(k, _)| *k == "open_terminal"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wt_command_line_shape_when_available() {
+        if let Some(parts) = super::wt_command_line(&std::env::temp_dir()) {
+            assert_eq!(parts[0], "wt");
+            assert_eq!(parts[1], "-d");
+            assert_eq!(parts.len(), 3);
+            assert!(!parts[2].is_empty());
+        }
     }
 
     #[test]

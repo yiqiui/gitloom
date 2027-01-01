@@ -252,3 +252,12 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **修复**（`app/src/settings_ui.rs::language_blocks`，commit `75eaeb2`）：卡片改用普通可点击 `div()`（`.id()` + `.on_click()` + `.cursor_pointer()` + hover `p.raised`），flex-grow 对普通 div 生效，每行四列严格等分；末行（3 项）补隐形 `flex_1` 占位格，保持与前两行相同的四分之一列宽。
 - **实机验证**：设置→语言页三行全等宽（≈304px 列宽）；点 Deutsch 全 UI 切德语且选中卡样式正确，点回简体中文恢复正常；悬停显示 raised 底色。
 - **验证**：`cargo +nightly test --workspace` 120 全绿、`cargo +nightly clippy --workspace --all-targets` 零告警。
+
+## 26. 进展（2027-01-01）：打开终端改用 Windows Terminal（用户反馈）
+
+- **问题**（用户截图）：Git 菜单「打开终端」打开的旧式 conhost 显示 PSReadLine 报错 `Error reading or writing history file ...ConsoleHost_history.txt: 访问被拒绝` 与 `?m` 乱码。
+- **排查**：文件无锁（Open/ReadWrite/ReadWrite 成功）、ACL 正常、Defender 受控文件夹访问关闭、纯 AppendAllText 写入成功——报错仅出现在旧式 conhost 的 PSReadLine 2.0.0 初始化路径（本机 profile 激活 mise 发出转义序列，legacy conhost 的 VT/句柄环境与之不兼容）。同一 PowerShell 5.1 + 同一 profile 在 Windows Terminal 中完全干净。
+- **修复**（`app/src/state.rs::launch_external` + `wt_command_line`）：Windows 终端分支先用 `where.exe wt` 探测 Windows Terminal，命中则直接 `wt -d <仓库目录>`（显式钉住起始目录）；无 wt 才回退原 `cmd /c start powershell -NoExit` 链。
+- **实机验证**：UIA 点击 Git→打开终端，弹出 Windows Terminal 窗口，提示符 `PS D:\workspace\kaifa\jilu\gitloom>`，无报错无乱码。
+- **验证**：`cargo +nightly test --workspace` 121 全绿（新增 `wt_command_line_shape_when_available`）、clippy 零告警。
+- 附注：语言页「卡片宽度不一」的反馈截图来自旧实例；等宽修复（§25 commit `75eaeb2`）后的构建已实机确认三行全等宽。
