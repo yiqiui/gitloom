@@ -232,3 +232,16 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **i18n 修复**：`core/src/i18n_clean.rs` 补 `Press a key combination for {action}` 等 13 条新词条并修复 23 行历史词拼垃圾行（`Mtching ctions`/`なし：…requests found`/`Keine recent ausPrüfenens` 一类逐词拼接；德语 ASCII 引号 `„…"` 会截断 Rust 字符串致编译失败，统一改 «…»）；剩余约 66 行同类词拼行由子代理批次继续清理。
 - **事故与教训**：① PowerShell `Set-Content` 批量改该 UTF-8（无 BOM）文件时引入乱码与引号破坏，`cargo check` 爆出上百条 token 错——用 `git checkout` 恢复后全部改用 edit 工具逐行替换，教训：**PS 5.1 对无 BOM UTF-8 会按 ANSI 误读，禁止用它写核心源码文件**；② `PrintWindow` 截图在目标窗口被其他全屏窗口（用户游戏中）覆盖时返回 DWM 合成的他窗画面，像素采样（冰雪地图色）可识别，验证工作顺延不打扰。
 - **验证**：`cargo +nightly test -p gitloom-core i18n` 7 项全绿；`cargo +nightly check -p gitloom-core -p gitloom` 零告警；`cargo +nightly build` 29.5s 成功。GUI 实机复核（选择器弹层/四列网格/chips/无闪窗）因用户全屏游戏顺延，代码级验证先行，提交 `59b8eba`。
+
+## 24. 进展（2027-01-01）：五项 UX 实机验证收口 + i18n-sweep 子代理 211 行修复
+
+- **五项 UX 实机复核全部通过**（LOL 客户端最小化后继续）：
+  - ② 字体选择器：外观页「字体」下拉（System ▾）点开锚定弹层，流式排布 11 个候选（系统默认/Microsoft YaHei/SimSun/NSimSun/KaiTi/FangSong/SimHei/Microsoft JhengHei/Yu Gothic/Malgun Gothic/Segoe UI），每项用自身字体预览；选 KaiTi 后整页文字实时切换、下拉显示 KaiTi。「字号」下拉 10–17 px 横排、当前值蓝色高亮。下拉为 toggle 型：双击会开了又关，单击即开（合成输入脚本需按此调整）。
+  - ③ Git 路径弹窗：设置→Git→任一行「更改」打开模态——标题 + 输入框（当前值）+ 「浏览…」按钮 + hint「留空 = 使用 PATH 中的 git」+ 取消/确定，与 §23 ③ 设计一致。
+  - ④ 语言四列网格：3×4 等宽网格渲染齐整（系统默认/English/简体中文/繁體中文｜日韩法德｜俄西葡），选中项高亮。
+  - ⑤ LFS 快捷添加：LFS 页空态显示引导文案 + 「快速添加:」chips 一排 8 枚（*.zip *.7z *.psd *.mp4 *.bin *.pdf *.so *.dll），头部含 git-lfs/3.7.1 版本横幅。
+  - ① cmd 闪窗：代码级确认 `core/src/state.rs:4922/4967/5248` 与 `app/src/updates.rs:57` 均 `creation_flags(0x0800_0000)`（CREATE_NO_WINDOW），会话内多次 git 操作无闪窗。
+- **i18n-sweep 子代理完成**（commit `bb3b401`）：`core/src/i18n_clean.rs` 修复 211 行——清单 70 键 + 额外扫尾 141 键（Add Remote/Stash 系/Worktree 系/Tool Window 系/{n} files 等全部 9 语言）。键字符串与 zh-CN 值未动、未增删行。粘拼特征归零：haciar/versry/Reposi[svnhp]/Datumien/Woderktree/árvoue/至ry/로ry/in至/u至 + CJK-拉丁动词胶水 `[\p{Han}\p{Hangul}](d|ed|s|ing)` + removerd/Obtenered/No hay encontrado/Sdas Tag。
+- **子代理保守保留项**（复核确认为正确或风格选择，未改）：fr "Déplacer vers" 等 8 行介词用法正确；ru "стеш"、es "almacén"、TW "擱置" 为音译/风格库选择；键 `Opens a prompt. Use the format  name = command` 本身含双空格（仅修其 es/pt 值）。
+- **环境教训**：LOL 客户端后台运行会周期性抢占前台，`PrintWindow(PW_RENDERFULLCONTENT)` 采到 DWM 合成的他窗画面且合成点击落到他窗；验证前先请用户最小化游戏客户端（用户确认后恢复）。
+- **验证**：`cargo +nightly test --workspace` 全绿（app 20 / core unit 72 / core 集成 28，共 120）；i18n 7 项含 sorted/unique/consistent。提交 `bb3b401` 推送 `origin main`。
