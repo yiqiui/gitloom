@@ -1,0 +1,358 @@
+name: Release
+
+# Modeled after yiqiui/PinSight's release pipeline: every push to main builds
+# all six platform packages. The [workspace.package] version in Cargo.toml is
+# the single source of truth:
+#   - version UNCHANGED  -> replace the assets on that version's existing
+#                           Release in place (no new Release entry, no new tag)
+#   - version BUMPED     -> create one new Release for the new version
+# There is deliberately no `push: tags` trigger and no rolling "nightly"
+# Release: those produce a cluttered list of near-duplicate entries.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      upx:
+        description: "UPX-compress the release binary (smaller, may trip antivirus)"
+        type: boolean
+        default: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Never cancel a publish midway: a half-replaced asset set is worse than a
+# queued run. Rapid pushes simply wait their turn.
+concurrency:
+  group: gitloom-release
+  cancel-in-progress: false
+
+jobs:
+  # Resolve the version ONCE so every matrix job and the publish job agree.
+  meta:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      release_exists: ${{ steps.meta.outputs.release_exists }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version from Cargo.toml and check the release
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Only [workspace.package].version; the root Cargo.toml also carries
+          # dependency tables, so stop at the next section header.
+          version=$(awk '/^\[workspace\.package\]/{p=1;next} /^\[/{p=0} p && /^version = /{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::could not read [workspace.package].version from Cargo.toml"
+            exit 1
+          fi
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            exists=true
+          else
+            exists=false
+          fi
+          # Guard against a half-bumped version: Cargo.toml drives everything,
+          # but the README badge and the Inno Setup default still carry a
+          # literal version for humans / local builds. Fail loudly instead of
+          # silently shipping mismatched packages.
+          readme=$(grep -oP 'Latest release: \*\*\K[0-9][0-9.]*' README.md | head -n1)
+          iss=$(sed -n 's/.*#define MyAppVersion "\([^"]*\)".*/\1/p' packaging/windows/installer.iss | head -n1)
+          if [ "$readme" != "$version" ]; then
+            echo "::error::README.md says $readme but Cargo.toml says $version"
+            exit 1
+          fi
+          if [ "$iss" != "$version" ]; then
+            echo "::error::installer.iss says $iss but Cargo.toml says $version"
+            exit 1
+          fi
+          # Every published version must have a real CHANGELOG section. A
+          # version bump with no release notes is rejected before we spend
+          # time building six platforms.
+          if ! grep -q "^## \\[$version\\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$version]' section; add release notes before publishing"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release_exists=$exists" >> "$GITHUB_OUTPUT"
+          echo "Version $version -> release $tag (exists=$exists)"
+
+  build:
+    name: ${{ matrix.platform }}
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x64
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            platform: windows-arm64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x64
+          - os: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          # Keep the release reproducible and aligned with CI and the locally
+          # verified nightly.
+          toolchain: nightly-2026-12-22
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # gpui needs the X11/Wayland/GL/fontconfig/dbus development libraries.
+      # The Ubuntu apt mirror occasionally fails to resolve on a fresh runner
+      # ("Temporary failure resolving"); retry a few times so a transient
+      # DNS/network blip self-heals instead of blocking the release.
+      - name: Install system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get update && sudo apt-get install -y \
+              pkg-config \
+              libxcb1-dev libxcb-xkb-dev libx11-xcb-dev libx11-dev libxext-dev \
+              libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+              libxinerama-dev libxrandr-dev libxi-dev libxcursor-dev \
+              libgl1-mesa-dev libegl1-mesa-dev libegl-dev libvulkan-dev \
+              libfontconfig1-dev libfreetype6-dev libdbus-1-dev ; then
+              ok=1
+              break
+            fi
+            echo "apt-get install attempt $attempt failed (transient mirror?); retrying in $((attempt * 15))s"
+            sleep $((attempt * 15))
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "::error::apt-get install failed after 5 attempts"
+            exit 1
+          fi
+          echo "RUST_FONTCONFIG_DLOPEN=1" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --locked -p gitloom --target ${{ matrix.target }}
+
+      - name: Smoke test (Unix)
+        if: runner.os != 'Windows'
+        run: "target/${{ matrix.target }}/release/gitloom --version"
+
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $output = & "target/${{ matrix.target }}/release/gitloom.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output
+
+      - name: UPX compress
+        if: ${{ inputs.upx }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ runner.os }}" in
+            Windows) choco install upx -y --no-progress ;;
+            Linux)   sudo apt-get update && sudo apt-get install -y upx-ucl ;;
+            macOS)   brew install upx ;;
+          esac
+          bin="target/${{ matrix.target }}/release/gitloom"
+          if [ "${{ runner.os }}" = "Windows" ]; then bin="$bin.exe"; fi
+          upx --best --lzma "$bin"
+
+      # Package a self-describing archive: the binary plus README/LICENSE and
+      # VERSION/COMMIT stamps, so a downloaded archive always says where it
+      # came from. Windows ships a zip, everything else a tar.gz.
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = "dist/gitloom-${{ matrix.platform }}"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/gitloom.exe" "$stage/"
+          Copy-Item README.md, LICENSE "$stage/"
+          [IO.File]::WriteAllText("$stage/VERSION", "$env:VERSION`n")
+          [IO.File]::WriteAllText("$stage/COMMIT", "$env:GITHUB_SHA`n")
+          Compress-Archive -Force -Path $stage -DestinationPath "dist/gitloom-${{ matrix.platform }}.zip"
+          Remove-Item -Recurse -Force $stage
+          $h = (Get-FileHash "dist/gitloom-${{ matrix.platform }}.zip" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/dist/gitloom-${{ matrix.platform }}.zip.sha256", "$h  gitloom-${{ matrix.platform }}.zip`n")
+
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          stage="dist/gitloom-${{ matrix.platform }}"
+          mkdir -p "$stage"
+          cp "target/${{ matrix.target }}/release/gitloom" "$stage/"
+          cp README.md LICENSE "$stage/"
+          echo "$VERSION" > "$stage/VERSION"
+          printf '%s\n' "$GITHUB_SHA" > "$stage/COMMIT"
+          tar -czf "dist/gitloom-${{ matrix.platform }}.tar.gz" -C dist "gitloom-${{ matrix.platform }}"
+          rm -rf "$stage"
+          (cd dist && shasum -a 256 "gitloom-${{ matrix.platform }}.tar.gz" > "gitloom-${{ matrix.platform }}.tar.gz.sha256")
+
+      # The portable zip is fine for a USB stick, but a real installer is what
+      # lets the user choose the install directory (DisableDirPage=no in the
+      # .iss). Only the x64 Windows job builds it (the script is x64-only).
+      - name: Build Windows installer
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          ./scripts/build-windows-installer.ps1 -ExePath "target/${{ matrix.target }}/release/gitloom.exe" -OutputDir dist
+          $h = (Get-FileHash "dist/gitloom-windows-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/dist/gitloom-windows-setup.exe.sha256", "$h  gitloom-windows-setup.exe`n")
+
+      - name: Upload artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitloom-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+            dist/gitloom-windows-setup.exe
+            dist/gitloom-windows-setup.exe.sha256
+          if-no-files-found: error
+
+  # Replace the current version's assets in place, or open a new Release only
+  # when Cargo.toml declares a version we have never published before.
+  publish:
+    name: Publish current version
+    needs: [meta, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Collect artefacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: gitloom-*
+          path: dist
+          merge-multiple: true
+
+      # Verify every uploaded checksum manifest against its archive before
+      # publishing: a corrupted upload is refused instead of shipped. The
+      # manifests may carry CRLF (written on Windows runners); normalize first.
+      - name: Verify checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          sed -i 's/\r$//' ./*.sha256
+          archives=(*.zip *.tar.gz gitloom-windows-setup.exe)
+          if [ ${#archives[@]} -ne 7 ]; then
+            echo "::error::expected 7 archives/installer, found ${#archives[@]}: ${archives[*]}"
+            ls -la
+            exit 1
+          fi
+          for m in ./*.sha256; do
+            sha256sum -c "$m"
+          done
+
+      # Release notes come straight from this version's CHANGELOG section, so
+      # a re-push of an unchanged version also refreshes them in place.
+      - name: Build release notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          awk -v marker="## [$VERSION]" '
+            index($0, marker) == 1 { p = 1; print; next }
+            p && index($0, "## [") == 1 { exit }
+            p { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::CHANGELOG.md section '## [$VERSION]' is empty"
+            exit 1
+          fi
+
+      - name: Replace assets or create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_EXISTS: ${{ needs.meta.outputs.release_exists }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/*.zip dist/*.zip.sha256 dist/*.tar.gz dist/*.tar.gz.sha256 dist/gitloom-windows-setup.exe dist/gitloom-windows-setup.exe.sha256)
+          if [ ${#files[@]} -ne 14 ]; then
+            echo "::error::expected 14 artefacts, found ${#files[@]}"
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ "$RELEASE_EXISTS" = "true" ]; then
+            echo "Version $VERSION unchanged: replacing assets on $TAG"
+            # Keep the tag pointing at the commit that produced these binaries,
+            # so the Release page never shows a stale commit hash.
+            git tag -f "$TAG" "$GITHUB_SHA"
+            git push --force origin "refs/tags/$TAG"
+            gh release upload "$TAG" "${files[@]}" --clobber
+            gh release edit "$TAG" \
+              --title "GitLoom v${VERSION}" \
+              --notes-file release-notes.md \
+              --latest
+            # Moving the tag does not update the Release object's own
+            # target_commitish; patch it so the page shows the commit that
+            # actually produced these binaries rather than a stale hash.
+            rid=$(gh api "repos/${GH_REPO}/releases/tags/${TAG}" --jq '.id')
+            gh api -X PATCH "repos/${GH_REPO}/releases/${rid}" \
+              -f target_commitish="$GITHUB_SHA" >/dev/null
+          else
+            echo "New version $VERSION: creating release $TAG"
+            gh release create "$TAG" "${files[@]}" \
+              --title "GitLoom v${VERSION}" \
+              --notes-file release-notes.md \
+              --latest \
+              --target "$GITHUB_SHA"
+          fi
