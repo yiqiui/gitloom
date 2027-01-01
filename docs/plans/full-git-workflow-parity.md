@@ -245,3 +245,10 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **子代理保守保留项**（复核确认为正确或风格选择，未改）：fr "Déplacer vers" 等 8 行介词用法正确；ru "стеш"、es "almacén"、TW "擱置" 为音译/风格库选择；键 `Opens a prompt. Use the format  name = command` 本身含双空格（仅修其 es/pt 值）。
 - **环境教训**：LOL 客户端后台运行会周期性抢占前台，`PrintWindow(PW_RENDERFULLCONTENT)` 采到 DWM 合成的他窗画面且合成点击落到他窗；验证前先请用户最小化游戏客户端（用户确认后恢复）。
 - **验证**：`cargo +nightly test --workspace` 全绿（app 20 / core unit 72 / core 集成 28，共 120）；i18n 7 项含 sorted/unique/consistent。提交 `bb3b401` 推送 `origin main`。
+
+## 25. 进展（2027-01-01）：语言网格列宽不等问题修复（用户反馈）
+
+- **问题**（用户截图指出「怎么还不一样宽度啊」）：语言页高亮/悬停卡片宽度不一（294px / 396px 不等）。根因：卡片用 `Button` + `.flex_1()`，gpui-component `Button` 的渲染根经状态样式层（`styles(selected/disabled)` 重放 `instance_style`）后 flex 等分不可靠，实际按内容自适应宽度。
+- **修复**（`app/src/settings_ui.rs::language_blocks`，commit `75eaeb2`）：卡片改用普通可点击 `div()`（`.id()` + `.on_click()` + `.cursor_pointer()` + hover `p.raised`），flex-grow 对普通 div 生效，每行四列严格等分；末行（3 项）补隐形 `flex_1` 占位格，保持与前两行相同的四分之一列宽。
+- **实机验证**：设置→语言页三行全等宽（≈304px 列宽）；点 Deutsch 全 UI 切德语且选中卡样式正确，点回简体中文恢复正常；悬停显示 raised 底色。
+- **验证**：`cargo +nightly test --workspace` 120 全绿、`cargo +nightly clippy --workspace --all-targets` 零告警。
