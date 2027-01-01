@@ -1062,7 +1062,10 @@ fn render_menu(app: &GitLoomApp, cx: &mut Context<GitLoomApp>, p: &Palette, view
         .overflow_y_scroll()
         .max_h(px((viewport_height - 44.).max(120.)))
         .absolute()
-        .top(px(32.))
+        // Flush under the menu bar: the backdrop already starts at the
+        // header's bottom edge, so the panel's own top offset must be 0 —
+        // any extra offset shows the page underneath as a gap.
+        .top(px(0.))
         // Anchor at the trigger's left edge (IDEA): the trigger stores its
         // own left-edge estimate, clamped so the panel stays inside view.
         .left(px(app.menu_anchor.clamp(4., (viewport_width - 292.).max(4.))))
