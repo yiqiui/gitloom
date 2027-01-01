@@ -221,3 +221,14 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **菜单栏 IDEA 化打磨**（`f839c16`）：下拉锚定在触发器左缘（`ClickEvent` 的 `up.position.x - half_w`，键盘打开沿用上次锚点）；指针移到其他触发器时下拉即时切换并重锚定（IDEA 行为）；打开中菜单的触发器加 `accent_soft` 底色 + 前景色高亮；`render_menu` 传入 `viewport_width` 用于右缘钳制。实机验证：悬停切换 ✓、左缘对齐 ✓、高亮 ✓。
 - **环境备忘**：`Start-Process` 拉起 GUI 在本执行器管道下会挂起且子进程不可见，改用后台 pwsh 作业内 `& gitloom.exe` 直接启动；一次强杀后重启出现一次性的 `can't open file for write !` 退出（未复现，后续实例均稳定）。
 - **提交**：`b4bf019`、`f839c16` 及本节文档提交推送 `origin main`。
+
+## 23. 进展（2027-01-01）：五项 UX 补齐批次（控制台闪窗/字体选择器/路径提示与浏览/语言四列/LFS 快捷添加）+ i18n 词拼行修复
+
+- **① cmd 闪窗修复**：`core/src/service.rs` 全部四处 `std::process::Command`（git/gh/gh-auth）补 `#[cfg(windows)] c.creation_flags(CREATE_NO_WINDOW)`（import `windows_sys::Win32::System::Threading::CREATE_NO_WINDOW`），GUI 内执行 git 不再闪黑色控制台窗。
+- **② 字体/字号选择器**：`app/src/settings_ui.rs` 新增 `picker_popup`（锚定按钮、面板宽 240px、`overflow_y_scroll` + `max_h(px(260.))`，条目 hover 高亮、当前项打勾）；字体族下拉列出 `available_font_families` 按显示量截断的候选 + 系统默认项；字号下拉为 11–20pt 步进列表，选择即写 `settings.toml` 并全局生效。
+- **③ Git 路径提示 + 浏览按钮**：`render_git_prompt` 的 hint 区新增两类提示（「需要 Git 2.x+ 并已在 PATH 中」「配置仅写入用户级 ~/.gitconfig」）与 `Browse…` 按钮——可执行文件用 `rfd::FileDialog::pick_file`，目录用 `pick_folder`，选择后自动填入输入框；文件存在性校验保留。
+- **④ 语言网格四列**：语言页 9 选项从 3 列改为 4 列等宽 grid（`grid().grid_template_columns(repeat(4, fr()))`，第九项独占一行），中英双语标签齐整。
+- **⑤ LFS 快捷添加**：LFS 页新增 chips 快捷添加行（`*.psd` `*.bin` `*.zip` `*.mp4` 常见类型一键加入 patterns），头部右侧补 `Track Pattern` 主按钮直达添加框。
+- **i18n 修复**：`core/src/i18n_clean.rs` 补 `Press a key combination for {action}` 等 13 条新词条并修复 23 行历史词拼垃圾行（`Mtching ctions`/`なし：…requests found`/`Keine recent ausPrüfenens` 一类逐词拼接；德语 ASCII 引号 `„…"` 会截断 Rust 字符串致编译失败，统一改 «…»）；剩余约 66 行同类词拼行由子代理批次继续清理。
+- **事故与教训**：① PowerShell `Set-Content` 批量改该 UTF-8（无 BOM）文件时引入乱码与引号破坏，`cargo check` 爆出上百条 token 错——用 `git checkout` 恢复后全部改用 edit 工具逐行替换，教训：**PS 5.1 对无 BOM UTF-8 会按 ANSI 误读，禁止用它写核心源码文件**；② `PrintWindow` 截图在目标窗口被其他全屏窗口（用户游戏中）覆盖时返回 DWM 合成的他窗画面，像素采样（冰雪地图色）可识别，验证工作顺延不打扰。
+- **验证**：`cargo +nightly test -p gitloom-core i18n` 7 项全绿；`cargo +nightly check -p gitloom-core -p gitloom` 零告警；`cargo +nightly build` 29.5s 成功。GUI 实机复核（选择器弹层/四列网格/chips/无闪窗）因用户全屏游戏顺延，代码级验证先行，提交 `59b8eba`。
