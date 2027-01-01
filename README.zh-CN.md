@@ -31,7 +31,7 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 
 ## 下载
 
-最新版本 **0.3.2**，下载与发布记录：[GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest)。
+最新版本 **0.3.3**，下载与发布记录：[GitLoom Releases](https://github.com/yiqiui/gitloom/releases/latest)。
 
 | 平台 | 架构 | 发布包 |
 | --- | --- | --- |
@@ -47,17 +47,19 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 使用安装程序：它为当前用户安装，可自选任意有写入权限的目录，无需管理员权限，并可创建开始
 菜单与可选桌面快捷方式。macOS / Linux 解压后执行 `chmod +x gitloom && ./gitloom`。发布包
 未做代码签名或公证，系统可能提示来源未知。已发布版本的更新说明见
-[docs/releases/v0.3.2.md](docs/releases/v0.3.2.md)（中英文）。
+[docs/releases/v0.3.3.md](docs/releases/v0.3.3.md)（中英文）。
 
 ## 功能
 
-- **变更与提交**：按文件/全部暂存与取消暂存，丢弃更改，统一或并排 diff，语法高亮，大 diff 保护，diff 右侧提供代码缩略图（minimap），点击跳转，悬停时浮出光标处的代码预览；选中 diff 行可查看作者、时间与提交摘要的行内 blame；提交、amend、提交并推送，Sign off，GPG 签名，changelists；冲突审查页可对照本地、传入与共同基底版本，接受一侧、保留两者或手动编辑合并结果。
-- **历史与分支**：提交日志与筛选，彩色提交图与合并连线，可在「所有分支」与当前分支（HEAD）之间切换；选中提交后右键即可复制哈希/主题、reword、drop、cherry-pick、revert、reset、checkout、从此处新建分支或标签，或打开交互式 rebase；创建/切换/合并/rebase 到分支、删除、收藏；标签、stash（apply / pop / drop）、worktrees、remotes、submodules；Pull requests 页面支持列表、详情与评论查看、新建 PR、checkout 分支与在浏览器打开（通过本机 `gh` / `glab` CLI）。提交信息旁提供 AI 生成按钮，可根据暂存区 diff 离线生成 Conventional Commits 标题，也支持在「设置 → Commit」配置 OpenAI 兼容接口生成。
-- **改写与追溯**：cherry-pick、revert、reword、丢弃提交、交互式 rebase 计划（pick / reword / squash / fixup / drop / edit）、逐行 blame 和紧跟重命名历史的文件日志。
-- **同步**：fetch、pull、push、sync、Update Project；更新策略可选 merge 或 rebase；merge/rebase 过程可 Continue / Skip / Abort。
-- **工作台**：命令面板（Find Action）、可编辑快捷键、命令输出记录、补全输入、提交前/后 hook、自定义动作（`name = command`）；IDEA 风格的「打开仓库」「克隆仓库」对话框，支持最近仓库、目录选择器与克隆目标预览。
+- **变更与提交**：按文件、hunk、行或全部进行暂存/取消暂存，并可按文件、hunk 或行丢弃更改；统一或并排 diff，语法高亮，替换行内的变更片段二次高亮，大 diff 保护；diff 右侧提供代码缩略图（minimap），点击跳转，悬停时浮出光标处的代码预览；选中 diff 行可查看作者、时间与提交摘要的行内 blame；提交、amend、提交并推送，Sign off，GPG 签名，changelists；冲突审查页可对照本地、传入与共同基底版本，接受一侧、保留两者或手动编辑合并结果。提交信息旁提供 AI 生成按钮，可根据暂存区 diff 离线生成 Conventional Commits 标题，也支持在「设置 → Commit」配置 OpenAI 兼容接口生成；AI 拆提交助手可将暂存改动按文件拆成多个粒度清晰的提交。
+- **历史与分支**：提交日志支持筛选与分页，彩色提交图与合并连线，可在「所有分支」与当前分支（HEAD）之间切换；选中提交后右键即可复制哈希/主题、reword、drop、cherry-pick、revert、reset、checkout、从此处新建分支或标签，或打开交互式 rebase；创建/切换/合并（带选项对话框）/rebase 到分支、重命名远程分支、删除、收藏；标签、stash（apply / pop / drop）、worktrees、remotes、submodules（克隆/更新选项对话框）；reflog 查看器与撤销最近一次提交（soft reset，根提交安全）；任意两个修订版本或提交之间的对比；Pull requests 页面支持列表、详情与评论查看、新建 PR、checkout 分支、在浏览器打开，以及 CI 检查、评审与合并（通过本机 `gh` / `glab` CLI）。
+- **Git LFS**：独立的 LFS 页面列出 patterns 与被跟踪文件状态，支持快速添加 chips、pull / fetch / prune 以及 `git lfs track` / `install` 管理。
+- **本地历史**：破坏性操作前自动保存文件级快照，侧栏面板中浏览，保留条数可在设置中按文件数配置。
+- **改写与追溯**：cherry-pick、revert、reword、丢弃提交、交互式 rebase 计划（pick / reword / squash / fixup / drop / edit）、逐行 blame（忽略空白、按修订导航）和紧跟重命名历史的文件日志。
+- **同步**：fetch、pull、push、sync、Update Project，均带选项对话框（force、tags、upstream、keep-merges rebase、keep reset 模式）；可推送至选中提交（Push Up to Here）；更新策略可选 merge 或 rebase；merge/rebase 过程可 Continue / Skip / Abort；后台自动 fetch 保持日志新鲜。
+- **工作台**：命令面板（Find Action）、带冲突指示的可编辑快捷键、命令输出记录、补全输入、提交信息历史、提交前/后 hook、自定义动作（`name = command`）；IDEA 风格的「打开仓库」「克隆仓库」对话框，支持最近仓库、目录选择器与克隆目标预览；外部编辑器与终端启动（已安装 Windows Terminal 时优先使用）；原生标题栏与应用菜单栏合并为一行并支持 IDEA 式悬停切换，`Esc` 可关闭菜单、下拉与对话框。
 - **更新与设备信息**：Settings → Updates 可选择 GitHub Releases 或 GitHub 镜像源，开关启动时自动检查，手动检查更新，查看近期版本说明并打开发布页；About 显示当前仓库、版本、操作系统、计算机名、架构与内存。
-- **外观**：内置 12 套明暗配色，也可自定义六种界面颜色；支持背景图与透明度；可选择本机字体家族与 10–28 px 的 14 档字号，界面语言默认跟随系统且可手动选择 10 种语言。应用图标采用深石板蓝圆角底、蓝色主干线与珊瑚橙分支弧线加 Git 菱形的双线地铁交汇设计，线条简洁克制；导航栏采用遵循 IDEA / Zed / macOS 审美的单色线性图标，仅选中态与操作语义着色；变更与提交文件列表带 11 类彩色文件类型标识。仅 `git` 自身的输出沿用其本地化结果。
+- **外观**：内置 12 套明暗配色，也可自定义六种界面颜色；支持背景图与透明度；可选择本机字体家族与 10–28 px 的 14 档字号——两者均改为 IDEA 式锚定下拉（字体列表可搜索、逐字体预览并勾选当前值）；界面语言默认跟随系统且可手动选择 10 种语言，以等宽网格排布。应用图标采用深石板蓝圆角底、蓝色主干线与珊瑚橙分支弧线加 Git 菱形的双线地铁交汇设计，线条简洁克制；导航栏采用遵循 IDEA / Zed / macOS 审美的单色线性图标，仅选中态与操作语义着色；变更与提交文件列表带 11 类彩色文件类型标识。仅 `git` 自身的输出沿用其本地化结果。
 
 ## 界面截图
 

@@ -1,10 +1,10 @@
-﻿; GitLoom Windows installer (Inno Setup 6, Unicode).
+; GitLoom Windows installer (Inno Setup 6, Unicode).
 ; Per-user install ({localappdata}\Programs\GitLoom by default) so no admin
 ; prompt is required; the user can pick any directory on the Directory page.
 ; Uninstalling never touches user settings in %USERPROFILE%\.gitloom.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.2"
+  #define MyAppVersion "0.3.3"
 #endif
 #ifndef MyAppOutDir
   #define MyAppOutDir SourcePath + "..\..\dist"

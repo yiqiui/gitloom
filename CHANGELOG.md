@@ -4,6 +4,65 @@ All notable changes to GitLoom are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versioning rules in
 [VERSIONING.md](VERSIONING.md).
 
+## [0.3.3] - 2027-01-01
+
+### Added
+- **Diff minimap**: a code minimap along the diff's right edge scrolls on click
+  and shows a hover preview of the code under the pointer.
+- **Hunk & line-level staging**: stage, unstage and discard at file, hunk or
+  line granularity; replaced lines highlight the fragments that actually
+  changed.
+- **Repository dialogs**: IntelliJ-style Open Repository and Clone Repository
+  dialogs with recent repositories, a native folder picker and a live
+  clone-destination preview.
+- **Reflog & undo**: a reflog viewer and undo-last-commit (soft reset, safe on
+  root commits).
+- **Compare any revisions**: diff arbitrary revisions or commits against each
+  other; a background auto-fetch keeps the log fresh.
+- **Git LFS page**: pattern list with file status and quick-add chips, plus
+  pull / fetch / prune and `track` / `install` management.
+- **Local history**: file-level snapshots are taken automatically before
+  destructive operations, browsable in a sidebar panel with per-file retention
+  configurable in Settings.
+- **Push up to here & branch options**: push up to a selected commit, rebase
+  that keeps merge commits, remote branch rename, and merge / submodule option
+  dialogs; push, pull and fetch gained full option dialogs (force, tags,
+  upstream, keep reset modes).
+- **PR workflow deepening**: CI checks, reviews and merge actions in the Pull
+  Requests workbench; SSH signing format and key settings wired to
+  `commit -S`; stacked branches and an AI split-commit assistant.
+- **Blame options**: ignore whitespace and revision navigation on line blame;
+  commit message history dialog; external editor and terminal launch that
+  prefers Windows Terminal when installed.
+- **IDEA-style font pickers**: the font family and size selectors became
+  anchored dropdowns — a searchable family list that previews each font in its
+  own face and marks the current choice, and a fixed size menu; `Esc` now
+  closes the menu bar, dropdowns and dialogs.
+
+### Changed
+- **Single-row chrome**: the native title bar and the app menu bar merged into
+  one row; the menu bar hover-switches between menus and anchors flush under
+  the bar like IDEA; menus close on outside click and the keymap flags
+  conflicting shortcuts.
+- **Caption buttons**: minimize/maximize/close are exposed to UIA (screen
+  readers and automation) and maximize-restore returns the window to its
+  previous bounds.
+- **Language grid**: the settings language page lays cards out in strict
+  equal-width columns with per-column aligned labels.
+- **Housekeeping**: style-level clippy warnings cleared across core and app;
+  dead code and the legacy i18n table swept; background launches no longer
+  flash a console window (`CREATE_NO_WINDOW`).
+
+### Fixed
+- **i18n**: repaired 211 mangled translations and paste-glue artifacts,
+  guarded against Simplified/Traditional cross-contamination, and restored the
+  forced English-fallback rule.
+- **Commit guard**: committing with nothing staged is rejected with a clear
+  message instead of an empty commit; the commit header and diff toolbar stay
+  inside narrow window panes.
+- **Menu Esc**: `Esc` dismissed nothing when a menu was open because the
+  `menu_close` action had no implementation; the menu now closes directly.
+
 ## [0.3.2] - 2026-12-28
 
 ### Added
