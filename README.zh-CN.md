@@ -19,7 +19,7 @@
 
 ---
 
-![GitLoom 演示：提交图、代码缩略图导航、打开与克隆仓库对话框、AI 生成提交信息](docs/screenshots/demo.gif)
+![GitLoom 演示：提交图、并排 diff 与代码缩略图、行内 Blame、提交操作与打开仓库对话框](docs/screenshots/demo-zh.gif)
 
 ## 简介
 
@@ -65,20 +65,20 @@ GitLoom 是一个独立的桌面 Git 客户端：工作区的布局借鉴 **Inte
 
 <table>
   <tr>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/commit-graph.png"><img src="docs/screenshots/thumbs/commit-graph.png" alt="连续彩色提交图：所有分支与 HEAD 切换"></a><br><sub>连续彩色提交图 · 所有分支 / HEAD 切换</sub></td>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/commit-diff-minimap.png"><img src="docs/screenshots/thumbs/commit-diff-minimap.png" alt="提交详情、并排 diff 与右侧代码缩略图"></a><br><sub>提交详情、并排 diff 与右侧代码缩略图</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/zh/commit-graph.png"><img src="docs/screenshots/thumbs/v0.3.3/zh/commit-graph.png" alt="连续彩色提交图：所有分支与 HEAD 切换"></a><br><sub>连续彩色提交图 · 所有分支 / HEAD 切换</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/zh/commit-diff-minimap.png"><img src="docs/screenshots/thumbs/v0.3.3/zh/commit-diff-minimap.png" alt="提交详情、并排 diff 与右侧代码缩略图"></a><br><sub>提交详情、并排 diff 与右侧代码缩略图</sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/open-repository.png"><img src="docs/screenshots/thumbs/open-repository.png" alt="打开仓库对话框：目录输入、浏览与最近仓库"></a><br><sub>打开仓库 · 最近仓库与目录选择器</sub></td>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/clone-repository.png"><img src="docs/screenshots/thumbs/clone-repository.png" alt="克隆仓库对话框：URL、父目录与克隆目标预览"></a><br><sub>克隆仓库 · URL、父目录与克隆目标预览</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/zh/open-repository.png"><img src="docs/screenshots/thumbs/v0.3.3/zh/open-repository.png" alt="打开仓库对话框：目录输入、浏览与最近仓库"></a><br><sub>打开仓库 · 最近仓库与目录选择器</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/zh/clone-repository.png"><img src="docs/screenshots/thumbs/v0.3.3/zh/clone-repository.png" alt="克隆仓库对话框：URL、父目录与克隆目标预览"></a><br><sub>克隆仓库 · URL、父目录与克隆目标预览</sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.0/commit-diff-inline-blame.png"><img src="docs/screenshots/thumbs/commit-diff-inline-blame.png" alt="提交详情、diff 与行内 Blame"></a><br><sub>提交详情、diff 与行内 Blame</sub></td>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.0/file-icons.png"><img src="docs/screenshots/thumbs/file-icons.png" alt="变更文件与彩色文件类型图标"></a><br><sub>变更文件与彩色文件类型图标</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/zh/commit-diff-inline-blame.png"><img src="docs/screenshots/thumbs/v0.3.3/zh/commit-diff-inline-blame.png" alt="提交详情、diff 与行内 Blame"></a><br><sub>提交详情、diff 与行内 Blame</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/zh/file-icons.png"><img src="docs/screenshots/thumbs/v0.3.3/zh/file-icons.png" alt="变更文件与彩色文件类型图标"></a><br><sub>变更文件与彩色文件类型图标</sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/commit-actions.png"><img src="docs/screenshots/thumbs/commit-actions.png" alt="提交右键菜单与快捷键"></a><br><sub>提交右键菜单与快捷键</sub></td>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/pull-requests.png"><img src="docs/screenshots/thumbs/pull-requests.png" alt="Pull Request 工作台：列表、新建、详情与评论"></a><br><sub>Pull Request 工作台：列表、新建、详情与评论</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/zh/commit-actions.png"><img src="docs/screenshots/thumbs/v0.3.3/zh/commit-actions.png" alt="提交右键菜单与快捷键"></a><br><sub>提交右键菜单与快捷键</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/zh/pull-requests.png"><img src="docs/screenshots/thumbs/v0.3.3/zh/pull-requests.png" alt="Pull Request 工作台与新建表单（列表需要已登录的 GitHub CLI）"></a><br><sub>Pull Request 工作台 · 需要登录 GitHub CLI</sub></td>
   </tr>
 </table>
 

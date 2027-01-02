@@ -19,7 +19,7 @@
 
 ---
 
-![GitLoom demo — commit graph, code minimap navigation, Open and Clone Repository dialogs, and AI commit message](docs/screenshots/demo.gif)
+![GitLoom demo — commit graph, side-by-side diff with the code minimap, inline blame, commit actions and the Open Repository dialog](docs/screenshots/demo.gif)
 
 ## What it is
 
@@ -65,20 +65,20 @@ may warn about an unknown publisher. See
 
 <table>
   <tr>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/commit-graph.png"><img src="docs/screenshots/thumbs/commit-graph.png" alt="Colored commit graph with the All branches and HEAD scope toggle"></a><br><sub>Colored commit graph · All branches / HEAD scope</sub></td>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/commit-diff-minimap.png"><img src="docs/screenshots/thumbs/commit-diff-minimap.png" alt="Commit details with side-by-side diff and the code minimap"></a><br><sub>Commit details, side-by-side diff and the code minimap</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/commit-graph.png"><img src="docs/screenshots/thumbs/v0.3.3/commit-graph.png" alt="Colored commit graph with the All branches and HEAD scope toggle"></a><br><sub>Colored commit graph · All branches / HEAD scope</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/commit-diff-minimap.png"><img src="docs/screenshots/thumbs/v0.3.3/commit-diff-minimap.png" alt="Commit details with side-by-side diff and the code minimap"></a><br><sub>Commit details, side-by-side diff and the code minimap</sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/open-repository.png"><img src="docs/screenshots/thumbs/open-repository.png" alt="Open Repository dialog with a directory field, folder picker and recent repositories"></a><br><sub>Open Repository · recent repositories and folder picker</sub></td>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/clone-repository.png"><img src="docs/screenshots/thumbs/clone-repository.png" alt="Clone Repository dialog with URL, parent directory and destination preview"></a><br><sub>Clone Repository · URL, parent directory and destination preview</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/open-repository.png"><img src="docs/screenshots/thumbs/v0.3.3/open-repository.png" alt="Open Repository dialog with a directory field, folder picker and recent repositories"></a><br><sub>Open Repository · recent repositories and folder picker</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/clone-repository.png"><img src="docs/screenshots/thumbs/v0.3.3/clone-repository.png" alt="Clone Repository dialog with URL, parent directory and destination preview"></a><br><sub>Clone Repository · URL, parent directory and destination preview</sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.0/commit-diff-inline-blame.png"><img src="docs/screenshots/thumbs/commit-diff-inline-blame.png" alt="Commit details, diff and inline blame"></a><br><sub>Commit details, diff and inline blame</sub></td>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.0/file-icons.png"><img src="docs/screenshots/thumbs/file-icons.png" alt="Changed files with colored file type icons"></a><br><sub>Changed files with colored file-type icons</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/commit-diff-inline-blame.png"><img src="docs/screenshots/thumbs/v0.3.3/commit-diff-inline-blame.png" alt="Commit details, diff and inline blame"></a><br><sub>Commit details, diff and inline blame</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/file-icons.png"><img src="docs/screenshots/thumbs/v0.3.3/file-icons.png" alt="Changed files with colored file type icons"></a><br><sub>Changed files with colored file-type icons</sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/commit-actions.png"><img src="docs/screenshots/thumbs/commit-actions.png" alt="Commit context menu and shortcuts"></a><br><sub>Commit context menu and shortcuts</sub></td>
-    <td align="center" width="50%"><a href="docs/screenshots/v0.3.2/pull-requests.png"><img src="docs/screenshots/thumbs/pull-requests.png" alt="Pull Request workbench: list, create, detail and comments"></a><br><sub>Pull Request workbench: list, create, detail and comments</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/commit-actions.png"><img src="docs/screenshots/thumbs/v0.3.3/commit-actions.png" alt="Commit context menu and shortcuts"></a><br><sub>Commit context menu and shortcuts</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/v0.3.3/pull-requests.png"><img src="docs/screenshots/thumbs/v0.3.3/pull-requests.png" alt="Pull Request workbench with the New Pull Request form; the list needs a logged-in GitHub CLI"></a><br><sub>Pull Request workbench · needs GitHub CLI login</sub></td>
   </tr>
 </table>
 
