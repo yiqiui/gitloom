@@ -274,3 +274,12 @@ nightly clippy 基线（core 147 条、app 49 条）逐条人工核查，处理�
 - **目标**：用户期望所有弹出层都能用 Esc 关闭。字体/字号下拉已在 `handle_keyboard` ESC 分支覆盖（`app/src/app_view.rs:367-373`），本轮实机验证通过：字号下拉（dd-30→dd-31）、字体下拉均 ESC 关闭；确认对话框 ESC 关闭（既有行为）复测通过。字体/字号下拉另有点外关闭与选中后自动关闭。
 - **顶部菜单 ESC 失效根因与修复**（`app/src/app_view.rs:455`）：ESC 分支调 `menu_action("menu_close")`，但 `menu_action` 与 core `state.action` 均无 `"menu_close"` 分支 → 空操作，菜单永远关不上（点外可关）。修复为直接 `app.state.menu = None; cx.notify()`。
 - **验证**：实机点击「查看」菜单 → Esc → 菜单关闭（前后帧哈希对比确认）；`cargo +nightly clippy -p gitloom` 零告警、`cargo +nightly test -p gitloom` 21 全绿。
+
+## 29. 进展（2027-01-01）：PinSight 式 Release 流水线 + 发布竞态修复（用户反馈「没流水线吗」「怎么还有失败的」）
+
+- **需求**：用户要求仿照同作者的 PinSight 仓库做发布流水线，且"多种环境都要构建"。原 `ci.yml` 只有在打 tag 时才构建 6 平台，push main 不产出任何可下载包。
+- **新增 `.github/workflows/release.yml`**（对齐 PinSight 设计）：`meta` 任务以根 `Cargo.toml` 的 `[workspace.package].version` 为单一事实源，并校验 README 徽章、`packaging/windows/installer.iss` 的 `#define MyAppVersion`、`CHANGELOG.md` 的 `## [版本]` 章节三者一致（不一致直接失败，不浪费 6 平台构建时间）；`build` 矩阵 6 条原生腿（windows x64/arm64、macos-15-intel/macos-15、ubuntu-latest/ubuntu-24.04-arm），nightly-2026-12-22 + rust-cache + Linux gpui 依赖（apt 瞬断重试 5 次），产物含 README/LICENSE/VERSION/COMMIT 戳与独立 `.sha256`，x64 腿同步出 Inno Setup 安装器；`publish` 先 `sha256sum -c` 校验全部产物，发布说明直接取自 CHANGELOG 对应章节，版本未变→原地替换现有 Release 资产（`git tag -f` + `gh release upload --clobber` + patch `target_commitish`），版本已升→创建新 Release。
+- **`ci.yml` 精简**：移除 tag 触发的 `release`/`publish`，只保留 6 腿 check/test 矩阵；tag push 不再触发 CI（发布统一走 `release.yml`）。
+- **发布失败根因（run 53124703846，6 平台全成功 / 仅 publish 失败）**：`meta` 在 10:19 判定 `v0.3.3` 不存在（当时旧的 tag 触发流水线仍在构建），而旧流水线 10:33 抢先发布了 v0.3.3；新流水线 10:40 走"新建"分支 → `gh release create` 报 `a release with the same tag name already exists`。属于 20 分钟构建窗口内的**状态快照过期**，不是资产问题（7 个归档 `sha256sum -c` 全部 OK）。
+- **修复**：`publish` 不再信任 `meta` 快照，发布前实时 `gh release view "$TAG"` 重新判定；并把"原地替换"抽成 `replace_assets()` 函数，`gh release create` 失败时（检查与创建之间被并发抢先）回退调用它，保证资产最终落地。`meta.outputs.release_exists` 降级为仅打印的提示值。
+- **验证**：本地用 `js-yaml` 解析两份 workflow（release.yml: meta/build/publish；ci.yml: check），抽出的 publish 脚本过 `bash -n` 语法检查；meta 守卫用 Git bash 实测（version/readme/iss 均 0.3.3、CHANGELOG 章节存在、发布说明提取 59 行）。

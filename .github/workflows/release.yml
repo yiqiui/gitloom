@@ -318,7 +318,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.meta.outputs.version }}
           TAG: ${{ needs.meta.outputs.tag }}
-          RELEASE_EXISTS: ${{ needs.meta.outputs.release_exists }}
+          # Only a hint: the authoritative check is made below, right before
+          # publishing. Six platform builds take ~20 minutes, and a second
+          # pipeline (or a manual release) can publish the same tag meanwhile.
+          META_RELEASE_EXISTS: ${{ needs.meta.outputs.release_exists }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -328,11 +331,23 @@ jobs:
             exit 1
           fi
 
+          # Resolve existence NOW, not from the `meta` snapshot: the build just
+          # took ~20 minutes during which another run may have published this
+          # version. Trusting the stale flag made `gh release create` fail with
+          # "a release with the same tag name already exists".
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            release_exists=true
+          else
+            release_exists=false
+          fi
+          echo "release_exists at meta time: $META_RELEASE_EXISTS; now: $release_exists"
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          if [ "$RELEASE_EXISTS" = "true" ]; then
-            echo "Version $VERSION unchanged: replacing assets on $TAG"
+          # Replace this version's existing assets in place. Idempotent, so it
+          # is also the fallback when a concurrent run wins the create race.
+          replace_assets() {
             # Keep the tag pointing at the commit that produced these binaries,
             # so the Release page never shows a stale commit hash.
             git tag -f "$TAG" "$GITHUB_SHA"
@@ -348,11 +363,23 @@ jobs:
             rid=$(gh api "repos/${GH_REPO}/releases/tags/${TAG}" --jq '.id')
             gh api -X PATCH "repos/${GH_REPO}/releases/${rid}" \
               -f target_commitish="$GITHUB_SHA" >/dev/null
+          }
+
+          if [ "$release_exists" = "true" ]; then
+            echo "Version $VERSION unchanged: replacing assets on $TAG"
+            replace_assets
           else
             echo "New version $VERSION: creating release $TAG"
-            gh release create "$TAG" "${files[@]}" \
+            if gh release create "$TAG" "${files[@]}" \
               --title "GitLoom v${VERSION}" \
               --notes-file release-notes.md \
               --latest \
-              --target "$GITHUB_SHA"
+              --target "$GITHUB_SHA"; then
+              :
+            else
+              # Lost the race between the check above and the create (another
+              # run or a manual publish). The assets still need to land.
+              echo "::warning::creating $TAG failed; falling back to in-place replacement"
+              replace_assets
+            fi
           fi
